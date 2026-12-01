@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: certa
+          POSTGRES_PASSWORD: certa
+          POSTGRES_DB: certa
+        ports: ["54329:5432"]
+        options: >-
+          --health-cmd "pg_isready -U certa -d certa" --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports: ["63799:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Environment
+        run: cp .env.example .env
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Migrate database
+        run: pnpm db:deploy
+
+      - name: Lint, type-check, build, test (TypeScript and contracts)
+        run: pnpm turbo run lint typecheck build test
+        env:
+          FOUNDRY_PROFILE: ci
