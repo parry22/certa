@@ -126,8 +126,11 @@ const PROFILES: Record<Environment, Profile> = {
   production: {
     ...DEFAULTS,
     chain: ARC_MAINNET,
-    // EURC mainnet address must be verified in the Arc docs and set via CERTA_EURC_ADDRESS.
-    tokens: { USDC: { address: USDC_ADDRESS, decimals: 6 }, EURC: null },
+    // EURC mainnet: docs.arc.io contract-addresses, checked on-chain 2026-12-01 (symbol EURC, 6 decimals).
+    tokens: {
+      USDC: { address: USDC_ADDRESS, decimals: 6 },
+      EURC: { address: "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1", decimals: 6 },
+    },
   },
 };
 
