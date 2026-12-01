@@ -197,6 +197,22 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7))
 
+  packages/adapters:
+    dependencies:
+      '@certa/config':
+        specifier: workspace:*
+        version: link:../config
+      '@certa/money':
+        specifier: workspace:*
+        version: link:../money
+      '@certa/types':
+        specifier: workspace:*
+        version: link:../types
+    devDependencies:
+      '@certa/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+
   packages/config:
     dependencies:
       zod:
