@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "pnpm infra:up && pnpm db:deploy && turbo run dev",
+    "dev": "pnpm infra:up && pnpm db:deploy && turbo run dev --concurrency=32",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
