@@ -197,6 +197,16 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7))
 
+  packages/config:
+    dependencies:
+      zod:
+        specifier: 4.3.5
+        version: 4.3.5
+    devDependencies:
+      '@certa/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+
   packages/eslint-config: {}
 
   packages/money:
@@ -206,6 +216,19 @@ importers:
         version: link:../tsconfig
 
   packages/tsconfig: {}
+
+  packages/types:
+    dependencies:
+      '@certa/money':
+        specifier: workspace:*
+        version: link:../money
+      zod:
+        specifier: 4.3.5
+        version: 4.3.5
+    devDependencies:
+      '@certa/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
 
 packages:
 
@@ -1047,6 +1070,9 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
+  zod@4.3.5:
+    resolution: {integrity: sha512-k7Nwx6vuWx1IJ9Bjuf4Zt1PEllcwe7cls3VNzm4CQ1/hgtFUK2bRNG3rvnpPUhFjmqJKAKtjV576KnUkHocg/g==}
+
 snapshots:
 
   '@cacheable/memory@2.2.0':
@@ -1749,3 +1775,5 @@ snapshots:
   word-wrap@1.2.5: {}
 
   yocto-queue@0.1.0: {}
+
+  zod@4.3.5: {}
