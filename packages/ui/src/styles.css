@@ -1,0 +1,78 @@
+/*
+ * Certa design tokens (Tailwind v4). Calm, precise, financial: neutral ink on paper,
+ * one accent colour, tabular figures for every number. Apps import this file after
+ * `@import "tailwindcss";`.
+ */
+@source "./";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* One accent: deep teal. */
+  --color-accent-50: oklch(0.97 0.02 180);
+  --color-accent-100: oklch(0.93 0.04 180);
+  --color-accent-500: oklch(0.55 0.1 180);
+  --color-accent-600: oklch(0.48 0.09 180);
+  --color-accent-700: oklch(0.41 0.08 180);
+
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-line: var(--line);
+
+  /* Status colours, used only in badges and alerts. */
+  --color-positive: oklch(0.55 0.13 150);
+  --color-caution: oklch(0.7 0.14 75);
+  --color-negative: oklch(0.55 0.19 27);
+
+  --radius-control: 0.5rem;
+}
+
+:root {
+  --paper: oklch(0.99 0 0);
+  --surface: oklch(1 0 0);
+  --ink: oklch(0.21 0.01 250);
+  --ink-muted: oklch(0.5 0.01 250);
+  --line: oklch(0.91 0.005 250);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: oklch(0.17 0.01 250);
+    --surface: oklch(0.21 0.01 250);
+    --ink: oklch(0.95 0.005 250);
+    --ink-muted: oklch(0.7 0.01 250);
+    --line: oklch(0.3 0.01 250);
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --paper: oklch(0.17 0.01 250);
+  --surface: oklch(0.21 0.01 250);
+  --ink: oklch(0.95 0.005 250);
+  --ink-muted: oklch(0.7 0.01 250);
+  --line: oklch(0.3 0.01 250);
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent-500);
+    outline-offset: 2px;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}

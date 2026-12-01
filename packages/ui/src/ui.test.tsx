@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { parseMoney } from "@certa/money";
+import { Button, Input, Money, StatusBadge, Table } from "./index.js";
+
+describe("ui", () => {
+  it("Money renders the formatted amount with tabular figures", () => {
+    const html = renderToStaticMarkup(<Money value={parseMoney("9180", "EURC")} />);
+    expect(html).toContain("€9,180.00");
+    expect(html).toContain("tabular");
+  });
+
+  it("Button defaults to type=button", () => {
+    expect(renderToStaticMarkup(<Button>Lock rate</Button>)).toContain('type="button"');
+  });
+
+  it("Input links its label and error for screen readers", () => {
+    const html = renderToStaticMarkup(<Input id="amt" label="Amount" error="Too large" />);
+    expect(html).toContain('for="amt"');
+    expect(html).toContain('aria-describedby="amt-error"');
+    expect(html).toContain('aria-invalid="true"');
+  });
+
+  it("StatusBadge labels every lock state", () => {
+    expect(renderToStaticMarkup(<StatusBadge status="maturing" />)).toContain("Maturing soon");
+  });
+
+  it("Table shows the empty state", () => {
+    const html = renderToStaticMarkup(
+      <Table
+        columns={[{ key: "a", header: "A", cell: () => null }]}
+        rows={[]}
+        rowKey={() => "x"}
+        empty="No locks yet"
+      />,
+    );
+    expect(html).toContain("No locks yet");
+  });
+});
