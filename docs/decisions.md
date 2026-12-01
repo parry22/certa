@@ -371,3 +371,41 @@ The script asserted the payout: exactly 4,590,000 EURC minor units.
 97 contract tests under Arc rules, 8 invariants (512×128 in CI), 100% line, statement, branch
 and function coverage on every contract in `src/`. New invariants: owed payouts fully
 recorded, grace never shortened, LP claims within the cap and the value at request.
+
+## Landing page, built ahead of Phase 6 (2026-12-02)
+
+- Built at your request after Phase 1 approval, in `apps/web`, with the design-taste-frontend
+  skill: direction "The product performs" (seed 1909768888), green-black and bone, Switzer.
+  The pictures are the product's own interface fragments filled with lock 1's real testnet
+  records, plus one public-domain 1908 chart of Atlantic telegraph cables.
+- Positioning follows the competitor review in [roadmap.md](roadmap.md): the category named
+  plainly ("FX hedging, settled on-chain"), loss framing on the real 12-month EUR/USD swing,
+  "keep your bank, exchange and wallets", a bank FX desk comparison, a four-step process that
+  starts with onboarding, and "Book a demo" as the primary action. "Know the number." is not used.
+- Every figure is real or labelled: ECB reference rates (committed snapshot, refresh with
+  `node apps/web/scripts/fetch-ecb.mjs`), testnet transactions, deployed risk limits. The
+  calculator is indicative (spot, before forward points); FAQ answers and legal text are drafts.
+- The demo and access requests open an email to `NEXT_PUBLIC_CERTA_ACCESS_EMAIL` (placeholder
+  `access@certa.example`) until a CRM or scheduler is chosen.
+
+## Decisions after the competitor review (2026-12-02)
+
+| Decision                   | Choice                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Weekend and intraday locks | **Yes.** Locks from 1 hour to 72 hours, for OTC desks, ramps and liquidity providers, alongside 7–720 day locks. Replaces the Phase 1 "7-day minimum on mainnet" decision: `minTenor` becomes 1 hour on every network (a `setParams` change, no contract change). Needs a 24/7 hedge venue on Arc before mainnet (see the venue research in [roadmap.md](roadmap.md))                                                                                                                                                           |
+| Partner markup             | **Crebit's model.** A platform admin may add `spreadPercent` to any quote it requests for one of its members: 0 to 5% of the USDC notional, up to 8 decimal places, chosen per quote, never a saved default. It is added to the upfront fee; the locked rate, deposit and settlement amount do not change. It is frozen on the quote and paid to the platform once, when the lock is created. Contract change for v1.1: the signed quote carries the markup amount and FeeRouter pays it to the partner in the same transaction |
+| Pricing defaults (Phase 2) | **Approved as recommended.** Interest rates from configured reference rates (€STR, SOFR) until a venue's funding rate is wired in Phase 3; hedge cost = 2 bps venue fee + slippage from order-book depth + expected funding over the tenor; risk buffer = 0.5 × σ × √t, halved for quotes that reduce net exposure; fee 0.30%; every rounding goes against the customer by at most 1 minor unit                                                                                                                                 |
+
+### Landing page redesign (2026-12-02)
+
+Feedback: too text-heavy, not premium. Re-dealt the design direction for that reason: **"The dark
+room"** (seed 1431864696), palette and type kept. One dark field with lit exhibits. The hero
+crossfades three archival prints of the Atlantic cable (Harper's Weekly 1865; R. C. Dudley 1865,
+The Met, CC0; Wilkinson 1908) beside the 1865 cable cross-section (Museums Victoria, CC BY 4.0).
+The calculator is a headline you type into. Proof is five figure lines beside a NASA night-Earth
+clip (public domain). How it works is a four-stage slider driving real lock 1 records.
+Capabilities are a command menu, with planned items marked. Then one infrastructure sentence,
+open questions, a demo dialog on the accent colour and an inverted footer. Copy dropped from about
+1,150 words to about 450. The infrastructure sentence names Arc venues as "designed to work
+with": none is integrated yet. Credits for every picture are in `apps/web/data/image-credits.json`
+and the footer.

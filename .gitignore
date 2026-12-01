@@ -33,3 +33,6 @@ contracts/broadcast/**/dry-run/
 contracts/deployments/31337.json
 packages/db/src/generated/
 next-env.d.ts
+
+# design-taste-frontend working files (direction sheet, inspector screenshots)
+.taste-skill/
