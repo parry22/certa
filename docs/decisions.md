@@ -229,3 +229,38 @@ Blocked address`). The invariant fuzzer's random senders hit this, so the invari
   `No contract bytecode`. Run `arc-forge build --force` after coverage.
 - **Blockscout rate-limits verification** ("Too many requests"). Deploy-time `--verify` gets
   through about two contracts; the rest are re-verified one at a time with pauses.
+
+### Testnet deployment (2026-12-01)
+
+27 transactions, blocks 75079527–75079542, 11.75M gas in total. The deployer
+`0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E` holds every role (testnet only).
+
+| Contract                      | Address                                      |
+| ----------------------------- | -------------------------------------------- |
+| LockManager                   | `0x31A17F05f5E79A4bAf2644a56D011EDA85B91441` |
+| Settlement                    | `0x7320f85922305973E0219B0188c6c4e41c9B95C8` |
+| CertaPool                     | `0xD4ef73ae666457913fA8c7d56b67d08B5d472151` |
+| CollateralEscrow              | `0xF112b183F0AB710E56c9e4C68B43dA716A9AC264` |
+| RiskManager                   | `0xD9e45d147d7158E3e380542E9C5510009fc6A5eB` |
+| OracleAdapter                 | `0x728a576FAf76632081daf7fCAEb93e323f8Ec14C` |
+| FeeRouter                     | `0x846462eC5d39830D0cA00af8a960E712A321754B` |
+| PriceFeedPrimary (stand-in)   | `0x0e33ddd48471344a2eDDA55273ffC55caafefF35` |
+| PriceFeedSecondary (stand-in) | `0xFCc78D1D303f8b502C40e7fD8032176d28713c43` |
+
+Explorer: `https://explorer.testnet.arc.io/address/<address>`. Testnet parameters: minimum
+tenor 10 minutes, the brief's limits, 7-day pool notice, 48-hour grace, initial rate 0.918.
+
+**End-to-end lock on testnet:** 5 USDC sold for 4.59 EURC at 0.918, a 10-minute tenor,
+0.25 USDC deposit, 0.015 USDC fee.
+
+| Step                | Tx                                                                   | Block    |
+| ------------------- | -------------------------------------------------------------------- | -------- |
+| createLock (lock 1) | `0xf9348c4e50a00edc63244db097c4c68c2285815dd96e7963ce2b9d5db8b7ad82` | 75080264 |
+| settle (lock 1)     | `0xae4e4466b0c1b92d901eaeb214d479176bbf6a8717f3626a9e9d11626050c917` | 75081698 |
+
+The script asserted the payout: exactly 4,590,000 EURC minor units (4.59 EURC).
+
+**Verification:** forge's `--verify` uses Blockscout's v1 API, which rate-limits after about
+two contracts. The rest were verified through the v2 endpoint
+(`POST /api/v2/smart-contracts/<address>/verification/via/standard-input`) with the standard
+JSON from `arc-forge verify-contract --show-standard-json-input`, which accepted them right away.
