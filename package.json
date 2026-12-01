@@ -20,7 +20,7 @@
     "db:migrate": "pnpm --filter @certa/db db:migrate",
     "contracts:deploy:local": "pnpm --filter @certa/contracts deploy:local",
     "contracts:deploy:testnet": "pnpm --filter @certa/contracts deploy:testnet",
-    "postinstall": "git submodule update --init --recursive || true"
+    "postinstall": "git submodule update --init || true"
   },
   "devDependencies": {
     "@certa/eslint-config": "workspace:*",

@@ -40,14 +40,16 @@ mock, picked by `CERTA_ADAPTER_*=mock|real`; secrets only come from `.env`.
 
 ## Commands
 
-| Command                                      | Does                                                            |
-| -------------------------------------------- | --------------------------------------------------------------- |
-| `pnpm test` / `lint` / `typecheck` / `build` | Run across the whole repo (Turborepo)                           |
-| `pnpm test:contracts`                        | Foundry tests, under Arc rules (`arc-forge`)                    |
-| `pnpm db:migrate`                            | Create and apply a Prisma migration                             |
-| `pnpm contracts:deploy:local`                | Deploy contracts to the local chain                             |
-| `pnpm contracts:deploy:testnet`              | Deploy and verify on Arc testnet (needs `DEPLOYER_PRIVATE_KEY`) |
-| `pnpm infra:down`                            | Stop Postgres and Redis                                         |
+| Command                                                         | Does                                                                                                        |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `pnpm test` / `lint` / `typecheck` / `build`                    | Run across the whole repo (Turborepo)                                                                       |
+| `pnpm test:contracts`                                           | Foundry tests, under Arc rules (`arc-forge`)                                                                |
+| `pnpm db:migrate`                                               | Create and apply a Prisma migration                                                                         |
+| `pnpm contracts:deploy:local`                                   | Deploy all contracts to the local chain                                                                     |
+| `pnpm contracts:deploy:testnet`                                 | Deploy and verify all contracts on Arc testnet (needs `DEPLOYER_PRIVATE_KEY`)                               |
+| `pnpm --filter @certa/contracts e2e:create` / `e2e:settle <id>` | One full lock on a live chain: quote, create, then settle after maturity (`NETWORK=local` or `arc_testnet`) |
+| `pnpm --filter @certa/contracts coverage`                       | Contract coverage summary                                                                                   |
+| `pnpm infra:down`                                               | Stop Postgres and Redis                                                                                     |
 
 ## Environments
 

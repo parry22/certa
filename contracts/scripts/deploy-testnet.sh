@@ -1,5 +1,6 @@
 #!/bin/sh
-# Deploy Hello to Arc testnet and verify it on Blockscout.
+# Deploy to Arc testnet and verify on Blockscout.
+# Usage: deploy-testnet.sh [script file]  (default: script/DeployCerta.s.sol)
 # Needs DEPLOYER_PRIVATE_KEY (a throwaway testnet key funded at faucet.circle.com).
 set -eu
 cd "$(dirname "$0")/.."
@@ -9,7 +10,8 @@ cd "$(dirname "$0")/.."
 export ARC_TESTNET_RPC_URL
 # Arc drops transactions with maxFeePerGas under 20 gwei. Base fee was 20 gwei on
 # 2026-12-01; a 40 gwei cap leaves headroom (only base fee + tip is actually paid).
-arc-forge script script/DeployHello.s.sol \
+SCRIPT="${1:-script/DeployCerta.s.sol}"
+arc-forge script "$SCRIPT" \
   --rpc-url arc_testnet \
   --private-key "$DEPLOYER_PRIVATE_KEY" \
   --broadcast \
