@@ -1,6 +1,11 @@
 {
   "extends": "@certa/tsconfig/library.json",
-  "compilerOptions": { "rootDir": "src", "outDir": "dist" },
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "incremental": true,
+    "tsBuildInfoFile": "dist/.tsbuildinfo"
+  },
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"]
 }
