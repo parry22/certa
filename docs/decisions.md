@@ -246,6 +246,9 @@ Blocked address`). The invariant fuzzer's random senders hit this, so the invari
 
 ### Testnet deployment (2026-12-01)
 
+Superseded on 2026-12-02 by the redeploy under "Review fixes after Phase 1" below. These
+contracts are still on testnet but no longer in config.
+
 27 transactions, blocks 75079527–75079542, 11.75M gas in total. The deployer
 `0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E` holds every role (testnet only).
 
@@ -329,6 +332,32 @@ and by unit tests.
   Next apps load the root `.env`, so `CERTA_PRODUCT_NAME` reaches them; `FOUNDRY_PROFILE` is
   part of the cache hash.
 - **CI:** the Arc Foundry archive is checked against a pinned SHA-256 and its build attestation.
+
+### Testnet redeploy (2026-12-02)
+
+The fixed contracts replace the Phase 1 set (not upgradeable, so a fresh deploy). 28
+transactions, blocks 75105740–75105760, 12.57M gas in total. Same parameters as Phase 1.
+All are verified on Blockscout (Hello is unchanged).
+
+| Contract                      | Address                                      |
+| ----------------------------- | -------------------------------------------- |
+| LockManager                   | `0xC02E072328C2469Dee00E07AF5585E76322bd2b4` |
+| Settlement                    | `0x9ED14Edd0e56544e16D41620d7fF2537B27019d7` |
+| CertaPool                     | `0x2B5021910134a107616A5B70c62743A39cd8EC79` |
+| CollateralEscrow              | `0xA8Cff77Fa0A0F42df628c419d07891035Ba6e1CD` |
+| RiskManager                   | `0x3ba04bE2DD38C27ECb55A09EA993E0F9D974F347` |
+| OracleAdapter                 | `0xFda87B16e7D608B52754FFB6a109a1d123520433` |
+| FeeRouter                     | `0x88b74AC6b2840f3FD7d92A442d9be5b5fa645694` |
+| PriceFeedPrimary (stand-in)   | `0x58505003AE624De8f1BAEcE4463db9829D999CA9` |
+| PriceFeedSecondary (stand-in) | `0x0b9077Cf1DA86dB6D85b295bE82e5AE9D55f1C07` |
+
+**End-to-end lock on the new set:** 5 USDC sold for 4.59 EURC at 0.918, a 10-minute tenor.
+The script asserted the payout: exactly 4,590,000 EURC minor units.
+
+| Step                | Tx                                                                   | Block    |
+| ------------------- | -------------------------------------------------------------------- | -------- |
+| createLock (lock 1) | `0x6a559e92c8a25fa3c3553bae6858122ac66619aba727d72b4a781a6ad17a3923` | 75106730 |
+| settle (lock 1)     | `0xa62bc04aed10ad60ece1918a85ebba761b41fffe6ad7e1b1fb7e100e0d0f3458` | 75108211 |
 
 ### Known, not fixed
 
