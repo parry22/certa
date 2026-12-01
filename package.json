@@ -11,13 +11,16 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "test:contracts": "cd contracts && forge test",
+    "test:contracts": "pnpm --filter @certa/contracts test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
     "db:deploy": "pnpm --filter @certa/db db:deploy",
-    "db:migrate": "pnpm --filter @certa/db db:migrate"
+    "db:migrate": "pnpm --filter @certa/db db:migrate",
+    "contracts:deploy:local": "pnpm --filter @certa/contracts deploy:local",
+    "contracts:deploy:testnet": "pnpm --filter @certa/contracts deploy:testnet",
+    "postinstall": "git submodule update --init --recursive || true"
   },
   "devDependencies": {
     "@certa/eslint-config": "workspace:*",
