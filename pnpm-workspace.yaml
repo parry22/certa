@@ -2,3 +2,8 @@ packages:
   - "apps/*"
   - "services/*"
   - "packages/*"
+
+# Packages allowed to run install scripts (pnpm blocks all others).
+allowBuilds:
+  "@prisma/engines": true
+  prisma: true

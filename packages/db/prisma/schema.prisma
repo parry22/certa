@@ -1,0 +1,31 @@
+// Certa database schema. Contracts on Arc are the source of truth for money;
+// these tables mirror them through the indexer. Rules: money as integer minor
+// units (Decimal(78,0) holds any uint256), created_at/updated_at on every row,
+// no hard deletes on financial tables. Domain models land in Phase 4.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Append-only record of who did what, when and why.
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  actor     String
+  action    String
+  target    String
+  before    Json?
+  after     Json?
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([target])
+  @@index([createdAt])
+  @@map("audit_log")
+}
