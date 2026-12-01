@@ -21,5 +21,6 @@
       "cache": false,
       "persistent": true
     }
-  }
+  },
+  "globalPassThroughEnv": ["FOUNDRY_PROFILE"]
 }
