@@ -25,7 +25,7 @@ Read on 2026-12-01 at docs.arc.io: `llms.txt`, `references/connect-to-arc.md`,
 | Fee floor               | Transactions with `maxFeePerGas` under 20 gwei are silently dropped                                  | Testnet deploy uses 25 gwei; `config.chain.minMaxFeePerGasWei` |
 | EVM baseline            | Osaka. `PREVRANDAO` = 0, no blob txs, value transfers to `address(0)` revert                         | `foundry.toml` notes                                           |
 | Contract verification   | Blockscout, `--verifier-url https://explorer.testnet.arc.io/api/`                                    | `contracts/scripts/deploy-testnet.sh`                          |
-| Arc Foundry             | Circle ships `arc-forge` / `arc-anvil` / `arc-cast`; stock Anvil does not reproduce Arc behaviour    | See "Foundry build" below                                      |
+| Arc Foundry             | Circle ships `arc-forge` / `arc-anvil` / `arc-cast`; stock Anvil does not reproduce Arc behaviour    | Installed v0.8.0-4; see "Foundry build" below                  |
 
 Not found in the docs: a recommended `solc` version or `evm_version`, Hardhat config.
 
@@ -48,33 +48,61 @@ and 6 through the ERC-20 contract. Mixing them is a 10^12 error. **Rule:** all m
 
 ### Toolchain versions
 
-| Tool       | Version            | Note                                                                                                                     |
-| ---------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Node       | 22 (`.nvmrc`)      | Installed locally is 22.23                                                                                               |
-| pnpm       | 12.18              | Install scripts are blocked by default; allowed: Prisma, esbuild. `msgpackr-extract` is denied (optional native add-on). |
-| TypeScript | 6.0                | **Not 7.0.** `typescript-eslint` 8.74 supports `<6.1`. Revisit when it supports TS 7.                                    |
-| Prisma     | 7.10.1             | npm's `latest` tag points at `8.0.0-rc.36`, a release candidate. Pinned to the last stable.                              |
-| Next.js    | 16.4.6             | App Router, Turbopack, Tailwind v4                                                                                       |
-| Vitest     | 5.1                |                                                                                                                          |
-| Fastify    | 5.12               |                                                                                                                          |
-| BullMQ     | 6.7                | Uses `ioredis` 6 as its Redis backend                                                                                    |
-| Foundry    | 1.7.1, solc 0.8.30 | See below                                                                                                                |
+| Tool        | Version                                 | Note                                                                                                                     |
+| ----------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Node        | 22 (`.nvmrc`)                           | Installed locally is 22.23                                                                                               |
+| pnpm        | 12.18                                   | Install scripts are blocked by default; allowed: Prisma, esbuild. `msgpackr-extract` is denied (optional native add-on). |
+| TypeScript  | 6.0                                     | **Not 7.0.** `typescript-eslint` 8.74 supports `<6.1`. Revisit when it supports TS 7.                                    |
+| Prisma      | 7.10.1                                  | npm's `latest` tag points at `8.0.0-rc.36`, a release candidate. Pinned to the last stable.                              |
+| Next.js     | 16.4.6                                  | App Router, Turbopack, Tailwind v4                                                                                       |
+| Vitest      | 5.1                                     |                                                                                                                          |
+| Fastify     | 5.12                                    |                                                                                                                          |
+| BullMQ      | 6.7                                     | Uses `ioredis` 6 as its Redis backend                                                                                    |
+| Arc Foundry | v0.8.0-4 (forge 1.7.1-dev), solc 0.8.30 | See below                                                                                                                |
 
-### Foundry build
+### Foundry build: Arc Foundry only
 
-Phase 0 uses stock Foundry 1.7.1, compiling for `evm_version = "prague"`. Prague bytecode
-runs unchanged on an Osaka chain, and solc 0.8.30 is well tested. Arc's own Foundry build
-(`arc-anvil --network arc`) reproduces Arc-specific behaviour (native USDC, fee rules) that
-stock Anvil does not. **Open:** install Arc Foundry before Phase 1 contract tests, pending
-approval to download it from github.com/circlefin/arc-foundry.
+All contract work uses Circle's Arc Foundry v0.8.0-4 (released 2026-11-02), installed as
+`arc-forge`, `arc-cast` and `arc-anvil` in `~/.local/bin`, next to stock Foundry. Its README
+warns that stock Foundry (and the `foundry-rs/foundry-toolchain` CI action) runs tests under
+Ethereum rules and still reports them as passing. So:
+
+- `foundry.toml` sets `network = "arc"` in the default profile. `arc-forge config --json`
+  confirms `"network": "arc"`, and the `ci` profile inherits it.
+- Every contracts script calls `arc-forge` / `arc-anvil`, never plain `forge` / `anvil`.
+- Local install: the macOS arm64 archive, checked with `shasum -a 256 -c` against the published
+  `.sha256` file and with `gh attestation verify --repo circlefin/arc-foundry`.
+- CI downloads the `x86_64-unknown-linux-gnu` archive, checks it with `sha256sum -c` and installs
+  the same three binaries. The version is pinned in `.github/workflows/ci.yml` (`ARC_FOUNDRY_VERSION`).
+- Compile target stays `evm_version = "prague"`, at or below Arc's Osaka baseline as the
+  README requires. On Arc, `evm_version` only picks bytecode; the Arc chainspec sets the rules.
+- No hardfork is pinned. Local runs use the newest Arc hardfork, and forks auto-detect the
+  network's own. A fork of testnet on 2026-12-01 reported hardfork `Zero6`. Pin one with
+  `hardfork = "arc:zero6"` only to reproduce a specific network.
 
 `forge-std` v1.17.0 is a git submodule. `pnpm install` runs `git submodule update --init`
 in `postinstall`, so a fresh clone needs no extra step.
 
+### Testnet deployment: Hello (2026-12-01)
+
+| Item             | Value                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| Contract         | `Hello` (Phase 0 smoke test)                                                                                |
+| Address          | `0x1e27507B4a0CB0C1b39938f7bF2bb244BdFD5ABC`                                                                |
+| Explorer         | https://explorer.testnet.arc.io/address/0x1e27507B4a0CB0C1b39938f7bF2bb244BdFD5ABC (verified, solc 0.8.30)  |
+| Tx               | `0xa8970230373cb518d1597e346a2159da76adacbb3b39a8e5e87d42d7ead908a3`, block 75075258                        |
+| Gas              | 329,313 at 21 gwei effective (cap 40 gwei, tip 1 gwei)                                                      |
+| Deployer / owner | `0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E`, a throwaway testnet-only key kept only in `.env` (gitignored) |
+
+The address is in `packages/config/src/deployments.json` under chain `5042002`, and a test
+checks that `sandbox` and `staging` load it. The broadcast record is in
+`contracts/broadcast/DeployHello.s.sol/5042002/`.
+
 ### Local chain
 
-`pnpm dev` runs `anvil --chain-id 31337 --fork-url <Arc testnet>`, so the real USDC and EURC
-contracts exist locally at their testnet addresses. `ARC_FORK=0` runs a blank, offline chain.
+`pnpm dev` runs `arc-anvil --network arc --chain-id 31337 --fork-url <Arc testnet>`, so Arc
+rules apply and the real USDC and EURC contracts exist locally at their testnet addresses.
+`arc-cast rpc anvil_nodeInfo` reports `network: arc`. `ARC_FORK=0` runs a blank, offline Arc chain.
 Local addresses depend on fork state, so they are never committed. The sync script skips
 chain 31337 and `contracts/deployments/31337.json` is gitignored. Phase 1 decides how local
 services discover local contract addresses.
@@ -137,4 +165,4 @@ services discover local contract addresses.
 
 1. Pair naming is `USDC/EURC`, with sides `sell_base` (customer delivers USDC) and `buy_base`.
 2. v1 tenors are 7, 30 and 60 days (`TENORS_DAYS_V1`); the types allow any positive day count.
-3. The repo stays local until a GitHub remote is created.
+3. The repo lives at github.com/parry22/certa (private). `main` is the default branch; phase work lands through pull requests.

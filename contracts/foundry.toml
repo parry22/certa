@@ -1,4 +1,6 @@
-# Certa contracts. Arc notes (docs.arc.io, checked 2026-12-01):
+# Certa contracts. Use Arc Foundry (arc-forge, arc-anvil, arc-cast), not stock Foundry:
+# stock Foundry runs tests under Ethereum rules and still reports them as passing.
+# Arc notes (docs.arc.io, checked 2026-12-01):
 # - Arc's EVM baseline is Osaka; we compile for Prague, which runs unchanged on it.
 # - USDC is the gas token. Its native balance has 18 decimals, the ERC-20 interface
 #   (0x3600…0000) has 6. Contracts only ever use the ERC-20 interface for USDC.
@@ -6,6 +8,8 @@
 # - Transactions with maxFeePerGas below 20 gwei are silently dropped.
 
 [profile.default]
+# Execute everything (tests, scripts, traces) under Arc semantics.
+network = "arc"
 src = "src"
 test = "test"
 script = "script"

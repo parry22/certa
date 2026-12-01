@@ -6,7 +6,7 @@ The name lives in one config value (`CERTA_PRODUCT_NAME`).
 
 ## Quick start
 
-Needs Node 22+, pnpm 12, Docker, and [Foundry](https://getfoundry.sh) 1.7+.
+Needs Node 22+, pnpm 12, Docker, and [Arc Foundry](https://github.com/circlefin/arc-foundry) (`arc-forge`, `arc-anvil`, `arc-cast` on `PATH`; see docs/decisions.md).
 
 ```bash
 cp .env.example .env
@@ -43,7 +43,7 @@ mock, picked by `CERTA_ADAPTER_*=mock|real`; secrets only come from `.env`.
 | Command                                      | Does                                                            |
 | -------------------------------------------- | --------------------------------------------------------------- |
 | `pnpm test` / `lint` / `typecheck` / `build` | Run across the whole repo (Turborepo)                           |
-| `pnpm test:contracts`                        | Foundry tests                                                   |
+| `pnpm test:contracts`                        | Foundry tests, under Arc rules (`arc-forge`)                    |
 | `pnpm db:migrate`                            | Create and apply a Prisma migration                             |
 | `pnpm contracts:deploy:local`                | Deploy contracts to the local chain                             |
 | `pnpm contracts:deploy:testnet`              | Deploy and verify on Arc testnet (needs `DEPLOYER_PRIVATE_KEY`) |

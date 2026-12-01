@@ -60,6 +60,12 @@ describe("loadConfig", () => {
     expect(() => loadConfig({})).toThrow(/databaseUrl/);
   });
 
+  it("loads deployed contract addresses for the environment's chain", () => {
+    const c = loadConfig({ ...base, CERTA_ENV: "sandbox" });
+    expect(c.contracts.Hello).toBe("0x1e27507B4a0CB0C1b39938f7bF2bb244BdFD5ABC");
+    expect(loadConfig(base).contracts).toEqual({});
+  });
+
   it("publicConfig leaks no connection strings", () => {
     const pub = JSON.stringify(publicConfig(loadConfig(base)));
     expect(pub).not.toContain("postgresql://");
