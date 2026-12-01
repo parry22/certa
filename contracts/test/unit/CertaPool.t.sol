@@ -3,7 +3,8 @@ pragma solidity 0.8.30;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Base} from "../Base.t.sol";
-import {CertaPool} from "../../src/CertaPool.sol";
+import {CertaPool, IPullPayerClaim} from "../../src/CertaPool.sol";
+import {IRiskManager} from "../../src/interfaces/IRiskManager.sol";
 import {Side} from "../../src/libraries/Types.sol";
 
 contract CertaPoolTest is Base {
@@ -29,23 +30,23 @@ contract CertaPoolTest is Base {
 
         vm.prank(lp);
         vm.expectPartialRevert(CertaPool.NoticeNotElapsed.selector);
-        pool.claim(rid);
+        pool.claim(rid, shares);
 
         vm.prank(stranger);
         vm.expectRevert(CertaPool.NotRequestOwner.selector);
-        pool.claim(rid);
+        pool.claim(rid, shares);
 
         vm.warp(block.timestamp + NOTICE);
         uint256 before = usdc.balanceOf(lp);
         vm.prank(lp);
-        uint256 assets = pool.claim(rid);
+        uint256 assets = pool.claim(rid, shares);
         assertApproxEqAbs(assets, 250_000 * USDC, 1);
         assertEq(usdc.balanceOf(lp) - before, assets);
         assertEq(pool.queuedShares(), 0);
 
         vm.prank(lp);
         vm.expectRevert(CertaPool.RequestNotOpen.selector);
-        pool.claim(rid);
+        pool.claim(rid, shares);
     }
 
     function test_withdrawalQueue_cancel() public {
@@ -87,7 +88,7 @@ contract CertaPoolTest is Base {
         vm.warp(block.timestamp + NOTICE);
         vm.prank(lp);
         vm.expectPartialRevert(CertaPool.InsufficientFreeAssets.selector);
-        pool.claim(rid);
+        pool.claim(rid, shares);
         assertGt(pool.utilisationBps(), 0);
     }
 
@@ -150,5 +151,106 @@ contract CertaPoolTest is Base {
         uint256 shares = fresh.deposit(100_000 * USDC, victim);
         assertGt(shares, 0);
         assertApproxEqRel(fresh.previewRedeem(shares), 100_000 * USDC, 0.01e18);
+    }
+
+    // ------------------------------------------------ queue pricing, partial claims, cap
+
+    function test_preQueuedRequest_earnsNothingWhileQueued() public {
+        // An LP who queues at deposit time to skip the notice later gains nothing by it.
+        address lp2 = makeAddr("lp2");
+        _mintAndApprove(lp2, address(pool), 1_000_000 * USDC, 0);
+        vm.startPrank(lp2);
+        uint256 shares = pool.deposit(1_000_000 * USDC, lp2);
+        uint256 rid = pool.requestRedeem(shares, lp2);
+        vm.stopPrank();
+        (,,, uint256 atRequest,,) = pool.requests(rid);
+        assertApproxEqAbs(atRequest, 1_000_000 * USDC, 1);
+
+        // Fees raise the share price while the request sits in the queue.
+        _create(_quote(alice, Side.SELL_BASE, 50_000 * USDC, 30 days));
+        vm.warp(block.timestamp + 60 days);
+        assertGt(pool.previewRedeem(shares), atRequest);
+
+        vm.prank(lp2);
+        uint256 assets = pool.claim(rid, shares);
+        assertEq(assets, atRequest); // value at request, not the higher value now
+    }
+
+    function test_claim_partialAndBounds() public {
+        uint256 shares = pool.balanceOf(lp) / 2;
+        vm.prank(lp);
+        uint256 rid = pool.requestRedeem(shares, lp);
+        vm.warp(block.timestamp + NOTICE);
+        vm.startPrank(lp);
+        vm.expectRevert(CertaPool.ZeroShares.selector);
+        pool.claim(rid, 0);
+        vm.expectRevert(
+            abi.encodeWithSelector(CertaPool.ClaimExceedsRequest.selector, shares + 1, shares)
+        );
+        pool.claim(rid, shares + 1);
+
+        uint256 first = pool.claim(rid, shares / 4);
+        assertApproxEqAbs(first, 125_000 * USDC, 1);
+        (,, uint256 left,,, bool open) = pool.requests(rid);
+        assertEq(left, shares - shares / 4);
+        assertTrue(open);
+        pool.claim(rid, left);
+        (,,,,, open) = pool.requests(rid);
+        assertFalse(open);
+        assertEq(pool.queuedShares(), 0);
+        vm.stopPrank();
+    }
+
+    function test_claim_cannotPushUtilisationAboveCap() public {
+        // Reserve 300k of 1M (30%). The 60% cap means at least 500k must stay: 500k claimable.
+        vm.prank(address(lm));
+        pool.reserve(99, 300_000 * USDC);
+        assertEq(pool.claimableUnderCap(), 500_000 * USDC);
+
+        uint256 shares = pool.balanceOf(lp);
+        vm.prank(lp);
+        uint256 rid = pool.requestRedeem(shares, lp);
+        vm.warp(block.timestamp + NOTICE);
+        // 70% of shares is ~700k: more than free-under-cap, though less than free assets.
+        uint256 part = (shares * 70) / 100;
+        vm.prank(lp);
+        vm.expectPartialRevert(CertaPool.UtilisationCapReached.selector);
+        pool.claim(rid, part);
+
+        vm.prank(lp);
+        uint256 got = pool.claim(rid, shares / 2);
+        assertApproxEqAbs(got, 500_000 * USDC, 1);
+        assertLe(pool.utilisationBps(), 6000);
+    }
+
+    function test_claimableUnderCap_withoutRiskManagerIsFreeAssets() public {
+        CertaPool bare = new CertaPool(IERC20(address(usdc)), admin, NOTICE);
+        assertEq(address(bare.riskManager()), address(0));
+        assertEq(bare.claimableUnderCap(), bare.freeAssets());
+        vm.prank(stranger);
+        vm.expectRevert();
+        bare.setRiskManager(IRiskManager(address(risk)));
+        vm.prank(admin);
+        bare.setRiskManager(IRiskManager(address(risk)));
+        assertEq(address(bare.riskManager()), address(risk));
+        // Empty pool: nothing reserved, nothing to claim.
+        assertEq(bare.claimableUnderCap(), 0);
+    }
+
+    function test_collectDeferred_recoversAPaymentTheEscrowCouldNotSend() public {
+        // If USDC ever blocked the pool, a seized deposit would be owed to it by the escrow.
+        uint256 id = _create(_quote(alice, Side.SELL_BASE, 10_000 * USDC, 30 days));
+        vm.warp(_lock(id).maturity + GRACE);
+        usdc.setBlocked(address(pool), true);
+        vm.prank(keeper);
+        settlement.settleDefault(id);
+        assertEq(escrow.claimable(address(usdc), address(pool)), 500 * USDC);
+
+        usdc.setBlocked(address(pool), false);
+        uint256 before = pool.totalAssets();
+        vm.prank(stranger); // anyone may trigger it; funds only reach the pool
+        pool.collectDeferred(IPullPayerClaim(address(escrow)));
+        assertEq(pool.totalAssets() - before, 500 * USDC);
+        assertEq(escrow.claimable(address(usdc), address(pool)), 0);
     }
 }

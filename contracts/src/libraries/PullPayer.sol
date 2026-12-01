@@ -17,14 +17,20 @@ abstract contract PullPayer {
     event Claimed(address indexed token, address indexed account, uint256 amount);
 
     error NothingToClaim();
+    /// @notice The contract does not hold enough of `token` yet (for example, a settlement
+    ///         payout owed while the float is being refilled). Try again later.
+    error ClaimNotYetFunded(address token, uint256 owed, uint256 balance);
 
     function _pay(IERC20 token, address to, uint256 amount) internal {
         if (amount == 0) return;
-        if (!token.trySafeTransfer(to, amount)) {
-            claimable[address(token)][to] += amount;
-            totalClaimable[address(token)] += amount;
-            emit PaymentDeferred(address(token), to, amount);
-        }
+        if (!token.trySafeTransfer(to, amount)) _defer(token, to, amount);
+    }
+
+    /// @dev Record `amount` as owed to `to`, claimable later by `to` only.
+    function _defer(IERC20 token, address to, uint256 amount) internal {
+        claimable[address(token)][to] += amount;
+        totalClaimable[address(token)] += amount;
+        emit PaymentDeferred(address(token), to, amount);
     }
 
     /// @notice Claim a deferred payment. Only to the original recipient, so a blocked
@@ -32,6 +38,8 @@ abstract contract PullPayer {
     function claim(address token) external {
         uint256 amount = claimable[token][msg.sender];
         if (amount == 0) revert NothingToClaim();
+        uint256 balance = IERC20(token).balanceOf(address(this));
+        if (balance < amount) revert ClaimNotYetFunded(token, amount, balance);
         claimable[token][msg.sender] = 0;
         totalClaimable[token] -= amount;
         IERC20(token).safeTransfer(msg.sender, amount);

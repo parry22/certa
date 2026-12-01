@@ -1,6 +1,7 @@
 // Copy contract addresses from contracts/deployments/<chainId>.json into
 // packages/config/src/deployments.json, keyed by chain id. The local chain (31337)
-// is skipped: a fork's addresses change with fork state, so they are never committed.
+// is skipped: a fork's addresses change with fork state, so they are never committed;
+// the local config profile reads contracts/deployments/31337.json at load time instead.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

@@ -6,6 +6,7 @@
  *   "USDC/EURC +3% at minute 5"
  *   "USDC/EURC -1.5% at second 30"
  *   "feed chainlink stale at minute 2"
+ *   "feed chainlink live at minute 4"     (unfreezes a stale feed)
  *   "feed stablefx skew +0.2% at minute 1"
  *   "venue down at minute 3 for 60 seconds"
  */
@@ -16,6 +17,7 @@ import type { Clock } from "./clock.js";
 export type ScenarioStep =
   | { atMs: number; kind: "move"; pair: Pair; bps: number }
   | { atMs: number; kind: "feedStale"; source: string }
+  | { atMs: number; kind: "feedLive"; source: string }
   | { atMs: number; kind: "feedSkew"; source: string; bps: number }
   | { atMs: number; kind: "venueDown"; durationMs: number };
 
@@ -42,10 +44,10 @@ export function parseStep(line: string): ScenarioStep {
     if (!(PAIRS as readonly string[]).includes(pair)) throw new Error(`Unknown pair "${pair}"`);
     return { atMs: at(n, unit), kind: "move", pair: pair as Pair, bps: pctToBps(pct) };
   }
-  m = /^feed (\S+) stale at (second|minute|hour) (\d+)$/.exec(s);
+  m = /^feed (\S+) (stale|live) at (second|minute|hour) (\d+)$/.exec(s);
   if (m) {
-    const [, source = "", unit = "", n = ""] = m;
-    return { atMs: at(n, unit), kind: "feedStale", source };
+    const [, source = "", state = "", unit = "", n = ""] = m;
+    return { atMs: at(n, unit), kind: state === "stale" ? "feedStale" : "feedLive", source };
   }
   m = /^feed (\S+) skew ([+-]?[\d.]+)% at (second|minute|hour) (\d+)$/.exec(s);
   if (m) {
@@ -97,17 +99,26 @@ export class Scenario {
     return [num, den];
   }
 
-  /** When the feed froze (ms since start), or null if it is live. */
+  /**
+   * When the feed froze (ms since start), or null if it is live. A "feedStale" step
+   * freezes the feed until a later "feedLive" step for the same source unfreezes it;
+   * a second "stale" while already frozen keeps the original freeze time.
+   */
   feedStaleSince(source: string): number | null {
-    const step = this.#active().find((s) => s.kind === "feedStale" && s.source === source);
-    return step ? step.atMs : null;
+    let frozenAt: number | null = null;
+    for (const s of this.#active()) {
+      if (s.kind === "feedStale" && s.source === source) frozenAt ??= s.atMs;
+      else if (s.kind === "feedLive" && s.source === source) frozenAt = null;
+    }
+    return frozenAt;
   }
 
-  feedSkewBps(source: string): number {
-    return this.#active()
+  /** Total skew applied to a feed by steps up to `atMs` (default now). */
+  feedSkewBps(source: string, atMs: number = this.elapsedMs()): number {
+    return this.steps
       .filter(
         (s): s is Extract<ScenarioStep, { kind: "feedSkew" }> =>
-          s.kind === "feedSkew" && s.source === source,
+          s.kind === "feedSkew" && s.source === source && s.atMs <= atMs,
       )
       .reduce((acc, s) => acc + s.bps, 0);
   }

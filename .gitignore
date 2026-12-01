@@ -4,10 +4,26 @@ dist/
 .turbo/
 coverage/
 *.tsbuildinfo
+
+# Compiled output never belongs next to TypeScript sources (tsc writes to dist/).
+# Enforced by scripts/check-src-artifacts.mjs.
+/packages/*/src/**/*.js
+/packages/*/src/**/*.js.map
+/packages/*/src/**/*.d.ts
+/packages/*/src/**/*.d.ts.map
+/services/*/src/**/*.js
+/services/*/src/**/*.js.map
+/services/*/src/**/*.d.ts
+/services/*/src/**/*.d.ts.map
+/apps/*/src/**/*.js
+/apps/*/src/**/*.js.map
+/apps/*/src/**/*.d.ts
+/apps/*/src/**/*.d.ts.map
 .env
 .env.*
 !.env.example
 .DS_Store
+.claude/settings.local.json
 
 # Foundry
 contracts/out/

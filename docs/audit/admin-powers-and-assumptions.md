@@ -33,35 +33,41 @@ FeeRouter. Settlement holds it on CollateralEscrow and LockManager.
 | `close`             | OPERATOR (Settlement) | Close an active lock as Settled or Defaulted                 | Only from Active; only those two statuses                                            |
 
 What limits a compromised PRICER key on a new lock: KYB allowlist (the caller must be the
-KYB-approved customer); deposit 5–10%; fee ≤ 1%; amounts must match the signed rate to
-within 1 minor unit; rate within 3% of the oracle mid; all RiskManager limits. On a
+KYB-approved customer); the deposit band, fee cap and oracle band as configured by ADMIN
+(deployed: deposit 5–10%, fee ≤ 1%, rate within 3% of the oracle mid; ADMIN can widen them
+to the hard bounds in the table above: fee ≤ 10%, band ≤ 20%, deposit up to 100%); amounts
+must match the signed rate to within 1 minor unit; a reserve of at least 1 minor unit; all
+RiskManager limits. On a
 cancel, the PRICER sets `cost` freely: a malicious cancel quote can only charge the
 customer who chooses to submit it.
 
 ### Settlement
 
-| Function         | Role               | Power                                             | Bound                                                                                                                               |
-| ---------------- | ------------------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `settle`         | Customer or KEEPER | Settle a matured lock                             | Pays exactly `receiveAmount`; takes exactly `deliverAmount` from the customer                                                       |
-| `settleDefault`  | KEEPER             | Seize the deposit to the pool                     | Only after maturity + grace period                                                                                                  |
-| `withdrawFloat`  | TREASURY           | Withdraw any float not owed as a deferred payment | **Can withdraw float needed for upcoming maturities.** Settlement then reverts with `InsufficientFloat` until the float is refilled |
-| `setGracePeriod` | ADMIN              | Default grace                                     | 0 < grace ≤ 30 days                                                                                                                 |
+| Function         | Role               | Power                         | Bound                                                                                                                            |
+| ---------------- | ------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `settle`         | Customer or KEEPER | Settle a matured lock         | Takes exactly `deliverAmount`; pays exactly `receiveAmount`, now or (float short) as an amount owed to the receiver              |
+| `settleDefault`  | KEEPER             | Seize the deposit to the pool | Only after maturity + the lock's grace; never once the customer has settled                                                      |
+| `withdrawFloat`  | TREASURY           | Withdraw any float not owed   | **Can withdraw float needed for upcoming maturities.** Those payouts then become owed (not reverted) until the float is refilled |
+| `setGracePeriod` | ADMIN              | Default grace                 | 0 < grace ≤ 30 days. Lowering it never shortens an existing lock's grace; raising it applies to existing locks                   |
 
 ### CertaPool
 
-| Function                     | Role     | Power                    | Bound                                        |
-| ---------------------------- | -------- | ------------------------ | -------------------------------------------- |
-| `reserve` / `releaseReserve` | OPERATOR | Earmark capital per lock | Reserve ≤ total assets; one reserve per lock |
-| `setWithdrawalNotice`        | ADMIN    | Withdrawal notice        | ≤ 90 days. Applies to new requests only      |
+| Function                     | Role     | Power                                      | Bound                                                                       |
+| ---------------------------- | -------- | ------------------------------------------ | --------------------------------------------------------------------------- |
+| `reserve` / `releaseReserve` | OPERATOR | Earmark capital per lock                   | Reserve ≤ total assets; one reserve per lock                                |
+| `setWithdrawalNotice`        | ADMIN    | Withdrawal notice                          | ≤ 90 days. Applies to new requests only                                     |
+| `setRiskManager`             | ADMIN    | Where claims read the utilisation cap from | Unset: claims are limited only by free assets. Wrong address: claims revert |
 
 The pool has no function that lets any role take investor assets. Assets leave only through
-`claim` (to the requester's chosen receiver, after notice, from free capital).
+`claim` (to the requester's chosen receiver, after notice, never above the utilisation cap,
+at the lower of the value at request and at claim). `collectDeferred` can only move USDC
+into the pool.
 
 ### CollateralEscrow
 
-| Function                    | Role     | Power                                                         |
-| --------------------------- | -------- | ------------------------------------------------------------- |
-| `recordDeposit` / `release` | OPERATOR | Record and pay out a lock's deposit, never more than recorded |
+| Function                    | Role     | Power                                                                                                       |
+| --------------------------- | -------- | ----------------------------------------------------------------------------------------------------------- |
+| `recordDeposit` / `release` | OPERATOR | Record and pay out a lock's deposit, never more than recorded. Seizing a deposit is a `release` to the pool |
 
 ### RiskManager
 
@@ -100,18 +106,19 @@ change contract code.
 2. **Every lock has a USDC leg.** Pairs are USDC/X. Risk limits are measured in that leg.
 3. **Rate convention.** `rate` = quote-token per base-token, 18 decimals. SELL_BASE: customer
    delivers USDC and receives EURC. BUY_BASE: the reverse.
-4. **The pricing engine is trusted within the bounds listed above.** The oracle band (3%) is a
-   sanity check against a compromised key, not a pricing input.
+4. **The pricing engine is trusted within the bounds listed above.** The oracle band (3% as
+   deployed) is a sanity check against a compromised key, not a pricing input.
 5. **The float is funded off-chain.** The treasury buys EURC (via Circle StableFX) before
-   maturities. The hedge on an FX venue covers the rate move. The contracts guarantee exact
-   payout or a revert; they do not guarantee the float is full.
+   maturities. The hedge on an FX venue covers the rate move. The contracts guarantee the
+   exact payout, paid at settlement or owed to the receiver until the float is refilled; they
+   do not guarantee the float is full. A customer who delivers can never be defaulted.
 6. **The pool is the economic counterparty for losses on-chain.** Cancellation costs and
    seized deposits go to the pool. Hedge P&L and venue margin are off-chain (Phase 3).
 7. **Early cancellation cost is never negative.** A customer exiting early at a favourable
    rate gets at most their deposit back.
 8. **Fees are paid up front and not refunded** on cancel or default.
-9. **Late settlement is allowed** until a keeper declares a default. A defaulted lock cannot
-   be settled.
+9. **Late settlement is allowed** until a keeper declares a default, after maturity plus the
+   lock's grace. A defaulted lock cannot be settled.
 10. **Deferred payments.** If a payout or refund transfer fails (for example, a blocked
     address), the amount becomes claimable by that same address only. It is not redirectable,
     so a blocked address cannot use Certa to route funds elsewhere.
@@ -121,12 +128,17 @@ change contract code.
 12. **Oracle sources on testnet are not independent.** Both are PushedPriceFeeds controlled by
     one key. No EUR/USD feed from Chainlink, Pyth (Core) or RedStone was confirmed on Arc
     testnet on 2026-12-01. **An independent on-chain source is required before mainnet.**
-13. **Pool share price.** Queued withdrawal shares keep bearing gains and losses until claimed
-    at the claim-time price. A 6-decimal virtual share offset defends the first deposit against
-    inflation attacks.
+13. **Pool share price.** A claim pays the lower of the shares' value at request and at claim:
+    queued shares bear losses but earn nothing. A 6-decimal virtual share offset defends the
+    first deposit against inflation attacks. Mature requests are not served in order; any can
+    claim, up to the utilisation cap.
 14. **Arc-specific.** Arc rejects transactions from protocol-blocked sender addresses. Contracts
     never send native value, so the native-USDC rules (no transfers to `address(0)`, 18
     decimals) do not apply.
+
+15. **Deployments are a fixed set.** A new LockManager must come with a new pool and escrow:
+    lock IDs restart at 1 and would collide on `reserveOf` and `depositOf`.
+16. **Every lock reserves pool capital.** A lock whose reserve would round to zero is rejected.
 
 ## Known limitations to resolve before mainnet
 
@@ -134,3 +146,5 @@ change contract code.
 - ADMIN to a Safe; roles split across separate keys; PRICER key in HSM or MPC custody.
 - Pool depositor eligibility (KYC/KYB allowlist) is not enforced on-chain yet (Phase 8).
 - Pilot caps (Phase 11) will be set through `setLimits`. They are on-chain once set.
+- The app's Postgres role owns the audit-log table and could disable its append-only trigger.
+  Production needs a separate, non-owner role.

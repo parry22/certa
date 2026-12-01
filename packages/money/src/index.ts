@@ -28,14 +28,22 @@ export interface Rate {
 export const RATE_DECIMALS = 18;
 const RATE_SCALE = 10n ** BigInt(RATE_DECIMALS);
 
-export type RoundingMode = "floor" | "ceil" | "halfEven";
+/**
+ * How to resolve a result that falls between two representable values.
+ * - "floor" / "ceil": toward -infinity / +infinity.
+ * - "halfEven": nearest, ties to the even neighbour (banker's rounding).
+ * - "halfUp": nearest, ties away from zero (1.5 → 2, -1.5 → -2).
+ */
+export type RoundingMode = "floor" | "ceil" | "halfEven" | "halfUp";
 
 export class MoneyError extends Error {
   override name = "MoneyError";
 }
 
 function assertAsset(code: string): asserts code is AssetCode {
-  if (!(code in ASSETS)) throw new MoneyError(`Unknown asset: ${code}`);
+  // Own keys only: `in` would also accept inherited names like "toString" or "__proto__".
+  if (typeof code !== "string" || !Object.hasOwn(ASSETS, code))
+    throw new MoneyError(`Unknown asset: ${code}`);
 }
 
 export function money(minor: bigint, currency: AssetCode): Money {
@@ -117,6 +125,13 @@ export function divRound(num: bigint, den: bigint, mode: RoundingMode): bigint {
       if (twice > den) return floor + 1n;
       return floor % 2n === 0n ? floor : floor + 1n;
     }
+    case "halfUp": {
+      const rem = num - floor * den; // 0 < rem < den
+      const twice = rem * 2n;
+      if (twice < den) return floor;
+      if (twice > den) return floor + 1n;
+      return num < 0n ? floor : floor + 1n; // tie: away from zero
+    }
   }
 }
 
@@ -133,13 +148,26 @@ export function parseRate(input: string, base: AssetCode, quote: AssetCode): Rat
   return Object.freeze({ scaled, base, quote });
 }
 
-export function formatRate(r: Rate, maxDecimals = RATE_DECIMALS): string {
-  const whole = r.scaled / RATE_SCALE;
-  const frac = (r.scaled % RATE_SCALE)
-    .toString()
-    .padStart(RATE_DECIMALS, "0")
-    .slice(0, maxDecimals)
-    .replace(/0+$/, "");
+/**
+ * Display a rate with at most `maxDecimals` decimals (trailing zeros dropped).
+ * Rounds half-up by default (1.08995 at 4 dp → "1.09", 1.08999 → "1.09"), so the
+ * shown rate is the nearest one rather than a truncation; pass `mode` to override.
+ */
+export function formatRate(
+  r: Rate,
+  maxDecimals = RATE_DECIMALS,
+  mode: RoundingMode = "halfUp",
+): string {
+  if (!Number.isInteger(maxDecimals) || maxDecimals < 0 || maxDecimals > RATE_DECIMALS) {
+    throw new MoneyError(`maxDecimals must be an integer from 0 to ${RATE_DECIMALS}`);
+  }
+  const unit = 10n ** BigInt(maxDecimals);
+  const rounded = divRound(r.scaled, 10n ** BigInt(RATE_DECIMALS - maxDecimals), mode);
+  const whole = rounded / unit;
+  const frac =
+    maxDecimals === 0
+      ? ""
+      : (rounded % unit).toString().padStart(maxDecimals, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : whole.toString();
 }
 

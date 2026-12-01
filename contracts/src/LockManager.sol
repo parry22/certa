@@ -96,6 +96,8 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
     error WrongLock();
     error InvalidStatus();
     error InvalidConfig();
+    /// @notice The notional is so small that its pool reserve rounds to zero.
+    error ReserveTooSmall(uint256 usdcNotional);
 
     constructor(
         address admin,
@@ -148,6 +150,8 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
         }
         _checkEconomics(q, l.usdcNotional);
         l.reserve = (l.usdcNotional * params.reserveBps) / BPS;
+        // A zero reserve could never be released, so the lock could never close.
+        if (l.reserve == 0) revert ReserveTooSmall(l.usdcNotional);
 
         lockId = nextLockId++;
         quoteNonceUsed[q.nonce] = true;

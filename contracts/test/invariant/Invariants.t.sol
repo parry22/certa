@@ -38,6 +38,7 @@ contract InvariantsTest is StdInvariant, Base {
             ),
             customers
         );
+        handler.setExtra(usdc, eurc, treasury, lp);
         targetContract(address(handler));
         // Arc rejects transactions sent from protocol-blocked addresses ("Blocked address"),
         // which random fuzzer senders can hit. The handler acts through vm.prank anyway.
@@ -88,11 +89,37 @@ contract InvariantsTest is StdInvariant, Base {
         assertEq(risk.netExposure(PAIR), net);
     }
 
+    /// Owed payouts are fully recorded: per-customer claims add up to the contract total,
+    /// so TREASURY can never withdraw float that is owed.
+    function invariant_owedPayoutsTracked() public view {
+        address[2] memory tokens = [address(usdc), address(eurc)];
+        for (uint256 t; t < 2; ++t) {
+            uint256 sum;
+            for (uint256 i; i < 3; ++i) {
+                sum += settlement.claimable(tokens[t], handler.customerAt(i));
+            }
+            assertEq(settlement.totalClaimable(tokens[t]), sum, "owed bookkeeping");
+        }
+    }
+
+    /// Lowering the grace never shortens an existing lock's grace.
+    function invariant_graceNeverShortened() public view {
+        assertEq(handler.ghostGraceShortened(), 0);
+    }
+
+    /// LP claims never push utilisation above the cap or pay more than the request value.
+    function invariant_lpClaimsRespectCapAndRequestValue() public view {
+        assertEq(handler.ghostClaimAboveCap(), 0, "utilisation cap");
+        assertEq(handler.ghostClaimAboveRequestValue(), 0, "value at request");
+    }
+
     function invariant_callSummary() public view {
         // Not an assertion: shows with -vv that the run really created, settled and
         // settled-while-paused (so the invariants above were exercised).
         console2.log("locks created", handler.ghostLocksCreated());
         console2.log("settled", handler.ghostSettled());
         console2.log("settled while paused", handler.ghostPausedSettles());
+        console2.log("settled with payout owed", handler.ghostOwedSettles());
+        console2.log("LP claims", handler.ghostLpClaims());
     }
 }

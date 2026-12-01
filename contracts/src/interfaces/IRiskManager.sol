@@ -11,5 +11,7 @@ interface IRiskManager {
         uint256 usdcNotional,
         uint256 reserve
     ) external;
+    /// @notice Maximum pool utilisation (reserved / total assets), in basis points.
+    function maxUtilisationBps() external view returns (uint16);
     function releaseLock(address customer, bytes32 pairId, Side side, uint256 usdcNotional) external;
 }

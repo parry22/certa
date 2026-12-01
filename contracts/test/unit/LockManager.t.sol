@@ -231,6 +231,23 @@ contract LockManagerTest is Base {
         lm.createLock(q, sig);
     }
 
+    function test_createLock_revertsWhenReserveRoundsToZero() public {
+        // 9 minor units at a 10% reserve gives a zero reserve, which could never be
+        // released: such a lock could never settle, cancel or default.
+        Quote memory q = _quote(alice, Side.SELL_BASE, 9, 30 days);
+        bytes memory sig = _sign(q);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(LockManager.ReserveTooSmall.selector, 9));
+        lm.createLock(q, sig);
+
+        // 10 minor units reserves 1 and works.
+        q = _quote(alice, Side.SELL_BASE, 10, 30 days);
+        sig = _sign(q);
+        vm.prank(alice);
+        uint256 id = lm.createLock(q, sig);
+        assertEq(_lock(id).reserve, 1);
+    }
+
     function test_createLock_isAtomic_nothingChangesOnRiskFailure() public {
         Quote memory q = _quote(alice, Side.SELL_BASE, 60_000 * USDC, 30 days);
         uint256 before = usdc.balanceOf(alice);

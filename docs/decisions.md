@@ -11,22 +11,22 @@ Read on 2026-12-01 at docs.arc.io: `llms.txt`, `references/connect-to-arc.md`,
 `references/evm-differences.md`, `tutorials/install-arc-foundry.md`,
 `tutorials/deploy-on-arc.md`.
 
-| Fact                    | Value                                                                                                                                                                                   | Where used                                                     |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Testnet chain ID        | 5042002                                                                                                                                                                                 | `packages/config`                                              |
-| Mainnet chain ID        | 5042                                                                                                                                                                                    | `packages/config` (locked)                                     |
-| Testnet RPC             | `https://rpc.testnet.arc.io` (WS: `wss://rpc.testnet.arc.io`)                                                                                                                           | config, `foundry.toml`                                         |
-| StableFX FxEscrow       | Testnet `0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10`, mainnet `0xe2E5F173576B513d994073CCbDaCBE027d43DFe6`; takers approve USDC to Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3` | Phase 1+ (settlement liquidity)                                |
-| Testnet explorer        | `https://explorer.testnet.arc.io` (Blockscout)                                                                                                                                          | config, deploy script                                          |
-| Faucet                  | `https://faucet.circle.com` (Arc Testnet, USDC or EURC)                                                                                                                                 | README                                                         |
-| USDC (ERC-20 interface) | `0x3600000000000000000000000000000000000000`, 6 decimals, same on mainnet                                                                                                               | config                                                         |
-| EURC (testnet)          | `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a`, 6 decimals                                                                                                                                | config                                                         |
-| EURC (mainnet)          | `0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1`, 6 decimals (checked on-chain 2026-12-01)                                                                                                  | `packages/config` production profile (still locked)            |
-| Gas token               | USDC. The native balance uses **18** decimals; the ERC-20 interface uses **6**; both are one balance                                                                                    | See "USDC decimals" below                                      |
-| Fee floor               | Transactions with `maxFeePerGas` under 20 gwei are silently dropped                                                                                                                     | Testnet deploy uses 25 gwei; `config.chain.minMaxFeePerGasWei` |
-| EVM baseline            | Osaka. `PREVRANDAO` = 0, no blob txs, value transfers to `address(0)` revert                                                                                                            | `foundry.toml` notes                                           |
-| Contract verification   | Blockscout, `--verifier-url https://explorer.testnet.arc.io/api/`                                                                                                                       | `contracts/scripts/deploy-testnet.sh`                          |
-| Arc Foundry             | Circle ships `arc-forge` / `arc-anvil` / `arc-cast`; stock Anvil does not reproduce Arc behaviour                                                                                       | Installed v0.8.0-4; see "Foundry build" below                  |
+| Fact                    | Value                                                                                                                                                                                   | Where used                                                                       |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Testnet chain ID        | 5042002                                                                                                                                                                                 | `packages/config`                                                                |
+| Mainnet chain ID        | 5042                                                                                                                                                                                    | `packages/config` (locked)                                                       |
+| Testnet RPC             | `https://rpc.testnet.arc.io` (WS: `wss://rpc.testnet.arc.io`)                                                                                                                           | config, `foundry.toml`                                                           |
+| StableFX FxEscrow       | Testnet `0xd68256f4D69C6BbEcB873D8588AE0Dc6B8E22E10`, mainnet `0xe2E5F173576B513d994073CCbDaCBE027d43DFe6`; takers approve USDC to Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3` | Phase 1+ (settlement liquidity)                                                  |
+| Testnet explorer        | `https://explorer.testnet.arc.io` (Blockscout)                                                                                                                                          | config, deploy script                                                            |
+| Faucet                  | `https://faucet.circle.com` (Arc Testnet, USDC or EURC)                                                                                                                                 | README                                                                           |
+| USDC (ERC-20 interface) | `0x3600000000000000000000000000000000000000`, 6 decimals, same on mainnet                                                                                                               | config                                                                           |
+| EURC (testnet)          | `0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a`, 6 decimals                                                                                                                                | config                                                                           |
+| EURC (mainnet)          | `0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1`, 6 decimals (checked on-chain 2026-12-01)                                                                                                  | `packages/config` production profile (still locked)                              |
+| Gas token               | USDC. The native balance uses **18** decimals; the ERC-20 interface uses **6**; both are one balance                                                                                    | See "USDC decimals" below                                                        |
+| Fee floor               | Transactions with `maxFeePerGas` under 20 gwei are silently dropped                                                                                                                     | Testnet scripts use a 40 gwei cap, 1 gwei tip; `config.chain.minMaxFeePerGasWei` |
+| EVM baseline            | Osaka. `PREVRANDAO` = 0, no blob txs, value transfers to `address(0)` revert                                                                                                            | `foundry.toml` notes                                                             |
+| Contract verification   | Blockscout, `--verifier-url https://explorer.testnet.arc.io/api/`                                                                                                                       | `contracts/scripts/deploy-testnet.sh`                                            |
+| Arc Foundry             | Circle ships `arc-forge` / `arc-anvil` / `arc-cast`; stock Anvil does not reproduce Arc behaviour                                                                                       | Installed v0.8.0-4; see "Foundry build" below                                    |
 
 Not found in the docs: a recommended `solc` version or `evm_version`, Hardhat config.
 
@@ -73,8 +73,10 @@ Ethereum rules and still reports them as passing. So:
 - Every contracts script calls `arc-forge` / `arc-anvil`, never plain `forge` / `anvil`.
 - Local install: the macOS arm64 archive, checked with `shasum -a 256 -c` against the published
   `.sha256` file and with `gh attestation verify --repo circlefin/arc-foundry`.
-- CI downloads the `x86_64-unknown-linux-gnu` archive, checks it with `sha256sum -c` and installs
-  the same three binaries. The version is pinned in `.github/workflows/ci.yml` (`ARC_FOUNDRY_VERSION`).
+- CI downloads the `x86_64-unknown-linux-gnu` archive, checks it against a SHA-256 pinned in
+  `.github/workflows/ci.yml` (`ARC_FOUNDRY_SHA256`, not the release's own `.sha256` file) and
+  with `gh attestation verify`, then installs the same three binaries. The version is pinned
+  there too (`ARC_FOUNDRY_VERSION`).
 - Compile target stays `evm_version = "prague"`, at or below Arc's Osaka baseline as the
   README requires. On Arc, `evm_version` only picks bytecode; the Arc chainspec sets the rules.
 - No hardfork is pinned. Local runs use the newest Arc hardfork, and forks auto-detect the
@@ -105,8 +107,9 @@ checks that `sandbox` and `staging` load it. The broadcast record is in
 rules apply and the real USDC and EURC contracts exist locally at their testnet addresses.
 `arc-cast rpc anvil_nodeInfo` reports `network: arc`. `ARC_FORK=0` runs a blank, offline Arc chain.
 Local addresses depend on fork state, so they are never committed. The sync script skips
-chain 31337 and `contracts/deployments/31337.json` is gitignored. Phase 1 decides how local
-services discover local contract addresses.
+chain 31337 and `contracts/deployments/31337.json` is gitignored. The `local` config profile
+reads that file at load time when it exists (written by `pnpm contracts:deploy:local`), and
+has no contract addresses when it doesn't.
 
 ### Config
 
@@ -119,7 +122,10 @@ services discover local contract addresses.
   health checks report it as failing.
 - Risk and fee defaults follow the brief: $50K per lock, $250K per customer, $1M net per pair,
   60% pool utilisation, 7-day withdrawal notice, 0.30% fee, 30 s quote TTL, 60 s feed
-  staleness, 0.15% (15 bps) max feed disagreement.
+  staleness for quoting, 0.15% (15 bps) max feed disagreement. The on-chain oracle check is a
+  looser 1 h backstop (`pricing.onchainMaxFeedStalenessSeconds`; see "Review fixes" below).
+- Arc mainnet RPC and explorer URLs in the `production` profile were not on the docs pages
+  read above. Check them before mainnet.
 - Contract addresses come from `packages/config/src/deployments.json`, keyed by chain ID,
   and are written by `scripts/sync-deployments.mjs` after a deploy.
 
@@ -195,6 +201,13 @@ Also decided while building (within the approved plan):
 - **Cancellation cost goes to the pool**, which bears the hedge unwind.
 - **Pull payments:** failed payouts and refunds stay claimable by the same address only.
 - **Events:** `LockCreated` carries the full `Lock` struct as one tuple for the indexer.
+- **Function names differ from the brief's table** where the brief's shape could not hold:
+  | Brief                                          | Code                                                          | Why                                                                                        |
+  | ---------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+  | `cancelLock(id)`                               | `cancelLock(id, cancelQuote, signature)`                      | The cancel cost is priced off-chain and signed by PRICER, like a quote                     |
+  | CollateralEscrow `deposit`, `release`, `seize` | `recordDeposit`, `release(lockId, to, amount)`                | Seizing is a release to the pool; LockManager and Settlement both hold OPERATOR            |
+  | CertaPool `requestWithdraw`, `withdraw`        | `requestRedeem(shares, receiver)`, `claim(requestId, shares)` | Requests are in shares; ERC-4626 `withdraw`/`redeem` revert so the notice can't be skipped |
+  | FeeRouter `distribute(lockId)`                 | `distribute(lockId, fee, partnerId)`                          | The router holds no lock data; LockManager passes the amounts                              |
 
 Full list of admin powers and assumptions: [audit/admin-powers-and-assumptions.md](audit/admin-powers-and-assumptions.md).
 
@@ -228,9 +241,13 @@ Blocked address`). The invariant fuzzer's random senders hit this, so the invari
 - **`arc-forge coverage` leaves instrumented artifacts** that make `forge script` fail with
   `No contract bytecode`. Run `arc-forge build --force` after coverage.
 - **Blockscout rate-limits verification** ("Too many requests"). Deploy-time `--verify` gets
-  through about two contracts; the rest are re-verified one at a time with pauses.
+  through about two contracts. Verify the rest through the v2 endpoint (see "Verification"
+  below), which is not rate-limited the same way.
 
 ### Testnet deployment (2026-12-01)
+
+Superseded on 2026-12-02 by the redeploy under "Review fixes after Phase 1" below. These
+contracts are still on testnet but no longer in config.
 
 27 transactions, blocks 75079527–75079542, 11.75M gas in total. The deployer
 `0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E` holds every role (testnet only).
@@ -264,3 +281,93 @@ The script asserted the payout: exactly 4,590,000 EURC minor units (4.59 EURC).
 two contracts. The rest were verified through the v2 endpoint
 (`POST /api/v2/smart-contracts/<address>/verification/via/standard-input`) with the standard
 JSON from `arc-forge verify-contract --show-standard-json-input`, which accepted them right away.
+
+## Review fixes after Phase 1 (2026-12-02)
+
+Two independent reviews of Phases 0 and 1 (contracts; TypeScript, infra and CI) found no
+high-severity contract bug. Everything they found is fixed on branch `fix/review-phase-0-1`.
+
+### Decisions approved
+
+| #   | Problem                                                                                              | Decision                                                                                                                                                                                                                                                                                                                                                       |
+| --- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Q1  | A short EURC float made `settle` revert, after which KEEPER could seize a willing customer's deposit | **Settle, owe the payout.** `settle` always takes the delivery, returns the deposit and closes the lock as Settled. If the float can't cover the payout, the exact amount is recorded as owed to the receiver (`PayoutOwed`), claimable by them only once the float is refilled. TREASURY can never withdraw owed float. `floatShortfall(token)` shows the gap |
+| Q2  | An LP could queue a withdrawal at deposit time and later claim with no notice, while still earning   | **Claims pay the lower of the value at request and at claim.** Queued shares take losses but earn nothing, so queuing early gains nothing                                                                                                                                                                                                                      |
+| Q3  | LP claims could push pool utilisation above the 60% cap                                              | **Claims respect the cap**, read from RiskManager (`maxUtilisationBps`). Partial claims are allowed (`claim(requestId, shares)`). The queue is still not first-in-first-out                                                                                                                                                                                    |
+| Q4  | `setGracePeriod` applied to existing locks, so ADMIN could cut the promised 48h                      | **Lowering never shortens an existing lock.** A lock gets the largest of the current grace, the grace in force when its block began, and any grace set during that block. Raising helps existing locks                                                                                                                                                         |
+| Q5  | On-chain feed staleness 1 h; config said 60 s                                                        | **Keep both, named.** 60 s is the pricing engine's quoting limit (`pricing.maxFeedStalenessSeconds`). 1 h is the on-chain backstop (`ONCHAIN_MAX_STALENESS` in the deploy script, `pricing.onchainMaxFeedStalenessSeconds` in config), because real feeds update far less often than every minute                                                              |
+
+### Other contract fixes
+
+- **Zero reserve:** a lock whose reserve rounded to 0 could never settle, cancel or default.
+  `createLock` now reverts `ReserveTooSmall` (the smallest lock at a 10% reserve is 10 minor units).
+- **Deferred payments to the pool:** if USDC ever blocked the pool, a seized deposit or cancel
+  cost owed to it would have been stuck. `CertaPool.collectDeferred(from)` claims it (anyone
+  may call; funds only reach the pool).
+- **Claims wait for funding:** a claim larger than the contract's balance reverts
+  `ClaimNotYetFunded` instead of a token error.
+- `Roles.sol` comment corrected: RISK only pauses; ADMIN alone sets limits.
+- The testnet deploy script no longer passes the key on the command line (it was visible in `ps`).
+
+The invariant fuzzer found two more grace edge cases while these were built (a lower grace set
+in the same block as a lock's creation, before or after it). Both are covered by the rule in Q4
+and by unit tests.
+
+### Other TypeScript, infra and CI fixes
+
+- **Money tests now test the source.** Compiled `index.js`/`.d.ts` files committed in
+  `packages/money/src` shadowed `index.ts`, so the tests ran stale code. They are deleted,
+  gitignored, and `scripts/check-src-artifacts.mjs` (run by `pnpm lint`) fails if any return.
+- **Health checks:** every check times out after 2 s (503 instead of hanging when Redis is
+  down); the API reports stub adapters as failing; pricing applies the staleness and
+  disagreement limits; workers report failing when the BullMQ worker stops.
+- **Shutdown:** 10 s overall timeout; a second signal forces exit.
+- **Schemas:** `rateSchema` no longer throws from `safeParse`; amounts that are `uint256`
+  on-chain are non-negative; fee, deposit and reserve are USDC; Quote, Lock and the new
+  CancelQuote schemas mirror `Types.sol` (maturity in unix seconds).
+- **Mocks:** `MockYieldSource` is true simple interest, independent of how often it is
+  polled; a frozen `MockPriceFeed` no longer moves.
+- **Money:** `assertAsset` rejects prototype keys; `formatRate` rounds half-up.
+- **Env:** Turborepo now passes `ARC_FORK`, `ARC_TESTNET_RPC_URL` and `CERTA_*` to `pnpm dev`;
+  Next apps load the root `.env`, so `CERTA_PRODUCT_NAME` reaches them; `FOUNDRY_PROFILE` is
+  part of the cache hash.
+- **CI:** the Arc Foundry archive is checked against a pinned SHA-256 and its build attestation.
+
+### Testnet redeploy (2026-12-02)
+
+The fixed contracts replace the Phase 1 set (not upgradeable, so a fresh deploy). 28
+transactions, blocks 75105740–75105760, 12.57M gas in total. Same parameters as Phase 1.
+All are verified on Blockscout (Hello is unchanged).
+
+| Contract                      | Address                                      |
+| ----------------------------- | -------------------------------------------- |
+| LockManager                   | `0xC02E072328C2469Dee00E07AF5585E76322bd2b4` |
+| Settlement                    | `0x9ED14Edd0e56544e16D41620d7fF2537B27019d7` |
+| CertaPool                     | `0x2B5021910134a107616A5B70c62743A39cd8EC79` |
+| CollateralEscrow              | `0xA8Cff77Fa0A0F42df628c419d07891035Ba6e1CD` |
+| RiskManager                   | `0x3ba04bE2DD38C27ECb55A09EA993E0F9D974F347` |
+| OracleAdapter                 | `0xFda87B16e7D608B52754FFB6a109a1d123520433` |
+| FeeRouter                     | `0x88b74AC6b2840f3FD7d92A442d9be5b5fa645694` |
+| PriceFeedPrimary (stand-in)   | `0x58505003AE624De8f1BAEcE4463db9829D999CA9` |
+| PriceFeedSecondary (stand-in) | `0x0b9077Cf1DA86dB6D85b295bE82e5AE9D55f1C07` |
+
+**End-to-end lock on the new set:** 5 USDC sold for 4.59 EURC at 0.918, a 10-minute tenor.
+The script asserted the payout: exactly 4,590,000 EURC minor units.
+
+| Step                | Tx                                                                   | Block    |
+| ------------------- | -------------------------------------------------------------------- | -------- |
+| createLock (lock 1) | `0x6a559e92c8a25fa3c3553bae6858122ac66619aba727d72b4a781a6ad17a3923` | 75106730 |
+| settle (lock 1)     | `0xa62bc04aed10ad60ece1918a85ebba761b41fffe6ad7e1b1fb7e100e0d0f3458` | 75108211 |
+
+### Known, not fixed
+
+- The app connects to Postgres as the table owner, which can disable the audit-log trigger.
+  Fine for development; production needs a separate, non-owner app role (Phase 4).
+- A future LockManager must come with a new pool and escrow ("fixed set"); reusing them would
+  collide on lock IDs.
+
+### Tests
+
+97 contract tests under Arc rules, 8 invariants (512×128 in CI), 100% line, statement, branch
+and function coverage on every contract in `src/`. New invariants: owed payouts fully
+recorded, grace never shortened, LP claims within the cap and the value at request.

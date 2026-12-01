@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Checkpoints} from "@openzeppelin/contracts/utils/structs/Checkpoints.sol";
 import {ICollateralEscrow} from "./interfaces/ICollateralEscrow.sol";
 import {ILockManager} from "./interfaces/ILockManager.sol";
 import {PullPayer} from "./libraries/PullPayer.sol";
@@ -15,16 +16,25 @@ import {Lock, LockStatus} from "./libraries/Types.sol";
 ///         from the settlement float. The payout never depends on the market rate at
 ///         settlement. Pausing never applies here: existing locks always settle.
 /// @dev The float (USDC and EURC) is topped up by the treasury, which buys EURC through
-///      StableFX ahead of maturities; the hedge covers the rate move. If the float is short,
-///      `settle` reverts (InsufficientFloat) and the risk monitor alerts.
+///      StableFX ahead of maturities; the hedge covers the rate move. If the float is short
+///      when a customer settles, the lock still settles: the customer's delivery is taken,
+///      and the exact payout is recorded as owed to the receiver (claimable by them only,
+///      once the float is refilled). A customer who delivers can never be defaulted.
 ///      Customers approve this contract for the token they deliver.
 contract Settlement is AccessControl, PullPayer {
     using SafeERC20 for IERC20;
+    using Checkpoints for Checkpoints.Trace208;
 
     ILockManager public immutable lockManager;
     ICollateralEscrow public immutable escrow;
     address public immutable pool;
+    /// @notice The current default grace. A lock gets the larger of this and the grace in
+    ///         force when it was created, so lowering it never shortens existing locks.
     uint64 public gracePeriod;
+    /// @dev Grace at the end of each block in which it changed.
+    Checkpoints.Trace208 internal _graceHistory;
+    /// @dev Largest grace set during each block in which it changed.
+    mapping(uint48 timestamp => uint64) internal _maxGraceInBlock;
 
     event LockSettled(
         uint256 indexed lockId,
@@ -34,6 +44,10 @@ contract Settlement is AccessControl, PullPayer {
         uint256 delivered
     );
     event LockDefaulted(uint256 indexed lockId, uint256 depositSeized);
+    /// @notice The float was short at settlement; `amount` is owed to `receiver`.
+    event PayoutOwed(
+        uint256 indexed lockId, address indexed receiver, address token, uint256 amount
+    );
     event FloatFunded(address indexed token, address indexed from, uint256 amount);
     event FloatWithdrawn(address indexed token, address indexed to, uint256 amount);
     event GracePeriodSet(uint64 gracePeriod);
@@ -72,11 +86,14 @@ contract Settlement is AccessControl, PullPayer {
 
         IERC20(l.deliverToken).safeTransferFrom(l.customer, address(this), l.deliverAmount);
 
-        uint256 available = floatAvailable(l.receiveToken);
-        if (available < l.receiveAmount) {
-            revert InsufficientFloat(l.receiveToken, l.receiveAmount, available);
+        // Checked after taking the delivery: when delivering and receiving the same token
+        // (never in v1, where pairs are USDC/X) the delivery counts toward the float.
+        if (floatAvailable(l.receiveToken) >= l.receiveAmount) {
+            _pay(IERC20(l.receiveToken), l.receiver, l.receiveAmount);
+        } else {
+            _defer(IERC20(l.receiveToken), l.receiver, l.receiveAmount);
+            emit PayoutOwed(lockId, l.receiver, l.receiveToken, l.receiveAmount);
         }
-        _pay(IERC20(l.receiveToken), l.receiver, l.receiveAmount);
 
         escrow.release(lockId, l.customer, l.deposit);
         lockManager.close(lockId, LockStatus.Settled);
@@ -87,8 +104,8 @@ contract Settlement is AccessControl, PullPayer {
     function settleDefault(uint256 lockId) external onlyRole(Roles.KEEPER) {
         Lock memory l = lockManager.getLock(lockId);
         if (l.status != LockStatus.Active) revert LockNotActive(lockId);
-        uint256 defaultableAt = uint256(l.maturity) + gracePeriod;
-        if (block.timestamp < defaultableAt) revert GraceNotElapsed(defaultableAt);
+        uint256 defaultAt = uint256(l.maturity) + graceFor(l.createdAt);
+        if (block.timestamp < defaultAt) revert GraceNotElapsed(defaultAt);
 
         escrow.release(lockId, pool, l.deposit);
         lockManager.close(lockId, LockStatus.Defaulted);
@@ -114,7 +131,39 @@ contract Settlement is AccessControl, PullPayer {
 
     /// @notice Float balance not owed to anyone as a deferred payment.
     function floatAvailable(address token) public view returns (uint256) {
-        return IERC20(token).balanceOf(address(this)) - totalClaimable[token];
+        uint256 balance = IERC20(token).balanceOf(address(this));
+        uint256 owed = totalClaimable[token];
+        return balance > owed ? balance - owed : 0;
+    }
+
+    /// @notice How much the treasury must add before every owed payment can be claimed.
+    function floatShortfall(address token) external view returns (uint256) {
+        uint256 balance = IERC20(token).balanceOf(address(this));
+        uint256 owed = totalClaimable[token];
+        return owed > balance ? owed - balance : 0;
+    }
+
+    /// @notice Grace for a lock created at `createdAt`: the largest of the current grace, the
+    ///         grace in force when its block began, and any grace set during that block.
+    /// @dev Several changes can share a block with the lock's creation, in any order, so the
+    ///      lock gets the largest value in force at any point in that block.
+    function graceFor(uint64 createdAt) public view returns (uint64) {
+        // casting is safe: block timestamps fit in uint48 for millions of years.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint48 key = uint48(createdAt);
+        uint256 g = gracePeriod;
+        uint256 atBlockStart = key == 0 ? 0 : _graceHistory.upperLookup(key - 1);
+        if (atBlockStart > g) g = atBlockStart;
+        if (_maxGraceInBlock[key] > g) g = _maxGraceInBlock[key];
+        // casting is safe: every stored grace is at most 30 days.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint64(g);
+    }
+
+    /// @notice When KEEPER may declare `lockId` defaulted.
+    function defaultableAt(uint256 lockId) external view returns (uint256) {
+        Lock memory l = lockManager.getLock(lockId);
+        return uint256(l.maturity) + graceFor(l.createdAt);
     }
 
     function setGracePeriod(uint64 grace) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -124,6 +173,11 @@ contract Settlement is AccessControl, PullPayer {
     function _setGrace(uint64 grace) internal {
         if (grace == 0 || grace > 30 days) revert InvalidConfig();
         gracePeriod = grace;
+        // casting is safe: block.timestamp fits in uint48 for millions of years.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint48 nowKey = uint48(block.timestamp);
+        _graceHistory.push(nowKey, grace);
+        if (grace > _maxGraceInBlock[nowKey]) _maxGraceInBlock[nowKey] = grace;
         emit GracePeriodSet(grace);
     }
 }

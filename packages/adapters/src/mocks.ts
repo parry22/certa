@@ -50,12 +50,16 @@ export class MockPriceFeed implements PriceFeed {
     private readonly baseRates: Record<Pair, Rate>,
   ) {}
 
+  /**
+   * While the feed is frozen by a "feedStale" step, both price and timestamp are those
+   * at the freeze time: later move and skew steps only show once it is live again.
+   */
   async getPrice(pair: Pair): Promise<PriceQuote> {
     const staleAt = this.scenario.feedStaleSince(this.source);
     const t = staleAt ?? this.scenario.elapsedMs();
     const [num, den] = this.scenario.moveFactor(pair, t);
     let rate = scaleRate(this.baseRates[pair], num, den);
-    const skew = this.scenario.feedSkewBps(this.source);
+    const skew = this.scenario.feedSkewBps(this.source, t);
     if (skew !== 0) rate = scaleRate(rate, BigInt(10_000 + skew), 10_000n);
     const updatedAt =
       staleAt === null
@@ -253,48 +257,70 @@ export class MockEmail implements EmailSender {
 }
 
 const YEAR_MS = 365n * 24n * 3_600_000n;
+/** Interest is tracked exactly as minor units × 10^4 bps × ms-per-year. */
+const INTEREST_DEN = 10_000n * YEAR_MS;
 
-/** Simple (non-compounding) accrual at a fixed APY, driven by the clock. */
+/**
+ * Simple (non-compounding) interest at a fixed APY, driven by the clock: interest
+ * accrues on principal only, linearly in elapsed time, and is never added to principal.
+ * `balance()` is a pure read, so the result does not depend on how often it is polled.
+ * Deposits and withdrawals settle the interest accrued so far (kept exactly, unrounded)
+ * before changing principal; withdrawals take accrued interest first, then principal.
+ * Balances are rounded down to whole minor units only when read.
+ */
 export class MockYieldSource implements YieldSource {
   readonly [MOCK] = true;
   readonly name = "mock-yield";
-  #balance = money(0n, "USDC");
-  #lastMs: number;
+  #principal = 0n;
+  /** Interest settled at the last principal change, scaled by INTEREST_DEN. */
+  #settled = 0n;
+  /** When principal last changed. */
+  #sinceMs: number;
 
   constructor(
     private readonly clock: Clock,
     private readonly apy = 450,
   ) {
-    this.#lastMs = clock.now().getTime();
+    this.#sinceMs = clock.now().getTime();
   }
 
-  #accrue(): void {
-    const now = this.clock.now().getTime();
-    const elapsed = BigInt(now - this.#lastMs);
-    const interest = divRound(
-      this.#balance.minor * BigInt(this.apy) * elapsed,
-      10_000n * YEAR_MS,
-      "floor",
-    );
-    this.#balance = money(this.#balance.minor + interest, "USDC");
-    this.#lastMs = now;
+  /** Interest accrued up to now, scaled by INTEREST_DEN. Does not change state. */
+  #interestScaled(): bigint {
+    const elapsed = BigInt(this.clock.now().getTime() - this.#sinceMs);
+    return this.#settled + this.#principal * BigInt(this.apy) * elapsed;
+  }
+
+  #settle(): void {
+    this.#settled = this.#interestScaled();
+    this.#sinceMs = this.clock.now().getTime();
+  }
+
+  #assertUsdc(amount: Money): void {
+    if (amount.currency !== "USDC" || amount.minor <= 0n) {
+      throw new Error("Yield-source amounts must be positive USDC");
+    }
   }
 
   async deposit(amount: Money): Promise<void> {
-    this.#accrue();
-    this.#balance = addMoney(this.#balance, amount);
+    this.#assertUsdc(amount);
+    this.#settle();
+    this.#principal += amount.minor;
   }
 
   async withdraw(amount: Money): Promise<void> {
-    this.#accrue();
-    if (compareMoney(amount, this.#balance) > 0)
+    this.#assertUsdc(amount);
+    this.#settle();
+    const interest = this.#settled / INTEREST_DEN; // whole minor units available
+    if (amount.minor > this.#principal + interest) {
       throw new Error("Insufficient yield-source balance");
-    this.#balance = subMoney(this.#balance, amount);
+    }
+    const fromInterest = amount.minor < interest ? amount.minor : interest;
+    this.#settled -= fromInterest * INTEREST_DEN;
+    this.#principal -= amount.minor - fromInterest;
   }
 
   async balance(): Promise<Money> {
-    this.#accrue();
-    return this.#balance;
+    return money(this.#principal + this.#interestScaled() / INTEREST_DEN, "USDC");
   }
 
   async apyBps(): Promise<number> {

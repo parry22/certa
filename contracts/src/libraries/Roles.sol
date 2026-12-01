@@ -8,7 +8,7 @@ library Roles {
     bytes32 internal constant PRICER = keccak256("certa.role.PRICER");
     /// @notice Settles locks at maturity and declares defaults.
     bytes32 internal constant KEEPER = keccak256("certa.role.KEEPER");
-    /// @notice Pauses new locks and sets risk limits.
+    /// @notice Pauses new locks (globally or per pair). Only ADMIN sets risk limits and unpauses.
     bytes32 internal constant RISK = keccak256("certa.role.RISK");
     /// @notice Can only pause new locks (fast incident response).
     bytes32 internal constant PAUSER = keccak256("certa.role.PAUSER");

@@ -7,7 +7,9 @@ import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {ERC4626} from "@openzeppelin/contracts/token/ERC20/extensions/ERC4626.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ICertaPool} from "./interfaces/ICertaPool.sol";
+import {IRiskManager} from "./interfaces/IRiskManager.sol";
 import {Roles} from "./libraries/Roles.sol";
 
 /// @title CertaPool
@@ -17,6 +19,13 @@ import {Roles} from "./libraries/Roles.sol";
 /// @dev Fees, seized deposits and cancellation costs are paid straight into this contract,
 ///      raising the share price. Standard ERC-4626 `withdraw`/`redeem` are disabled
 ///      (`maxWithdraw`/`maxRedeem` return 0); use `requestRedeem` then `claim`.
+///      A claim pays the lower of the shares' value at request and at claim: queued shares
+///      take losses but earn nothing, so queuing early to skip the notice gains nothing.
+///      Claims may not push utilisation above the RiskManager cap; partial claims are allowed.
+interface IPullPayerClaim {
+    function claim(address token) external;
+}
+
 contract CertaPool is ICertaPool, ERC4626, AccessControl {
     using SafeERC20 for IERC20;
 
@@ -26,6 +35,8 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
         address owner;
         address receiver;
         uint256 shares;
+        /// @notice Value of `shares` when requested; a claim never pays more (pro rata).
+        uint256 assetsAtRequest;
         uint64 claimableAt;
         bool open;
     }
@@ -36,8 +47,11 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
     uint64 public withdrawalNotice;
     uint256 public nextRequestId = 1;
     mapping(uint256 requestId => WithdrawalRequest) public requests;
-    /// @notice Shares held by the pool for open withdrawal requests (still bear gains and losses).
+    /// @notice Shares held by the pool for open withdrawal requests (bear losses, not gains).
     uint256 public queuedShares;
+    /// @notice Source of the utilisation cap applied to claims. Unset: claims are limited
+    ///         only by free assets.
+    IRiskManager public riskManager;
 
     event Reserved(uint256 indexed lockId, uint256 amount, uint256 reservedAssets);
     event ReserveReleased(uint256 indexed lockId, uint256 amount, uint256 reservedAssets);
@@ -53,6 +67,8 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
         uint256 indexed requestId, address indexed receiver, uint256 shares, uint256 assets
     );
     event WithdrawalNoticeSet(uint64 notice);
+    event RiskManagerSet(address riskManager);
+    event DeferredCollected(address indexed from, uint256 amount);
 
     error ReserveExceedsAssets(uint256 requested, uint256 available);
     error ReserveExists(uint256 lockId);
@@ -65,6 +81,8 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
     error NoticeNotElapsed(uint64 claimableAt);
     error InsufficientFreeAssets(uint256 needed, uint256 free);
     error InvalidNotice();
+    error ClaimExceedsRequest(uint256 shares, uint256 requested);
+    error UtilisationCapReached(uint256 assets, uint256 claimable);
 
     constructor(IERC20 usdc, address admin, uint64 notice)
         ERC20("Certa Pool USDC", "cpUSDC")
@@ -120,7 +138,9 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
         queuedShares += shares;
         requestId = nextRequestId++;
         uint64 claimableAt = uint64(block.timestamp) + withdrawalNotice;
-        requests[requestId] = WithdrawalRequest(msg.sender, receiver, shares, claimableAt, true);
+        requests[requestId] = WithdrawalRequest(
+            msg.sender, receiver, shares, previewRedeem(shares), claimableAt, true
+        );
         emit WithdrawalRequested(requestId, msg.sender, receiver, shares, claimableAt);
     }
 
@@ -132,19 +152,53 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
         emit WithdrawalCancelled(requestId);
     }
 
-    /// @notice Redeem a matured request at the share price at claim time.
-    function claim(uint256 requestId) external returns (uint256 assets) {
+    /// @notice Redeem `shares` of a matured request (all or part). Pays the lower of their
+    ///         value at request time and now.
+    function claim(uint256 requestId, uint256 shares) external returns (uint256 assets) {
         WithdrawalRequest storage r = _ownedOpenRequest(requestId);
         if (block.timestamp < r.claimableAt) revert NoticeNotElapsed(r.claimableAt);
-        assets = previewRedeem(r.shares);
+        if (shares == 0) revert ZeroShares();
+        if (shares > r.shares) revert ClaimExceedsRequest(shares, r.shares);
+
+        uint256 cap = Math.mulDiv(r.assetsAtRequest, shares, r.shares);
+        assets = Math.min(previewRedeem(shares), cap);
         uint256 free = freeAssets();
         if (assets > free) revert InsufficientFreeAssets(assets, free);
-        r.open = false;
-        queuedShares -= r.shares;
-        _burn(address(this), r.shares);
+        uint256 limit = claimableUnderCap();
+        if (assets > limit) revert UtilisationCapReached(assets, limit);
+
+        r.shares -= shares;
+        r.assetsAtRequest -= cap;
+        if (r.shares == 0) r.open = false;
+        queuedShares -= shares;
+        _burn(address(this), shares);
         IERC20(asset()).safeTransfer(r.receiver, assets);
-        emit Withdraw(msg.sender, r.receiver, r.owner, assets, r.shares);
-        emit WithdrawalClaimed(requestId, r.receiver, r.shares, assets);
+        emit Withdraw(msg.sender, r.receiver, r.owner, assets, shares);
+        emit WithdrawalClaimed(requestId, r.receiver, shares, assets);
+    }
+
+    /// @notice Most assets that can leave now without utilisation exceeding the cap.
+    function claimableUnderCap() public view returns (uint256) {
+        if (address(riskManager) == address(0)) return freeAssets();
+        uint256 total = totalAssets();
+        // Need reserved * BPS <= (total - x) * cap, so x <= total - ceil(reserved * BPS / cap).
+        uint256 minTotal = Math.mulDiv(
+            reservedAssets, 10_000, riskManager.maxUtilisationBps(), Math.Rounding.Ceil
+        );
+        return total > minTotal ? total - minTotal : 0;
+    }
+
+    /// @notice Collect a deferred USDC payment owed to the pool by a Certa contract (if a
+    ///         transfer to the pool ever failed). Anyone may call; funds only reach the pool.
+    function collectDeferred(IPullPayerClaim from) external {
+        uint256 before = IERC20(asset()).balanceOf(address(this));
+        from.claim(asset());
+        emit DeferredCollected(address(from), IERC20(asset()).balanceOf(address(this)) - before);
+    }
+
+    function setRiskManager(IRiskManager riskManager_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        riskManager = riskManager_;
+        emit RiskManagerSet(address(riskManager_));
     }
 
     function setWithdrawalNotice(uint64 notice) external onlyRole(DEFAULT_ADMIN_ROLE) {

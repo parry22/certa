@@ -11,9 +11,11 @@ import {RiskManager} from "../../src/RiskManager.sol";
 import {Settlement} from "../../src/Settlement.sol";
 import {CancelQuote, Lock, LockStatus, Quote, Side} from "../../src/libraries/Types.sol";
 import {MockAggregator} from "../mocks/MockAggregator.sol";
+import {MockToken} from "../mocks/MockToken.sol";
 
 /// @notice Drives random sequences of lock creation, settlement, defaults, cancellations,
-///         pauses and time jumps, and records anything that breaks a promise.
+///         pauses, time jumps, float drains and refills, grace changes and LP withdrawals,
+///         and records anything that breaks a promise.
 contract Handler is CommonBase, StdCheats, StdUtils {
     uint256 internal constant WAD = 1e18;
     uint256 internal constant USDC = 1e6;
@@ -43,6 +45,18 @@ contract Handler is CommonBase, StdCheats, StdUtils {
     uint256 public ghostLocksCreated;
     uint256 public ghostSettled;
     uint256 public ghostPausedSettles;
+    uint256 public ghostOwedSettles;
+    uint256 public ghostGraceShortened;
+    uint256 public ghostClaimAboveCap;
+    uint256 public ghostClaimAboveRequestValue;
+    uint256 public ghostLpClaims;
+
+    MockToken internal usdc;
+    MockToken internal eurc;
+    address internal treasury;
+    address internal lp;
+    mapping(uint256 lockId => uint64) internal graceAtCreate;
+    uint256[] internal openRequests;
 
     struct Wiring {
         LockManager lm;
@@ -69,6 +83,13 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         pauser = w.pauser;
         admin = w.admin;
         customers = customers_;
+    }
+
+    function setExtra(MockToken usdc_, MockToken eurc_, address treasury_, address lp_) external {
+        usdc = usdc_;
+        eurc = eurc_;
+        treasury = treasury_;
+        lp = lp_;
     }
 
     // ---------------------------------------------------------------- actions
@@ -101,6 +122,7 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         try lm.createLock(q, abi.encodePacked(r, s, v)) returns (uint256 id) {
             activeIds.push(id);
             activeIndex[id] = activeIds.length;
+            graceAtCreate[id] = settlement.gracePeriod();
             ghostLocksCreated++;
         } catch {
             // a limit was hit: allowed, and must leave no trace (checked by invariants)
@@ -115,13 +137,19 @@ contract Handler is CommonBase, StdCheats, StdUtils {
 
         IERC20 receiveToken = IERC20(l.receiveToken);
         uint256 before = receiveToken.balanceOf(l.receiver);
+        uint256 owedBefore = settlement.claimable(l.receiveToken, l.receiver);
         bool paused = risk.paused();
         vm.prank(keeper);
         try settlement.settle(id) {
             uint256 got = receiveToken.balanceOf(l.receiver) - before;
-            // deposit refunds arrive in USDC, which is the receive token for BUY_BASE
+            uint256 owed = settlement.claimable(l.receiveToken, l.receiver) - owedBefore;
+            if (owed > 0) ghostOwedSettles++;
+            // Paid now, or recorded as owed in full when the float was short (never split).
+            // Deposit refunds arrive in USDC, which is the receive token for BUY_BASE.
             uint256 expected = l.receiveAmount + (l.side == Side.BUY_BASE ? l.deposit : 0);
-            if (got != expected) ghostPayoutMismatches++;
+            if (got + owed != expected || (owed != 0 && owed != l.receiveAmount)) {
+                ghostPayoutMismatches++;
+            }
             if (paused) ghostPausedSettles++;
             ghostSettled++;
             _removeActive(id);
@@ -134,7 +162,8 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         if (activeIds.length == 0) return;
         uint256 id = activeIds[pick % activeIds.length];
         Lock memory l = lm.getLock(id);
-        uint256 at = uint256(l.maturity) + settlement.gracePeriod();
+        uint256 at = settlement.defaultableAt(id);
+        if (at < uint256(l.maturity) + graceAtCreate[id]) ghostGraceShortened++;
         if (block.timestamp < at) vm.warp(at);
         vm.prank(keeper);
         settlement.settleDefault(id);
@@ -164,6 +193,74 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         }
     }
 
+    /// @notice TREASURY withdraws part of the available float (it can never touch owed funds).
+    function drainFloat(uint256 frac, bool eurcSide) external {
+        MockToken t = eurcSide ? eurc : usdc;
+        uint256 avail = settlement.floatAvailable(address(t));
+        uint256 amt = (avail * bound(frac, 0, 100)) / 100;
+        if (amt == 0) return;
+        vm.prank(treasury);
+        settlement.withdrawFloat(IERC20(address(t)), amt, treasury);
+    }
+
+    /// @notice Refill the float, then every customer claims what they are owed.
+    function refillAndClaim(uint256 amount) external {
+        amount = bound(amount, 0, 2_000_000 * USDC);
+        usdc.mint(address(this), amount);
+        eurc.mint(address(this), amount);
+        usdc.approve(address(settlement), amount);
+        eurc.approve(address(settlement), amount);
+        settlement.fundFloat(IERC20(address(usdc)), amount);
+        settlement.fundFloat(IERC20(address(eurc)), amount);
+        for (uint256 i; i < customers.length; ++i) {
+            _claimIfFunded(address(usdc), customers[i]);
+            _claimIfFunded(address(eurc), customers[i]);
+        }
+    }
+
+    /// @notice ADMIN changes the grace period (up or down).
+    function setGrace(uint256 grace) external {
+        vm.prank(admin);
+        settlement.setGracePeriod(uint64(bound(grace, 1, 30 days)));
+    }
+
+    /// @notice The LP queues part of its shares.
+    function lpRequest(uint256 frac) external {
+        uint256 shares = (pool.balanceOf(lp) * bound(frac, 1, 100)) / 100;
+        if (shares == 0) return;
+        vm.prank(lp);
+        openRequests.push(pool.requestRedeem(shares, lp));
+    }
+
+    /// @notice The LP claims part of a request; claims must respect the cap and the
+    ///         value at request time.
+    function lpClaim(uint256 pick, uint256 frac) external {
+        if (openRequests.length == 0) return;
+        uint256 idx = pick % openRequests.length;
+        uint256 rid = openRequests[idx];
+        (,, uint256 shares, uint256 valueAtRequest, uint64 claimableAt, bool open) =
+            pool.requests(rid);
+        if (!open) {
+            openRequests[idx] = openRequests[openRequests.length - 1];
+            openRequests.pop();
+            return;
+        }
+        if (block.timestamp < claimableAt) vm.warp(claimableAt);
+        uint256 part = (shares * bound(frac, 1, 100)) / 100;
+        if (part == 0) return;
+        uint256 cap = (valueAtRequest * part) / shares;
+        vm.prank(lp);
+        try pool.claim(rid, part) returns (uint256 assets) {
+            ghostLpClaims++;
+            if (assets > cap) ghostClaimAboveRequestValue++;
+            if (pool.reservedAssets() * 10_000 > pool.totalAssets() * risk.maxUtilisationBps()) {
+                ghostClaimAboveCap++;
+            }
+        } catch {
+            // over the cap or short of free assets: allowed
+        }
+    }
+
     function moveMarket(uint256 newRate) external {
         rate = bound(newRate, 0.8e18, 1.05e18);
         _refreshFeeds();
@@ -175,11 +272,24 @@ contract Handler is CommonBase, StdCheats, StdUtils {
 
     // ---------------------------------------------------------------- views
 
+    function customerAt(uint256 i) external view returns (address) {
+        return customers[i];
+    }
+
     function activeCount() external view returns (uint256) {
         return activeIds.length;
     }
 
     // ---------------------------------------------------------------- internal
+
+    function _claimIfFunded(address token, address who) internal {
+        uint256 owed = settlement.claimable(token, who);
+        if (owed == 0 || IERC20(token).balanceOf(address(settlement)) < owed) return;
+        uint256 before = IERC20(token).balanceOf(who);
+        vm.prank(who);
+        settlement.claim(token);
+        if (IERC20(token).balanceOf(who) - before != owed) ghostPayoutMismatches++;
+    }
 
     function _refreshFeeds() internal {
         feedB.set(int256(rate / 1e10));
