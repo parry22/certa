@@ -20,16 +20,17 @@
     "db:migrate": "pnpm --filter @certa/db db:migrate"
   },
   "devDependencies": {
+    "@certa/eslint-config": "workspace:*",
+    "@certa/tsconfig": "workspace:*",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
     "eslint": "^10.16.0",
     "prettier": "3.10.1",
+    "tsx": "4.23.15",
     "turbo": "2.11.13",
     "typescript": "~6.0.3",
     "typescript-eslint": "8.74.0",
-    "vitest": "5.1.2",
-    "@certa/eslint-config": "workspace:*",
-    "@certa/tsconfig": "workspace:*"
+    "vitest": "5.1.2"
   },
   "type": "module"
 }

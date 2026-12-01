@@ -7,3 +7,6 @@ packages:
 allowBuilds:
   "@prisma/engines": true
   prisma: true
+  esbuild: true
+  # Optional native speed-up for BullMQ serialisation; the pure-JS fallback is fine.
+  msgpackr-extract: false
