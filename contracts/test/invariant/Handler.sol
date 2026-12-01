@@ -6,6 +6,7 @@ import {StdCheats} from "forge-std/StdCheats.sol";
 import {StdUtils} from "forge-std/StdUtils.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CertaPool} from "../../src/CertaPool.sol";
+import {FeeRouter} from "../../src/FeeRouter.sol";
 import {LockManager} from "../../src/LockManager.sol";
 import {RiskManager} from "../../src/RiskManager.sol";
 import {Settlement} from "../../src/Settlement.sol";
@@ -13,13 +14,16 @@ import {CancelQuote, Lock, LockStatus, Quote, Side} from "../../src/libraries/Ty
 import {MockAggregator} from "../mocks/MockAggregator.sol";
 import {MockToken} from "../mocks/MockToken.sol";
 
-/// @notice Drives random sequences of lock creation, settlement, defaults, cancellations,
-///         pauses, time jumps, float drains and refills, grace changes and LP withdrawals,
-///         and records anything that breaks a promise.
+/// @notice Drives random sequences of lock creation (some with a partner markup), settlement,
+///         defaults, cancellations, pauses, time jumps, float drains and refills, grace
+///         changes, LP withdrawals and partner payout blocks, and records anything that
+///         breaks a promise.
 contract Handler is CommonBase, StdCheats, StdUtils {
     uint256 internal constant WAD = 1e18;
     uint256 internal constant USDC = 1e6;
     bytes32 internal constant PAIR = keccak256("USDC/EURC");
+    uint256 internal constant BPS = 10_000;
+    bytes32 public constant PARTNER = "inv-partner";
 
     LockManager internal lm;
     Settlement internal settlement;
@@ -50,6 +54,14 @@ contract Handler is CommonBase, StdCheats, StdUtils {
     uint256 public ghostClaimAboveCap;
     uint256 public ghostClaimAboveRequestValue;
     uint256 public ghostLpClaims;
+    uint256 public ghostMarkupLocks;
+    uint256 public ghostMarkupTotal;
+    /// @notice Everything the partner should have received: fee shares plus markups.
+    uint256 public ghostPartnerExpected;
+    uint256 public ghostPartnerClaims;
+
+    FeeRouter internal feeRouter;
+    address public partnerPayout;
 
     MockToken internal usdc;
     MockToken internal eurc;
@@ -85,38 +97,37 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         customers = customers_;
     }
 
+    /// @dev One-shot: the fuzzer also calls this, and must not rewire the handler.
     function setExtra(MockToken usdc_, MockToken eurc_, address treasury_, address lp_) external {
+        if (address(usdc) != address(0)) return;
         usdc = usdc_;
         eurc = eurc_;
         treasury = treasury_;
         lp = lp_;
     }
 
+    /// @dev One-shot, like setExtra. The partner is configured in FeeRouter by the test.
+    function setPartner(FeeRouter feeRouter_, address payout) external {
+        if (address(feeRouter) != address(0)) return;
+        feeRouter = feeRouter_;
+        partnerPayout = payout;
+    }
+
     // ---------------------------------------------------------------- actions
 
-    function createLock(uint256 who, uint256 notional, uint256 tenor, bool sell) external {
+    /// @param markupSeed Picks no partner, a partner without a markup, or a partner with a
+    ///        markup of 0–5% of the notional (half of all locks).
+    function createLock(uint256 who, uint256 notional, uint256 tenor, bool sell, uint256 markupSeed)
+        external
+    {
         if (risk.paused()) return;
         _refreshFeeds();
         address customer = customers[who % customers.length];
         notional = bound(notional, 1 * USDC, 50_000 * USDC);
-        tenor = bound(tenor, 7 days, 90 days);
-        Side side = sell ? Side.SELL_BASE : Side.BUY_BASE;
-        uint256 quoteAmt = (notional * rate) / WAD;
-        Quote memory q = Quote({
-            customer: customer,
-            receiver: customer,
-            pairId: PAIR,
-            side: side,
-            deliverAmount: sell ? notional : quoteAmt,
-            receiveAmount: sell ? quoteAmt : notional,
-            rate: rate,
-            fee: (notional * 30) / 10_000,
-            deposit: (notional * 500) / 10_000,
-            maturity: uint64(block.timestamp + tenor),
-            expiry: uint64(block.timestamp + 30),
-            nonce: nonce++,
-            partnerId: bytes32(0)
-        });
+        // 1 hour (intraday) to 90 days
+        tenor = bound(tenor, 1 hours, 90 days);
+        Quote memory q = _buildQuote(customer, notional, tenor, sell, markupSeed);
+        uint256 partnerDue = _partnerDue(q);
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(pricerKey, lm.hashQuote(q));
         vm.prank(customer);
         try lm.createLock(q, abi.encodePacked(r, s, v)) returns (uint256 id) {
@@ -124,6 +135,11 @@ contract Handler is CommonBase, StdCheats, StdUtils {
             activeIndex[id] = activeIds.length;
             graceAtCreate[id] = settlement.gracePeriod();
             ghostLocksCreated++;
+            ghostPartnerExpected += partnerDue;
+            if (q.partnerMarkup != 0) {
+                ghostMarkupLocks++;
+                ghostMarkupTotal += q.partnerMarkup;
+            }
         } catch {
             // a limit was hit: allowed, and must leave no trace (checked by invariants)
         }
@@ -261,6 +277,30 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         }
     }
 
+    /// @notice The partner's payout address gets blocked or unblocked by the token issuer.
+    function togglePartnerBlocked() external {
+        usdc.setBlocked(partnerPayout, !usdc.blocked(partnerPayout));
+    }
+
+    /// @notice ADMIN deactivates or reactivates the partner. Markup quotes for an inactive
+    ///         partner must fail and leave no trace.
+    function togglePartnerActive() external {
+        bool active = feeRouter.isActivePartner(PARTNER);
+        vm.prank(admin);
+        feeRouter.setPartner(PARTNER, partnerPayout, 2000, !active);
+    }
+
+    /// @notice The partner claims whatever FeeRouter owes it (only works while unblocked).
+    function partnerClaim() external {
+        uint256 owed = feeRouter.claimable(address(usdc), partnerPayout);
+        if (owed == 0 || usdc.blocked(partnerPayout)) return;
+        uint256 before = usdc.balanceOf(partnerPayout);
+        vm.prank(partnerPayout);
+        feeRouter.claim(address(usdc));
+        if (usdc.balanceOf(partnerPayout) - before != owed) ghostPayoutMismatches++;
+        ghostPartnerClaims++;
+    }
+
     function moveMarket(uint256 newRate) external {
         rate = bound(newRate, 0.8e18, 1.05e18);
         _refreshFeeds();
@@ -289,6 +329,42 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         vm.prank(who);
         settlement.claim(token);
         if (IERC20(token).balanceOf(who) - before != owed) ghostPayoutMismatches++;
+    }
+
+    function _buildQuote(
+        address customer,
+        uint256 notional,
+        uint256 tenor,
+        bool sell,
+        uint256 markupSeed
+    ) internal returns (Quote memory q) {
+        uint256 quoteAmt = (notional * rate) / WAD;
+        uint256 mode = markupSeed % 4;
+        q = Quote({
+            customer: customer,
+            receiver: customer,
+            pairId: PAIR,
+            side: sell ? Side.SELL_BASE : Side.BUY_BASE,
+            deliverAmount: sell ? notional : quoteAmt,
+            receiveAmount: sell ? quoteAmt : notional,
+            rate: rate,
+            fee: (notional * 30) / 10_000,
+            partnerMarkup: mode >= 2 ? (notional * ((markupSeed / 4) % 501)) / BPS : 0,
+            deposit: (notional * 500) / 10_000,
+            maturity: uint64(block.timestamp + tenor),
+            expiry: uint64(block.timestamp + 30),
+            nonce: nonce++,
+            partnerId: mode == 0 ? bytes32(0) : PARTNER
+        });
+    }
+
+    /// @dev What FeeRouter should route to the partner for `q`: its share of the protocol
+    ///      half of the fee (if active) plus the whole markup.
+    function _partnerDue(Quote memory q) internal view returns (uint256) {
+        if (q.partnerId == bytes32(0) || !feeRouter.isActivePartner(q.partnerId)) return 0;
+        (, uint16 shareBps,) = feeRouter.partners(q.partnerId);
+        uint256 toProtocol = q.fee - (q.fee * feeRouter.poolShareBps()) / BPS;
+        return (toProtocol * shareBps) / BPS + q.partnerMarkup;
     }
 
     function _refreshFeeds() internal {

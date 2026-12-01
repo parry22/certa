@@ -17,18 +17,21 @@ import {CancelQuote, Lock, LockStatus, Quote, Side} from "./libraries/Types.sol"
 
 /// @title LockManager
 /// @notice Creates rate locks from quotes signed by the pricing engine, and cancels them
-///         early from signed cancel quotes. Creating a lock takes the deposit and fee,
-///         reserves pool capital and records exposure in one transaction, or nothing happens.
-/// @dev Customers approve this contract for USDC (deposit + fee, and any cancel cost above
-///      the deposit). Settlement at maturity is done by the Settlement contract.
+///         early from signed cancel quotes. Creating a lock takes the deposit, the fee and
+///         any partner markup, reserves pool capital and records exposure in one
+///         transaction, or nothing happens.
+/// @dev Customers approve this contract for USDC (deposit + fee + partner markup, and any
+///      cancel cost above the deposit). Settlement at maturity is done by the Settlement contract.
 contract LockManager is ILockManager, AccessControl, EIP712 {
     using SafeERC20 for IERC20;
 
     uint256 internal constant BPS = 10_000;
     uint256 internal constant WAD = 1e18;
+    /// @notice Hard cap on `Params.maxMarkupBps`: a partner markup is never above 5%.
+    uint256 internal constant MAX_MARKUP_BPS_LIMIT = 500;
 
     bytes32 public constant QUOTE_TYPEHASH = keccak256(
-        "Quote(address customer,address receiver,bytes32 pairId,uint8 side,uint256 deliverAmount,uint256 receiveAmount,uint256 rate,uint256 fee,uint256 deposit,uint64 maturity,uint64 expiry,uint256 nonce,bytes32 partnerId)"
+        "Quote(address customer,address receiver,bytes32 pairId,uint8 side,uint256 deliverAmount,uint256 receiveAmount,uint256 rate,uint256 fee,uint256 partnerMarkup,uint256 deposit,uint64 maturity,uint64 expiry,uint256 nonce,bytes32 partnerId)"
     );
     bytes32 public constant CANCEL_TYPEHASH =
         keccak256("CancelQuote(uint256 lockId,uint256 cost,uint64 expiry,uint256 nonce)");
@@ -41,6 +44,8 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
         uint16 reserveBps;
         uint16 maxFeeBps;
         uint16 maxQuoteDeviationBps;
+        /// @notice Largest partner markup, as a share of the USDC notional (v1.1, ≤ 5%).
+        uint16 maxMarkupBps;
     }
 
     struct Pair {
@@ -65,12 +70,15 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
     uint256 public nextLockId = 1;
 
     /// @dev The full lock terms are emitted as one tuple so the indexer can mirror them.
+    ///      `partnerMarkup` (v1.1) is what the customer paid the partner on top of `fee`;
+    ///      it is not part of the stored Lock.
     event LockCreated(
         uint256 indexed lockId,
         address indexed customer,
         bytes32 indexed pairId,
         Lock lock,
         uint256 fee,
+        uint256 partnerMarkup,
         uint256 quoteNonce
     );
     event LockCancelled(uint256 indexed lockId, uint256 cost, uint256 refunded);
@@ -90,6 +98,9 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
     error AmountsDoNotMatchRate(uint256 expected, uint256 quoted);
     error DepositOutOfBounds(uint256 deposit, uint256 min, uint256 max);
     error FeeTooHigh(uint256 fee, uint256 max);
+    error MarkupTooHigh(uint256 markup, uint256 max);
+    /// @notice A markup needs a partner that is active in FeeRouter.
+    error MarkupWithoutPartner();
     error RateOffOracle(uint256 rate, uint256 oracleMid);
     error LockNotActive(uint256 lockId);
     error LockMatured(uint256 lockId);
@@ -160,13 +171,14 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
         risk.registerLock(l.customer, l.pairId, l.side, l.usdcNotional, l.reserve);
         usdc.safeTransferFrom(l.customer, address(escrow), l.deposit);
         escrow.recordDeposit(lockId, l.deposit);
-        if (q.fee != 0) {
-            usdc.safeTransferFrom(l.customer, address(feeRouter), q.fee);
-            feeRouter.distribute(lockId, q.fee, l.partnerId);
+        uint256 upfront = q.fee + q.partnerMarkup;
+        if (upfront != 0) {
+            usdc.safeTransferFrom(l.customer, address(feeRouter), upfront);
+            feeRouter.distribute(lockId, q.fee, l.partnerId, q.partnerMarkup);
         }
         pool.reserve(lockId, l.reserve);
 
-        emit LockCreated(lockId, l.customer, l.pairId, l, q.fee, q.nonce);
+        emit LockCreated(lockId, l.customer, l.pairId, l, q.fee, q.partnerMarkup, q.nonce);
     }
 
     /// @notice Cancel before maturity at a cost signed by the pricing engine. The cost comes
@@ -240,7 +252,7 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
 
     function hashQuote(Quote calldata q) public view returns (bytes32) {
         // Every field is a static 32-byte word, so encoding in two halves and concatenating
-        // equals one abi.encode (split only to stay under the stack limit).
+        // equals one abi.encode(QUOTE_TYPEHASH, q) (split only to stay under the stack limit).
         bytes memory head = abi.encode(
             QUOTE_TYPEHASH,
             q.customer,
@@ -250,8 +262,9 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
             q.deliverAmount,
             q.receiveAmount
         );
-        bytes memory tail =
-            abi.encode(q.rate, q.fee, q.deposit, q.maturity, q.expiry, q.nonce, q.partnerId);
+        bytes memory tail = abi.encode(
+            q.rate, q.fee, q.partnerMarkup, q.deposit, q.maturity, q.expiry, q.nonce, q.partnerId
+        );
         return _hashTypedDataV4(keccak256(bytes.concat(head, tail)));
     }
 
@@ -282,9 +295,10 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
         if (tenor < params.minTenor || tenor > params.maxTenor) revert InvalidTenor(tenor);
     }
 
-    /// @dev Amounts must match the signed rate (to within one minor unit), the deposit and
-    ///      fee must be in bounds, and the rate must be near the oracle. The last two protect
-    ///      against a compromised pricing key.
+    /// @dev Amounts must match the signed rate (to within one minor unit), the deposit, fee
+    ///      and partner markup must be in bounds, a markup must go to an active partner, and
+    ///      the rate must be near the oracle. The bounds protect against a compromised
+    ///      pricing key.
     function _checkEconomics(Quote calldata q, uint256 usdcNotional) internal view {
         // rate = quote per base. SELL_BASE: receive (quote) = deliver (base) * rate.
         //                        BUY_BASE:  deliver (quote) = receive (base) * rate.
@@ -304,6 +318,12 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
         }
         uint256 maxFee = (usdcNotional * p.maxFeeBps) / BPS;
         if (q.fee > maxFee) revert FeeTooHigh(q.fee, maxFee);
+        uint256 maxMarkup = (usdcNotional * p.maxMarkupBps) / BPS;
+        if (q.partnerMarkup > maxMarkup) revert MarkupTooHigh(q.partnerMarkup, maxMarkup);
+        if (
+            q.partnerMarkup != 0
+                && (q.partnerId == bytes32(0) || !feeRouter.isActivePartner(q.partnerId))
+        ) revert MarkupWithoutPartner();
 
         uint256 mid = oracle.price(q.pairId);
         uint256 dev = q.rate > mid ? q.rate - mid : mid - q.rate;
@@ -329,7 +349,7 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
             p.minTenor == 0 || p.maxTenor < p.minTenor || p.minDepositBps == 0
                 || p.maxDepositBps < p.minDepositBps || p.maxDepositBps > BPS || p.reserveBps == 0
                 || p.reserveBps > BPS || p.maxFeeBps > 1000 || p.maxQuoteDeviationBps == 0
-                || p.maxQuoteDeviationBps > 2000
+                || p.maxQuoteDeviationBps > 2000 || p.maxMarkupBps > MAX_MARKUP_BPS_LIMIT
         ) revert InvalidConfig();
         params = p;
         emit ParamsSet(p);

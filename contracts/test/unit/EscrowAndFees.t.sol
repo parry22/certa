@@ -72,11 +72,11 @@ contract EscrowAndFeesTest is Base {
     function test_feeRouter_distributeGuards() public {
         vm.prank(stranger);
         vm.expectRevert();
-        feeRouter.distribute(1, 1, bytes32(0));
+        feeRouter.distribute(1, 1, bytes32(0), 0);
 
         vm.prank(address(lm));
         vm.expectRevert(abi.encodeWithSelector(FeeRouter.FeeNotFunded.selector, 1, 0));
-        feeRouter.distribute(1, 1, bytes32(0));
+        feeRouter.distribute(1, 1, bytes32(0), 0);
     }
 
     function test_feeRouter_inactivePartnerGetsNothing() public {
@@ -84,7 +84,7 @@ contract EscrowAndFeesTest is Base {
         feeRouter.setPartner("gone", bob, 5000, false);
         usdc.mint(address(feeRouter), 100);
         vm.prank(address(lm));
-        feeRouter.distribute(1, 100, "gone");
+        feeRouter.distribute(1, 100, "gone", 0);
         assertEq(usdc.balanceOf(treasury), 50);
     }
 
@@ -92,11 +92,11 @@ contract EscrowAndFeesTest is Base {
         usdc.setBlocked(treasury, true);
         usdc.mint(address(feeRouter), 100);
         vm.prank(address(lm));
-        feeRouter.distribute(1, 100, bytes32(0));
+        feeRouter.distribute(1, 100, bytes32(0), 0);
         assertEq(feeRouter.claimable(address(usdc), treasury), 50);
         // the deferred amount is not spendable as a new fee
         vm.prank(address(lm));
         vm.expectRevert(abi.encodeWithSelector(FeeRouter.FeeNotFunded.selector, 1, 0));
-        feeRouter.distribute(2, 1, bytes32(0));
+        feeRouter.distribute(2, 1, bytes32(0), 0);
     }
 }

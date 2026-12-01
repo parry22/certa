@@ -41,7 +41,7 @@ contract E2ELock is Script {
 
         vm.startBroadcast(key);
         _prepare(lm, q);
-        lm.usdc().approve(address(lm), q.deposit + q.fee);
+        lm.usdc().approve(address(lm), q.deposit + q.fee + q.partnerMarkup);
         lockId = lm.createLock(q, abi.encodePacked(r, s, v));
         vm.stopBroadcast();
 
@@ -53,7 +53,7 @@ contract E2ELock is Script {
     function _buildQuote(LockManager lm, address me) internal view returns (Quote memory q) {
         uint256 notional = vm.envOr("E2E_NOTIONAL", uint256(5e6));
         uint256 rate = 0.918e18;
-        (uint64 minTenor,,,,,,) = lm.params();
+        (uint64 minTenor,,,,,,,) = lm.params();
         q = Quote({
             customer: me,
             receiver: me,
@@ -63,6 +63,7 @@ contract E2ELock is Script {
             receiveAmount: (notional * rate) / WAD,
             rate: rate,
             fee: (notional * 30) / 10_000,
+            partnerMarkup: 0,
             deposit: (notional * 500) / 10_000,
             maturity: uint64(block.timestamp) + minTenor + 2 minutes,
             expiry: uint64(block.timestamp) + 10 minutes,

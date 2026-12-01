@@ -27,7 +27,9 @@ const minor = z.string().regex(/^\d+$/, "Expected an integer amount in minor uni
 
 const tokenSchema = z.object({ address, decimals: z.literal(6) });
 
-export const configSchema = z.object({
+export const decimalString = z.string().regex(/^\d+(\.\d{1,18})?$/, "a non-negative decimal");
+
+const configSchema = z.object({
   env: z.enum(ENVIRONMENTS),
   productName: z.string().min(1),
   chain: z.object({
@@ -44,6 +46,8 @@ export const configSchema = z.object({
   fees: z.object({
     /** Certa fee in basis points (30 = 0.30%). */
     defaultBps: z.number().int().min(0).max(1000),
+    /** Fee per customer tier, basis points; on-chain cap is 1% (100 bps). */
+    tiers: z.record(z.string(), z.number().int().min(0).max(100)),
   }),
   risk: z.object({
     maxPerLockUsdcMinor: minor,
@@ -51,6 +55,8 @@ export const configSchema = z.object({
     maxNetPerPairUsdcMinor: minor,
     maxPoolUtilisationBps: z.number().int().min(0).max(10_000),
     poolWithdrawNoticeDays: z.number().int().min(0),
+    /** Pool capital reserved per lock, bps of the USDC notional (LockManager reserveBps). */
+    poolReserveBps: z.number().int().min(1).max(10_000),
   }),
   pricing: z.object({
     quoteTtlSeconds: z.number().int().positive(),
@@ -62,6 +68,21 @@ export const configSchema = z.object({
      * the quoting limit because real feeds (e.g. Chainlink EUR/USD) update far less often.
      */
     onchainMaxFeedStalenessSeconds: z.number().int().positive(),
+    /** Formula inputs (approved 2026-12-02). Decimal strings are annual fractions. */
+    model: z.object({
+      rateBase: decimalString, // USD reference rate (SOFR)
+      rateQuote: decimalString, // EUR reference rate (€STR)
+      venueFeeBps: decimalString,
+      slippageAtDepthBps: decimalString,
+      fundingBpsPerYear: decimalString,
+      bufferK: decimalString,
+      volatility: decimalString, // annualised, until a live source exists
+      depositBps: z.number().int().min(500).max(1000),
+    }),
+    minTenorSeconds: z.number().int().positive(),
+    maxTenorSeconds: z.number().int().positive(),
+    /** Quote requests per API key per minute. */
+    quotesPerMinutePerKey: z.number().int().positive(),
   }),
   adapters: z.record(z.enum(ADAPTERS), z.enum(["mock", "real"])),
   databaseUrl: z.string().min(1),
@@ -106,19 +127,33 @@ const TESTNET_TOKENS = {
 const USDC_6 = 1_000_000n;
 const DEFAULTS = {
   productName: "Certa",
-  fees: { defaultBps: 30 },
+  fees: { defaultBps: 30, tiers: { standard: 30 } },
   risk: {
     maxPerLockUsdcMinor: (50_000n * USDC_6).toString(),
     maxPerCustomerUsdcMinor: (250_000n * USDC_6).toString(),
     maxNetPerPairUsdcMinor: (1_000_000n * USDC_6).toString(),
     maxPoolUtilisationBps: 6000,
     poolWithdrawNoticeDays: 7,
+    poolReserveBps: 1000,
   },
   pricing: {
     quoteTtlSeconds: 30,
     maxFeedStalenessSeconds: 60,
     maxFeedDeviationBps: 15,
     onchainMaxFeedStalenessSeconds: 3600,
+    model: {
+      rateBase: "0.0403", // SOFR, NY Fed, 30 Nov 2026
+      rateQuote: "0.02445", // €STR, ECB, 30 Nov 2026
+      venueFeeBps: "2",
+      slippageAtDepthBps: "10",
+      fundingBpsPerYear: "0",
+      bufferK: "0.5",
+      volatility: "0.0553", // realised EUR/USD, ECB daily, Dec 2025–Nov 2026
+      depositBps: 500,
+    },
+    minTenorSeconds: 3600, // intraday and weekend locks (decision 2026-12-02)
+    maxTenorSeconds: 365 * 24 * 3600,
+    quotesPerMinutePerKey: 30,
   },
   adapters: Object.fromEntries(ADAPTERS.map((a) => [a, "mock"])) as Record<
     AdapterName,

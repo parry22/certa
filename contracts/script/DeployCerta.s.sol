@@ -25,6 +25,8 @@ import {Roles} from "../src/libraries/Roles.sol";
 ///         On mainnet ADMIN must be a Safe, and roles go to separate keys.
 /// @dev Env: DEPLOYER_PRIVATE_KEY (required except on chain 31337), MIN_TENOR seconds
 ///      (default 600 = 10 minutes on testnet/local), INITIAL_RATE_E8 (default 91800000).
+///      Mainnet uses a 1-hour minimum tenor for intraday and weekend locks (decision
+///      2026-12-02, replacing the Phase 1 7-day mainnet minimum).
 contract DeployCerta is Script {
     bytes32 internal constant PAIR = keccak256("USDC/EURC");
     address internal constant USDC = 0x3600000000000000000000000000000000000000;
@@ -57,6 +59,7 @@ contract DeployCerta is Script {
             ? vm.envOr("DEPLOYER_PRIVATE_KEY", ANVIL_KEY)
             : vm.envUint("DEPLOYER_PRIVATE_KEY");
         address deployer = vm.addr(key);
+        // Testnet/local default 10 minutes. Mainnet: 1 hour (decision 2026-12-02).
         uint64 minTenor = uint64(vm.envOr("MIN_TENOR", uint256(10 minutes)));
         int256 rateE8 = int256(vm.envOr("INITIAL_RATE_E8", uint256(91_800_000)));
 
@@ -99,7 +102,9 @@ contract DeployCerta is Script {
                 maxDepositBps: 1000,
                 reserveBps: 1000,
                 maxFeeBps: 100,
-                maxQuoteDeviationBps: 300
+                maxQuoteDeviationBps: 300,
+                // Partner markup cap: 5% of the USDC notional (also the hard on-chain bound).
+                maxMarkupBps: 500
             })
         );
         d.settlement = new Settlement(

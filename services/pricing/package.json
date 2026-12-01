@@ -9,7 +9,9 @@
     "start": "node --env-file-if-exists=../../.env dist/index.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "backtest": "tsx scripts/backtest.ts",
+    "testnet:lock": "tsx --env-file-if-exists=../../.env scripts/testnet-lock.ts"
   },
   "devDependencies": {
     "@certa/tsconfig": "workspace:*"
@@ -17,8 +19,14 @@
   "dependencies": {
     "@certa/adapters": "workspace:*",
     "@certa/config": "workspace:*",
+    "@certa/db": "workspace:*",
+    "@certa/money": "workspace:*",
+    "@certa/pricing-model": "workspace:*",
     "@certa/runtime": "workspace:*",
     "@certa/types": "workspace:*",
-    "fastify": "5.12.8"
+    "fastify": "5.12.8",
+    "ioredis": "6.1.0",
+    "viem": "2.58.8",
+    "zod": "4.3.5"
   }
 }

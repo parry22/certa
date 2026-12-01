@@ -178,16 +178,16 @@ has no contract addresses when it doesn't.
 
 ### Decisions approved
 
-| #   | Decision              | Choice                                                                                                                               |
-| --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Upgradeability        | **None in v1.** No proxies. Fix by pause, redeploy, migrate                                                                          |
-| 2   | Deposit and fee       | Both in USDC at creation. Deposit 5–10% of the USDC notional (set by the quote, bounded on-chain). Fee bounded at 1%                 |
-| 3   | EURC at maturity      | Settlement holds a USDC/EURC float, topped up by TREASURY (buying EURC through StableFX). Exact payout or `InsufficientFloat` revert |
-| 4   | Pool reserve per lock | 10% of the USDC notional, inside the 60% utilisation cap                                                                             |
-| 5   | Default grace         | 48 hours after maturity; then KEEPER seizes the deposit to the pool                                                                  |
-| 6   | Fee split             | 50% pool / 50% protocol; partner share comes out of the protocol half                                                                |
-| 7   | Min tenor             | 7 days on mainnet; 10 minutes on testnet and local (deploy-time `MIN_TENOR`)                                                         |
-| 8   | ADMIN                 | Deployer EOA on testnet; a Safe on mainnet                                                                                           |
+| #   | Decision              | Choice                                                                                                                                           |
+| --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Upgradeability        | **None in v1.** No proxies. Fix by pause, redeploy, migrate                                                                                      |
+| 2   | Deposit and fee       | Both in USDC at creation. Deposit 5–10% of the USDC notional (set by the quote, bounded on-chain). Fee bounded at 1%                             |
+| 3   | EURC at maturity      | Settlement holds a USDC/EURC float, topped up by TREASURY (buying EURC through StableFX). Exact payout or `InsufficientFloat` revert             |
+| 4   | Pool reserve per lock | 10% of the USDC notional, inside the 60% utilisation cap                                                                                         |
+| 5   | Default grace         | 48 hours after maturity; then KEEPER seizes the deposit to the pool                                                                              |
+| 6   | Fee split             | 50% pool / 50% protocol; partner share comes out of the protocol half                                                                            |
+| 7   | Min tenor             | ~~7 days on mainnet~~ 1 hour on mainnet since 2026-12-02 (weekend and intraday locks); 10 minutes on testnet and local (deploy-time `MIN_TENOR`) |
+| 8   | ADMIN                 | Deployer EOA on testnet; a Safe on mainnet                                                                                                       |
 
 Also decided while building (within the approved plan):
 
@@ -409,3 +409,97 @@ open questions, a demo dialog on the accent colour and an inverted footer. Copy 
 1,150 words to about 450. The infrastructure sentence names Arc venues as "designed to work
 with": none is integrated yet. Credits for every picture are in `apps/web/data/image-credits.json`
 and the footer.
+
+## Phase 2: Pricing engine (2026-12-02)
+
+### What was built
+
+- **`packages/pricing-model`**: the formula as pure integer maths (18-decimal fixed point, no
+  floats). Fair forward by covered interest parity, F = S × (1 + r_EUR·t) / (1 + r_USD·t), with t
+  in ACT/365 years. Then hedge cost (venue fee + slippage that grows linearly to 10 bps at full
+  venue depth + funding × t), risk buffer (k × σ × √t, halved when the lock reduces net exposure),
+  fee, deposit and partner markup. Every rounding is against the customer by at most one unit of
+  the last place, and matches LockManager's amount check.
+- **20 worked examples** in `packages/pricing-model/examples/examples.csv`, produced by an
+  independent Python `Decimal` implementation (`make_examples.py`, 60 significant digits,
+  rounding only at the end). The engine reproduces every row: the rate within 1e-17 and amounts
+  within one minor unit (exact for fee, deposit and markup).
+- **`services/pricing`**: `POST /quotes`, `GET /quotes/:id`, `GET`/`PUT /params`.
+  - Two fresh price sources (no quote if either is older than 60 s or they differ by more
+    than 0.15%), mid of the two as spot.
+  - RiskManager's own `checkNewLock` read before signing, with the breached limit named in
+    plain words.
+  - Venue depth and net exposure feed the price.
+  - EIP-712 signature by the PRICER key; 30-second expiry; random 256-bit nonce.
+  - Rate limit of 30 quotes a minute per API key (Redis).
+  - Every quote stored with all components; quote rows are append-only.
+- **Pricing parameters** default from config and change only through `PUT /params` with the
+  admin token. Each change is a new immutable version row plus an `audit_log` entry in one
+  transaction, and every quote records the version it used.
+- **Tenors** from 1 hour to 365 days, by `tenorSeconds` or an exact `maturity` date.
+
+### Defaults
+
+| Input                                        | Value              | Source                                                   |
+| -------------------------------------------- | ------------------ | -------------------------------------------------------- |
+| USD reference rate                           | 4.03%              | SOFR, New York Fed, 30 Nov 2026                          |
+| EUR reference rate                           | 2.445%             | €STR, ECB, 30 Nov 2026                                   |
+| Volatility                                   | 5.53%              | Realised EUR/USD, ECB daily fixings, Dec 2025 – Nov 2026 |
+| Venue fee / slippage at full depth / funding | 2 bps / 10 bps / 0 | Approved; funding is wired with a venue in Phase 3       |
+| k / fee / deposit                            | 0.5 / 30 bps / 5%  | Approved                                                 |
+
+### Results
+
+- Local latency over 200 quotes: p50 3.7 ms, p95 69 ms (target: under 300 ms).
+- Backtest over 12 months of ECB data and 1,908 locks: [backtest.md](backtest.md).
+  Hedged, the book keeps the fee and buffer on every lock. Unhedged, it would have lost money
+  on up to 47% of locks (60-day locks where the customer buys USDC).
+
+### Open pricing question
+
+At k = 0.5 the risk buffer dominates the price. All-in cost on a 10,000 USDC lock in the
+backtest is about 0.44% (1 day), 0.68% (7 days), 1.1% (30 days) and 1.4% (60 days). Crebit
+advertises "from ~0.1%". Once every lock is hedged, the buffer mainly covers hedge slippage and
+gaps between quote and hedge, so a lower k (for example 0.1, or a buffer driven by the time to
+hedge rather than the tenor) would price closer to the market. **Needs a decision.**
+
+### Contracts v1.1 and testnet acceptance
+
+- **Partner markup** in the signed quote. Quote fields, in order: customer, receiver, pairId,
+  side, deliverAmount, receiveAmount, rate, fee, **partnerMarkup**, deposit, maturity, expiry,
+  nonce, partnerId.
+  - LockManager caps the markup with `maxMarkupBps` (≤ 500) and requires an active partner.
+  - FeeRouter pays the whole markup to the partner in the lock's own transaction (`MarkupPaid`).
+  - `LockCreated` carries the fee and markup.
+- **Intraday locks.** Nothing on-chain assumed day-long tenors; 1-hour and 72-hour locks are tested.
+- **Tests.** 122 contract tests, 100% line, branch and function coverage. Two new invariants: the
+  partner is paid exactly, and FeeRouter holds nothing but deferred claims.
+- **Invariant handler fix.** The fuzzer could call two set-up functions on the handler and rewire
+  it mid-run, so earlier float and grace runs were weaker than they looked. Fixed; reverts are
+  now 0.
+- **v1.1 on Arc testnet (2026-12-02)**, verified on Blockscout:
+
+| Contract           | Address                                      |
+| ------------------ | -------------------------------------------- |
+| LockManager        | `0x5Cd8B56936DDeD580ecE2294b49981FE23757eCA` |
+| Settlement         | `0x145d6e23a81bc6dB2540a1bB1509245364c39adc` |
+| CertaPool          | `0xfE898009497901083E123E810CC2d25dD84C9492` |
+| CollateralEscrow   | `0x4a0d00970315E1901d1FD334Be5FE8d1aD747D03` |
+| RiskManager        | `0xC4F154564ee6FBc0eb264115945A4812773D3486` |
+| OracleAdapter      | `0xE360ee9A075cEeaFb305cE83C42574e5541040BD` |
+| FeeRouter          | `0x22c773194a3E5c84df5C62e92F957b22e824cDa3` |
+| PriceFeedPrimary   | `0xB806C276c7EcEC84a2B1B5E9CdD33f1A497cc3c2` |
+| PriceFeedSecondary | `0x2CFa58Ac9F0baF22c77c4c860D85C2c39a74B4e8` |
+
+- **Acceptance** (`pnpm --filter @certa/pricing testnet:lock`). The engine signs and LockManager
+  v1.1 checks:
+  - A tampered quote reverts `InvalidSignature`.
+  - An expired quote reverts `QuoteExpired`.
+  - Lock 1, a 1-hour lock, is created in tx
+    `0x74b19d85c1c8de74e2d5f562a04734d28d2d54b8b4bbf85057d2facad2a0e9ab`.
+  - Lock 2, with a 0.5% partner markup of 0.01 USDC paid to the partner, is created in tx
+    `0xcd00fd87bc9edff0371e717a58adc028919d38bbc67127a3a8ba356ce11df49d`.
+- **Deployer balance.** About 3 USDC is left on testnet; top up from the faucet before more
+  testnet runs.
+- **Website.** The site still shows the v1.0 contracts and lock 1 records, which remain valid
+  on-chain history.

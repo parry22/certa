@@ -5,6 +5,7 @@ import {StdInvariant} from "forge-std/StdInvariant.sol";
 import {console2} from "forge-std/console2.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Base} from "../Base.t.sol";
+import {LockManager} from "../../src/LockManager.sol";
 import {Lock, Side} from "../../src/libraries/Types.sol";
 import {Handler} from "./Handler.sol";
 
@@ -39,6 +40,17 @@ contract InvariantsTest is StdInvariant, Base {
             customers
         );
         handler.setExtra(usdc, eurc, treasury, lp);
+        // v1.1: intraday and weekend locks (1-hour minimum tenor, decision 2026-12-02).
+        LockManager.Params memory p = defaultParams();
+        p.minTenor = 1 hours;
+        vm.prank(admin);
+        lm.setParams(p);
+        // v1.1: a partner whose members' locks may carry a markup.
+        bytes32 partnerId = handler.PARTNER();
+        address partnerPayout = makeAddr("inv-partner-payout");
+        vm.prank(admin);
+        feeRouter.setPartner(partnerId, partnerPayout, 2000, true);
+        handler.setPartner(feeRouter, partnerPayout);
         targetContract(address(handler));
         // Arc rejects transactions sent from protocol-blocked addresses ("Blocked address"),
         // which random fuzzer senders can hit. The handler acts through vm.prank anyway.
@@ -113,6 +125,26 @@ contract InvariantsTest is StdInvariant, Base {
         assertEq(handler.ghostClaimAboveRequestValue(), 0, "value at request");
     }
 
+    /// FeeRouter never keeps USDC: every fee and markup is fully distributed, and the only
+    /// USDC it holds is what it owes (deferred payouts to blocked recipients).
+    function invariant_feeRouterHoldsOnlyDeferredClaims() public view {
+        assertEq(
+            usdc.balanceOf(address(feeRouter)),
+            feeRouter.totalClaimable(address(usdc)),
+            "fee router holds undistributed USDC"
+        );
+    }
+
+    /// The partner receives (or is owed) exactly its fee shares plus every markup, once.
+    function invariant_partnerPaidExactly() public view {
+        address payout = handler.partnerPayout();
+        assertEq(
+            usdc.balanceOf(payout) + feeRouter.claimable(address(usdc), payout),
+            handler.ghostPartnerExpected(),
+            "partner payout"
+        );
+    }
+
     function invariant_callSummary() public view {
         // Not an assertion: shows with -vv that the run really created, settled and
         // settled-while-paused (so the invariants above were exercised).
@@ -121,5 +153,8 @@ contract InvariantsTest is StdInvariant, Base {
         console2.log("settled while paused", handler.ghostPausedSettles());
         console2.log("settled with payout owed", handler.ghostOwedSettles());
         console2.log("LP claims", handler.ghostLpClaims());
+        console2.log("locks with a markup", handler.ghostMarkupLocks());
+        console2.log("markup total (minor units)", handler.ghostMarkupTotal());
+        console2.log("partner claims", handler.ghostPartnerClaims());
     }
 }
