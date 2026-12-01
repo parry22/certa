@@ -24,12 +24,27 @@ fs_permissions = [{ access = "read-write", path = "./deployments" }]
 [profile.default.fuzz]
 runs = 1000
 
+[profile.default.invariant]
+runs = 256
+depth = 64
+fail_on_revert = false
+
 [profile.ci.fuzz]
 runs = 5000
+
+[profile.ci.invariant]
+runs = 512
+depth = 128
 
 [rpc_endpoints]
 local = "http://127.0.0.1:8545"
 arc_testnet = "${ARC_TESTNET_RPC_URL}"
+
+[lint]
+# Maturity, expiry, staleness and notice periods are time-based by design. They span
+# seconds to months, so a validator's few seconds of timestamp leeway cannot change
+# an outcome that matters.
+exclude_lints = ["block-timestamp"]
 
 [fmt]
 line_length = 100
