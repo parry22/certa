@@ -1,0 +1,61 @@
+# Certa
+
+The FX certainty layer for stablecoin payments: lock today's exchange rate for a future
+USDC/EURC payment, hedged automatically and settled on [Arc](https://docs.arc.io).
+The name lives in one config value (`CERTA_PRODUCT_NAME`).
+
+## Quick start
+
+Needs Node 22+, pnpm 12, Docker, and [Arc Foundry](https://github.com/circlefin/arc-foundry) (`arc-forge`, `arc-anvil`, `arc-cast` on `PATH`; see docs/decisions.md).
+
+```bash
+cp .env.example .env
+pnpm install
+pnpm dev
+```
+
+`pnpm dev` starts Postgres and Redis (Docker), applies migrations, then runs every app,
+service and a local Arc-testnet fork. Set `ARC_FORK=0` to run the local chain offline.
+
+| What                                              | URL                          |
+| ------------------------------------------------- | ---------------------------- |
+| Website, Runway Lock, Pool, Partners, Admin, Docs | http://localhost:3000 – 3005 |
+| API, pricing (`/health`)                          | http://localhost:4000, 4001  |
+| Hedger, risk, keeper, indexer (`/health`)         | http://localhost:4010 – 4013 |
+| Local chain (chain ID 31337)                      | http://localhost:8545        |
+
+## Layout
+
+```
+contracts/   Foundry project (Solidity, tests, deploy scripts)
+services/    api, pricing (Fastify) · hedger, risk, keeper, indexer (BullMQ workers)
+apps/        web, runway, pool, partners, admin, docs (Next.js)
+packages/    money · config · types · adapters · db · runtime · ui · tsconfig · eslint-config
+docs/        decisions.md: every non-obvious choice and why
+```
+
+Rules that hold everywhere: amounts are exact (`@certa/money`, bigint minor units, never
+floats); every outside dependency is an interface in `@certa/adapters` with a scriptable
+mock, picked by `CERTA_ADAPTER_*=mock|real`; secrets only come from `.env`.
+
+## Commands
+
+| Command                                      | Does                                                            |
+| -------------------------------------------- | --------------------------------------------------------------- |
+| `pnpm test` / `lint` / `typecheck` / `build` | Run across the whole repo (Turborepo)                           |
+| `pnpm test:contracts`                        | Foundry tests, under Arc rules (`arc-forge`)                    |
+| `pnpm db:migrate`                            | Create and apply a Prisma migration                             |
+| `pnpm contracts:deploy:local`                | Deploy contracts to the local chain                             |
+| `pnpm contracts:deploy:testnet`              | Deploy and verify on Arc testnet (needs `DEPLOYER_PRIVATE_KEY`) |
+| `pnpm infra:down`                            | Stop Postgres and Redis                                         |
+
+## Environments
+
+`CERTA_ENV` picks one; only config differs, never code.
+
+| Env          | Chain                                       | Money                                                  |
+| ------------ | ------------------------------------------- | ------------------------------------------------------ |
+| `local`      | Anvil fork of Arc testnet (31337)           | Test                                                   |
+| `sandbox`    | Arc testnet (5042002), public to developers | Test                                                   |
+| `staging`    | Arc testnet (5042002), internal             | Test                                                   |
+| `production` | Arc mainnet (5042)                          | **Locked** until legal sign-off (`ALLOW_MAINNET=true`) |

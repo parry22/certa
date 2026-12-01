@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+contracts/lib/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+**/.next/
+**/dist/
+**/generated/
+# Written by forge scripts
+contracts/deployments/

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Deploy Hello to Arc testnet and verify it on Blockscout.
+# Needs DEPLOYER_PRIVATE_KEY (a throwaway testnet key funded at faucet.circle.com).
+set -eu
+cd "$(dirname "$0")/.."
+[ -f ../.env ] && set -a && . ../.env && set +a
+: "${DEPLOYER_PRIVATE_KEY:?Set DEPLOYER_PRIVATE_KEY in .env (testnet-only key)}"
+: "${ARC_TESTNET_RPC_URL:=https://rpc.testnet.arc.io}"
+export ARC_TESTNET_RPC_URL
+# Arc drops transactions with maxFeePerGas under 20 gwei. Base fee was 20 gwei on
+# 2026-12-01; a 40 gwei cap leaves headroom (only base fee + tip is actually paid).
+arc-forge script script/DeployHello.s.sol \
+  --rpc-url arc_testnet \
+  --private-key "$DEPLOYER_PRIVATE_KEY" \
+  --broadcast \
+  --with-gas-price 40gwei \
+  --priority-gas-price 1gwei \
+  --verify --verifier blockscout --verifier-url https://explorer.testnet.arc.io/api/
+node ../scripts/sync-deployments.mjs

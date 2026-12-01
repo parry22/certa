@@ -1,0 +1,209 @@
+/**
+ * Per-environment configuration for Certa.
+ *
+ * One code path for every environment; only these values differ. Secrets are never
+ * stored here — they come from environment variables at runtime.
+ * Arc values verified against docs.arc.io on 2026-12-01 (see docs/decisions.md).
+ */
+import { z } from "zod";
+import deploymentsJson from "./deployments.json" with { type: "json" };
+
+export const ENVIRONMENTS = ["local", "sandbox", "staging", "production"] as const;
+export type Environment = (typeof ENVIRONMENTS)[number];
+
+export const ADAPTERS = [
+  "priceFeed",
+  "fxVenue",
+  "kyb",
+  "walletScreening",
+  "email",
+  "yieldSource",
+] as const;
+export type AdapterName = (typeof ADAPTERS)[number];
+export type AdapterMode = "mock" | "real";
+
+const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "Expected a 0x-prefixed 20-byte address");
+const minor = z.string().regex(/^\d+$/, "Expected an integer amount in minor units");
+
+const tokenSchema = z.object({ address, decimals: z.literal(6) });
+
+export const configSchema = z.object({
+  env: z.enum(ENVIRONMENTS),
+  productName: z.string().min(1),
+  chain: z.object({
+    id: z.number().int().positive(),
+    name: z.string(),
+    rpcUrl: z.url(),
+    wsUrl: z.url().optional(),
+    explorerUrl: z.url().optional(),
+    /** Arc's mempool silently drops txs with maxFeePerGas below 20 gwei. */
+    minMaxFeePerGasWei: z.string().regex(/^\d+$/),
+  }),
+  tokens: z.object({ USDC: tokenSchema, EURC: tokenSchema }),
+  contracts: z.record(z.string(), address),
+  fees: z.object({
+    /** Certa fee in basis points (30 = 0.30%). */
+    defaultBps: z.number().int().min(0).max(1000),
+  }),
+  risk: z.object({
+    maxPerLockUsdcMinor: minor,
+    maxPerCustomerUsdcMinor: minor,
+    maxNetPerPairUsdcMinor: minor,
+    maxPoolUtilisationBps: z.number().int().min(0).max(10_000),
+    poolWithdrawNoticeDays: z.number().int().min(0),
+  }),
+  pricing: z.object({
+    quoteTtlSeconds: z.number().int().positive(),
+    maxFeedStalenessSeconds: z.number().int().positive(),
+    maxFeedDeviationBps: z.number().int().positive(),
+  }),
+  adapters: z.record(z.enum(ADAPTERS), z.enum(["mock", "real"])),
+  databaseUrl: z.string().min(1),
+  redisUrl: z.string().min(1),
+});
+
+export type CertaConfig = z.infer<typeof configSchema>;
+
+const GWEI = 1_000_000_000n;
+
+const ARC_TESTNET = {
+  id: 5042002,
+  name: "Arc Testnet",
+  rpcUrl: "https://rpc.testnet.arc.io",
+  wsUrl: "wss://rpc.testnet.arc.io",
+  explorerUrl: "https://explorer.testnet.arc.io",
+  minMaxFeePerGasWei: (20n * GWEI).toString(),
+};
+
+const ARC_MAINNET = {
+  id: 5042,
+  name: "Arc",
+  rpcUrl: "https://rpc.mainnet.arc.io",
+  explorerUrl: "https://explorer.arc.io",
+  minMaxFeePerGasWei: (20n * GWEI).toString(),
+};
+
+/** Local Arc fork (arc-anvil --fork-url <testnet>): testnet token addresses, own chain id. */
+const LOCAL_CHAIN = {
+  id: 31337,
+  name: "Arc Local Fork",
+  rpcUrl: "http://127.0.0.1:8545",
+  minMaxFeePerGasWei: (20n * GWEI).toString(),
+};
+
+const USDC_ADDRESS = "0x3600000000000000000000000000000000000000";
+const TESTNET_TOKENS = {
+  USDC: { address: USDC_ADDRESS, decimals: 6 as const },
+  EURC: { address: "0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a", decimals: 6 as const },
+};
+
+const USDC_6 = 1_000_000n;
+const DEFAULTS = {
+  productName: "Certa",
+  fees: { defaultBps: 30 },
+  risk: {
+    maxPerLockUsdcMinor: (50_000n * USDC_6).toString(),
+    maxPerCustomerUsdcMinor: (250_000n * USDC_6).toString(),
+    maxNetPerPairUsdcMinor: (1_000_000n * USDC_6).toString(),
+    maxPoolUtilisationBps: 6000,
+    poolWithdrawNoticeDays: 7,
+  },
+  pricing: { quoteTtlSeconds: 30, maxFeedStalenessSeconds: 60, maxFeedDeviationBps: 15 },
+  adapters: Object.fromEntries(ADAPTERS.map((a) => [a, "mock"])) as Record<
+    AdapterName,
+    AdapterMode
+  >,
+};
+
+type Profile = Omit<CertaConfig, "env" | "contracts" | "databaseUrl" | "redisUrl" | "tokens"> & {
+  tokens: { USDC: CertaConfig["tokens"]["USDC"]; EURC: CertaConfig["tokens"]["EURC"] | null };
+};
+
+const PROFILES: Record<Environment, Profile> = {
+  local: { ...DEFAULTS, chain: LOCAL_CHAIN, tokens: TESTNET_TOKENS },
+  sandbox: { ...DEFAULTS, chain: ARC_TESTNET, tokens: TESTNET_TOKENS },
+  staging: { ...DEFAULTS, chain: ARC_TESTNET, tokens: TESTNET_TOKENS },
+  production: {
+    ...DEFAULTS,
+    chain: ARC_MAINNET,
+    // EURC mainnet: docs.arc.io contract-addresses, checked on-chain 2026-12-01 (symbol EURC, 6 decimals).
+    tokens: {
+      USDC: { address: USDC_ADDRESS, decimals: 6 },
+      EURC: { address: "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1", decimals: 6 },
+    },
+  },
+};
+
+const deployments = deploymentsJson as Record<string, Record<string, string>>;
+
+export class ConfigError extends Error {
+  override name = "ConfigError";
+}
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * Build and validate config for the environment named by CERTA_ENV (default "local").
+ * Fails fast with every problem listed. Production also requires ALLOW_MAINNET=true.
+ */
+export function loadConfig(env: Env = process.env): CertaConfig {
+  const name = (env.CERTA_ENV ?? "local") as Environment;
+  if (!ENVIRONMENTS.includes(name)) {
+    throw new ConfigError(`CERTA_ENV must be one of ${ENVIRONMENTS.join(", ")}; got "${name}"`);
+  }
+  if (name === "production" && env.ALLOW_MAINNET !== "true") {
+    throw new ConfigError(
+      "Production (Arc mainnet) is locked. Set ALLOW_MAINNET=true only after legal sign-off.",
+    );
+  }
+  const profile = PROFILES[name];
+
+  const adapters = { ...profile.adapters };
+  for (const a of ADAPTERS) {
+    const key = `CERTA_ADAPTER_${a.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`;
+    const v = env[key];
+    if (v !== undefined) adapters[a] = v as AdapterMode;
+  }
+
+  const eurcAddress = env.CERTA_EURC_ADDRESS ?? profile.tokens.EURC?.address;
+  const candidate = {
+    ...profile,
+    env: name,
+    productName: env.CERTA_PRODUCT_NAME ?? profile.productName,
+    chain: { ...profile.chain, rpcUrl: env.CERTA_RPC_URL ?? profile.chain.rpcUrl },
+    tokens: {
+      USDC: profile.tokens.USDC,
+      EURC: eurcAddress ? { address: eurcAddress, decimals: 6 } : undefined,
+    },
+    contracts: deployments[String(profile.chain.id)] ?? {},
+    adapters,
+    databaseUrl: env.DATABASE_URL,
+    redisUrl: env.REDIS_URL,
+  };
+
+  const parsed = configSchema.safeParse(candidate);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
+    throw new ConfigError(`Invalid ${name} config:\n${problems.join("\n")}`);
+  }
+  return parsed.data;
+}
+
+/** Values safe to ship to browsers (no URLs with credentials, no secrets). */
+export function publicConfig(c: CertaConfig) {
+  return {
+    env: c.env,
+    productName: c.productName,
+    chain: { id: c.chain.id, name: c.chain.name, explorerUrl: c.chain.explorerUrl },
+    tokens: c.tokens,
+    contracts: c.contracts,
+  };
+}
+
+/** The product name, for code that only needs branding (works in the browser too). */
+export const DEFAULT_PRODUCT_NAME = DEFAULTS.productName;
+
+/** Product name from CERTA_PRODUCT_NAME, falling back to the default. No other config needed. */
+export function productName(env: Env = process.env): string {
+  return env.CERTA_PRODUCT_NAME || DEFAULT_PRODUCT_NAME;
+}

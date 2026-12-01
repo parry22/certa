@@ -1,0 +1,13 @@
+packages:
+  - "apps/*"
+  - "services/*"
+  - "packages/*"
+  - "contracts"
+
+# Packages allowed to run install scripts (pnpm blocks all others).
+allowBuilds:
+  "@prisma/engines": true
+  prisma: true
+  esbuild: true
+  # Optional native speed-up for BullMQ serialisation; the pure-JS fallback is fine.
+  msgpackr-extract: false

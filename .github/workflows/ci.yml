@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARC_FOUNDRY_VERSION: v0.8.0-4
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: certa
+          POSTGRES_PASSWORD: certa
+          POSTGRES_DB: certa
+        ports: ["54329:5432"]
+        options: >-
+          --health-cmd "pg_isready -U certa -d certa" --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports: ["63799:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # Arc Foundry, not foundry-rs/foundry-toolchain: stock Foundry runs tests under
+      # Ethereum rules and still reports them as passing (arc-foundry README).
+      - name: Cache Arc Foundry
+        id: arc-foundry-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/arc-foundry
+          key: arc-foundry-${{ env.ARC_FOUNDRY_VERSION }}-x86_64-unknown-linux-gnu
+
+      - name: Install Arc Foundry (download and verify checksum)
+        if: steps.arc-foundry-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          archive="arc-foundry-${ARC_FOUNDRY_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          base="https://github.com/circlefin/arc-foundry/releases/download/${ARC_FOUNDRY_VERSION}"
+          workdir="$(mktemp -d)"
+          cd "$workdir"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sha256" "$base/$archive.sha256"
+          sha256sum -c "$archive.sha256"
+          tar -xzf "$archive"
+          mkdir -p ~/.local/arc-foundry
+          mv forge ~/.local/arc-foundry/arc-forge
+          mv cast ~/.local/arc-foundry/arc-cast
+          mv anvil ~/.local/arc-foundry/arc-anvil
+
+      - name: Put Arc Foundry on PATH and confirm Arc mode
+        run: |
+          echo "$HOME/.local/arc-foundry" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/arc-foundry:$PATH"
+          arc-forge --version
+          cd contracts && arc-forge config --json | grep -q '"network": "arc"'
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Environment
+        run: cp .env.example .env
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Migrate database
+        run: pnpm db:deploy
+
+      - name: Lint, type-check, build, test (TypeScript and contracts)
+        run: pnpm turbo run lint typecheck build test
+        env:
+          FOUNDRY_PROFILE: ci
