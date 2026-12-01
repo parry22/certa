@@ -49,10 +49,10 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...base, CERTA_ENV: "production" })).toThrow(/locked/);
   });
 
-  it("requires a verified EURC address on mainnet", () => {
-    expect(() => loadConfig({ ...base, CERTA_ENV: "production", ALLOW_MAINNET: "true" })).toThrow(
-      /tokens\.EURC/,
-    );
+  it("uses Arc mainnet values once unlocked", () => {
+    const c = loadConfig({ ...base, CERTA_ENV: "production", ALLOW_MAINNET: "true" });
+    expect(c.chain.id).toBe(5042);
+    expect(c.tokens.EURC.address).toBe("0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1");
   });
 
   it("rejects unknown environments and missing infra URLs", () => {
