@@ -89,6 +89,11 @@ contract RiskManager is IRiskManager, AccessControl {
         emit PairUnpaused(pairId, msg.sender);
     }
 
+    /// @notice The utilisation cap. CertaPool also applies it to withdrawal claims.
+    function maxUtilisationBps() external view returns (uint16) {
+        return limits.maxUtilisationBps;
+    }
+
     // ---------------------------------------------------------------- checks
 
     /// @notice Reverts with the first limit a new lock would breach. Read-only, for the API.

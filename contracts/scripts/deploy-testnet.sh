@@ -10,10 +10,11 @@ cd "$(dirname "$0")/.."
 export ARC_TESTNET_RPC_URL
 # Arc drops transactions with maxFeePerGas under 20 gwei. Base fee was 20 gwei on
 # 2026-12-01; a 40 gwei cap leaves headroom (only base fee + tip is actually paid).
+# The deploy script reads DEPLOYER_PRIVATE_KEY from the environment itself, so the key
+# never appears on a command line (where `ps` could show it).
 SCRIPT="${1:-script/DeployCerta.s.sol}"
 arc-forge script "$SCRIPT" \
   --rpc-url arc_testnet \
-  --private-key "$DEPLOYER_PRIVATE_KEY" \
   --broadcast \
   --with-gas-price 40gwei \
   --priority-gas-price 1gwei \

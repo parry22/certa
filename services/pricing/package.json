@@ -18,6 +18,7 @@
     "@certa/adapters": "workspace:*",
     "@certa/config": "workspace:*",
     "@certa/runtime": "workspace:*",
+    "@certa/types": "workspace:*",
     "fastify": "5.12.8"
   }
 }

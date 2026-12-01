@@ -16,6 +16,7 @@ pnpm dev
 
 `pnpm dev` starts Postgres and Redis (Docker), applies migrations, then runs every app,
 service and a local Arc-testnet fork. Set `ARC_FORK=0` to run the local chain offline.
+Testnet USDC and EURC (for deploys and the end-to-end lock): https://faucet.circle.com.
 
 | What                                              | URL                          |
 | ------------------------------------------------- | ---------------------------- |

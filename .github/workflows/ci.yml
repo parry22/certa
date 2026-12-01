@@ -11,6 +11,8 @@ concurrency:
 
 env:
   ARC_FOUNDRY_VERSION: v0.8.0-4
+  # Pinned here (not read from the release) so a replaced release asset fails CI.
+  ARC_FOUNDRY_SHA256: 78330505af7dc0d2c9b55fc1aed00d9d063581bb57054949d31ef1c1b4bdbc5e
 
 jobs:
   ci:
@@ -50,10 +52,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/arc-foundry
-          key: arc-foundry-${{ env.ARC_FOUNDRY_VERSION }}-x86_64-unknown-linux-gnu
+          key: arc-foundry-${{ env.ARC_FOUNDRY_VERSION }}-x86_64-unknown-linux-gnu-${{ env.ARC_FOUNDRY_SHA256 }}
 
-      - name: Install Arc Foundry (download and verify checksum)
+      - name: Install Arc Foundry (download, check pinned hash and build attestation)
         if: steps.arc-foundry-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           archive="arc-foundry-${ARC_FOUNDRY_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
@@ -61,8 +65,8 @@ jobs:
           workdir="$(mktemp -d)"
           cd "$workdir"
           curl -fsSL -o "$archive" "$base/$archive"
-          curl -fsSL -o "$archive.sha256" "$base/$archive.sha256"
-          sha256sum -c "$archive.sha256"
+          echo "${ARC_FOUNDRY_SHA256}  $archive" | sha256sum -c -
+          gh attestation verify "$archive" --repo circlefin/arc-foundry
           tar -xzf "$archive"
           mkdir -p ~/.local/arc-foundry
           mv forge ~/.local/arc-foundry/arc-forge

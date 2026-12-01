@@ -5,10 +5,12 @@ import {
   applyBps,
   compareMoney,
   convert,
+  divRound,
   formatMoney,
   formatRate,
   fromMinorString,
   money,
+  MoneyError,
   parseMoney,
   parseRate,
   subMoney,
@@ -19,6 +21,17 @@ describe("assets", () => {
   it("USDC and EURC use 6 decimals on Arc (ERC-20 interface)", () => {
     expect(ASSETS.USDC.decimals).toBe(6);
     expect(ASSETS.EURC.decimals).toBe(6);
+  });
+});
+
+describe("asset validation", () => {
+  it("rejects inherited object keys as asset codes", () => {
+    for (const bad of ["__proto__", "toString", "constructor", "hasOwnProperty"]) {
+      // @ts-expect-error not an asset code
+      expect(() => money(1n, bad), bad).toThrow(MoneyError);
+      // @ts-expect-error not an asset code
+      expect(() => parseRate("1", "USDC", bad), bad).toThrow(MoneyError);
+    }
   });
 });
 
@@ -78,6 +91,17 @@ describe("arithmetic", () => {
   });
 });
 
+describe("divRound", () => {
+  it("halfUp rounds ties away from zero", () => {
+    expect(divRound(5n, 10n, "halfUp")).toBe(1n);
+    expect(divRound(15n, 10n, "halfUp")).toBe(2n);
+    expect(divRound(-15n, 10n, "halfUp")).toBe(-2n);
+    expect(divRound(14n, 10n, "halfUp")).toBe(1n);
+    expect(divRound(-14n, 10n, "halfUp")).toBe(-1n);
+    expect(divRound(16n, 10n, "halfUp")).toBe(2n);
+  });
+});
+
 describe("applyBps", () => {
   it("takes 30 bps of $10,000 exactly", () => {
     expect(applyBps(parseMoney("10000", "USDC"), 30n, "halfEven")).toEqual(
@@ -100,6 +124,28 @@ describe("rates", () => {
     const r = parseRate("0.918", "USDC", "EURC");
     expect(r.scaled).toBe(918_000_000_000_000_000n);
     expect(formatRate(r)).toBe("0.918");
+  });
+
+  it("formats to a maximum number of decimals, rounding half-up", () => {
+    expect(formatRate(parseRate("1.08999", "EURC", "USDC"), 4)).toBe("1.09");
+    expect(formatRate(parseRate("1.08994", "EURC", "USDC"), 4)).toBe("1.0899");
+    expect(formatRate(parseRate("1.08985", "EURC", "USDC"), 4)).toBe("1.0899");
+    expect(formatRate(parseRate("0.91845", "USDC", "EURC"), 4)).toBe("0.9185");
+    expect(formatRate(parseRate("0.9999996", "USDC", "EURC"), 6)).toBe("1");
+    expect(formatRate(parseRate("1.5", "EURC", "USDC"), 0)).toBe("2");
+  });
+
+  it("accepts an explicit rounding mode for formatting", () => {
+    const r = parseRate("1.08999", "EURC", "USDC");
+    expect(formatRate(r, 4, "floor")).toBe("1.0899");
+    expect(formatRate(r, 4, "ceil")).toBe("1.09");
+  });
+
+  it("rejects an out-of-range decimals count", () => {
+    const r = parseRate("1", "EURC", "USDC");
+    expect(() => formatRate(r, 19)).toThrow(MoneyError);
+    expect(() => formatRate(r, -1)).toThrow(MoneyError);
+    expect(() => formatRate(r, 1.5)).toThrow(MoneyError);
   });
 
   it("rejects non-positive rates", () => {

@@ -458,6 +458,8 @@ importers:
         specifier: 4.3.5
         version: 4.3.5
 
+  contracts: {}
+
   packages/adapters:
     dependencies:
       '@certa/config':
@@ -636,6 +638,9 @@ importers:
       '@certa/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@certa/types':
+        specifier: workspace:*
+        version: link:../../packages/types
       fastify:
         specifier: 5.12.8
         version: 5.12.8

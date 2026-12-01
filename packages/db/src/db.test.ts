@@ -6,7 +6,9 @@ config({ path: "../../.env", quiet: true });
 const url = process.env.DATABASE_URL;
 
 // Integration test: needs `pnpm infra:up`. Skipped when no database is configured.
-describe.skipIf(!url)("database", () => {
+// A real connection can take several seconds while the whole repo builds in parallel (seen
+// at ~12 s under `turbo run build test`), so these tests get a longer timeout than unit tests.
+describe.skipIf(!url)("database", { timeout: 30_000 }, () => {
   const db = createDb(url ?? "");
   afterAll(() => db.$disconnect());
 

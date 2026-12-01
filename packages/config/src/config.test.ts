@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { ConfigError, loadConfig, publicConfig } from "./index.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { ConfigError, loadConfig, localDeploymentsFile, publicConfig } from "./index.js";
 
 const base = { DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x" };
 
@@ -65,11 +68,61 @@ describe("loadConfig", () => {
     expect(c.contracts.Hello).toBe("0x1e27507B4a0CB0C1b39938f7bF2bb244BdFD5ABC");
     expect(c.contracts.LockManager).toBe("0x31A17F05f5E79A4bAf2644a56D011EDA85B91441");
     expect(c.contracts.Settlement).toBe("0x7320f85922305973E0219B0188c6c4e41c9B95C8");
-    expect(loadConfig(base).contracts).toEqual({});
+    expect(loadConfig(base, { localDeploymentsFile: null }).contracts).toEqual({});
+  });
+
+  describe("local deployments (contracts/deployments/31337.json)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "certa-config-"));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const write = (name: string, body: string) => {
+      const file = join(dir, name);
+      writeFileSync(file, body);
+      return file;
+    };
+
+    it("points at the repo's contracts/deployments/31337.json by default", () => {
+      expect(localDeploymentsFile()).toMatch(/contracts[\\/]deployments[\\/]31337\.json$/);
+    });
+
+    it("loads local contract addresses when a local deploy has written them", () => {
+      const file = write(
+        "31337.json",
+        JSON.stringify({
+          LockManager: "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          Settlement: "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+        }),
+      );
+      const c = loadConfig(base, { localDeploymentsFile: file });
+      expect(c.contracts).toEqual({
+        LockManager: "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+        Settlement: "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+      });
+    });
+
+    it("stays empty and valid when the file does not exist", () => {
+      const c = loadConfig(base, { localDeploymentsFile: join(dir, "missing.json") });
+      expect(c.contracts).toEqual({});
+    });
+
+    it("only applies to the local profile", () => {
+      const file = write(
+        "other.json",
+        JSON.stringify({ Hello: "0x5FbDB2315678afecb367f032d93F642f64180aa3" }),
+      );
+      const c = loadConfig({ ...base, CERTA_ENV: "sandbox" }, { localDeploymentsFile: file });
+      expect(c.contracts.Hello).toBe("0x1e27507B4a0CB0C1b39938f7bF2bb244BdFD5ABC");
+    });
+
+    it("rejects a malformed file or a bad address", () => {
+      const junk = write("junk.json", "not json");
+      expect(() => loadConfig(base, { localDeploymentsFile: junk })).toThrow(ConfigError);
+      const bad = write("bad.json", JSON.stringify({ LockManager: "0x123" }));
+      expect(() => loadConfig(base, { localDeploymentsFile: bad })).toThrow(/contracts/);
+    });
   });
 
   it("publicConfig leaks no connection strings", () => {
-    const pub = JSON.stringify(publicConfig(loadConfig(base)));
+    const pub = JSON.stringify(publicConfig(loadConfig(base, { localDeploymentsFile: null })));
     expect(pub).not.toContain("postgresql://");
     expect(pub).not.toContain("redis://");
   });

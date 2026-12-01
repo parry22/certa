@@ -28,6 +28,11 @@ import {Roles} from "../src/libraries/Roles.sol";
 contract DeployCerta is Script {
     bytes32 internal constant PAIR = keccak256("USDC/EURC");
     address internal constant USDC = 0x3600000000000000000000000000000000000000;
+    /// @dev On-chain backstop for feed age. Deliberately looser than the pricing engine's
+    ///      60 s quoting limit (`pricing.maxFeedStalenessSeconds` in the config package):
+    ///      real feeds such as Chainlink EUR/USD update far less often than every minute.
+    ///      Mirrored as `pricing.onchainMaxFeedStalenessSeconds` in the config package.
+    uint32 internal constant ONCHAIN_MAX_STALENESS = 1 hours;
     address internal constant EURC_TESTNET = 0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a;
     uint256 internal constant ANVIL_KEY =
         0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
@@ -111,6 +116,7 @@ contract DeployCerta is Script {
 
     function _wire(Deployed memory d, address ops, int256 rateE8) internal {
         d.pool.grantRole(Roles.OPERATOR, address(d.lm));
+        d.pool.setRiskManager(IRiskManager(address(d.risk)));
         d.risk.grantRole(Roles.OPERATOR, address(d.lm));
         d.escrow.grantRole(Roles.OPERATOR, address(d.lm));
         d.escrow.grantRole(Roles.OPERATOR, address(d.settlement));
@@ -132,8 +138,12 @@ contract DeployCerta is Script {
         d.oracle
             .setPairOracle(
                 PAIR,
-                OracleAdapter.Source(IAggregatorV3(address(d.feedPrimary)), false, 1 hours),
-                OracleAdapter.Source(IAggregatorV3(address(d.feedSecondary)), false, 1 hours),
+                OracleAdapter.Source(
+                    IAggregatorV3(address(d.feedPrimary)), false, ONCHAIN_MAX_STALENESS
+                ),
+                OracleAdapter.Source(
+                    IAggregatorV3(address(d.feedSecondary)), false, ONCHAIN_MAX_STALENESS
+                ),
                 15
             );
         d.feedPrimary.push(rateE8);

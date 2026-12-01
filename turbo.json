@@ -2,16 +2,21 @@
   "$schema": "https://turbo.build/schema.json",
   "ui": "stream",
   "globalDependencies": [".env"],
+  "globalEnv": ["FOUNDRY_PROFILE"],
   "tasks": {
+    "//#check:src-artifacts": {
+      "cache": false
+    },
     "build": {
       "dependsOn": ["^build"],
+      "env": ["CERTA_PRODUCT_NAME", "NEXT_PUBLIC_*"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "out/**"]
     },
     "typecheck": {
       "dependsOn": ["^build", "build"]
     },
     "lint": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build", "//#check:src-artifacts"]
     },
     "test": {
       "dependsOn": ["^build"]
@@ -19,8 +24,17 @@
     "dev": {
       "dependsOn": ["^build"],
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": [
+        "ARC_FORK",
+        "ARC_TESTNET_RPC_URL",
+        "CERTA_*",
+        "NEXT_PUBLIC_*",
+        "DATABASE_URL",
+        "REDIS_URL",
+        "LOG_LEVEL",
+        "ALLOW_MAINNET"
+      ]
     }
-  },
-  "globalPassThroughEnv": ["FOUNDRY_PROFILE"]
+  }
 }

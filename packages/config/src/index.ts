@@ -54,8 +54,14 @@ export const configSchema = z.object({
   }),
   pricing: z.object({
     quoteTtlSeconds: z.number().int().positive(),
+    /** Pricing engine's limit: no quote from a feed older than this. */
     maxFeedStalenessSeconds: z.number().int().positive(),
     maxFeedDeviationBps: z.number().int().positive(),
+    /**
+     * On-chain backstop in OracleAdapter (deploy script `ONCHAIN_MAX_STALENESS`). Looser than
+     * the quoting limit because real feeds (e.g. Chainlink EUR/USD) update far less often.
+     */
+    onchainMaxFeedStalenessSeconds: z.number().int().positive(),
   }),
   adapters: z.record(z.enum(ADAPTERS), z.enum(["mock", "real"])),
   databaseUrl: z.string().min(1),
@@ -108,7 +114,12 @@ const DEFAULTS = {
     maxPoolUtilisationBps: 6000,
     poolWithdrawNoticeDays: 7,
   },
-  pricing: { quoteTtlSeconds: 30, maxFeedStalenessSeconds: 60, maxFeedDeviationBps: 15 },
+  pricing: {
+    quoteTtlSeconds: 30,
+    maxFeedStalenessSeconds: 60,
+    maxFeedDeviationBps: 15,
+    onchainMaxFeedStalenessSeconds: 3600,
+  },
   adapters: Object.fromEntries(ADAPTERS.map((a) => [a, "mock"])) as Record<
     AdapterName,
     AdapterMode
@@ -142,11 +153,55 @@ export class ConfigError extends Error {
 
 type Env = Record<string, string | undefined>;
 
+/** Node built-ins, loaded lazily so importing this module stays browser-safe. */
+function nodeBuiltin<T>(id: string): T | undefined {
+  const get = globalThis.process?.getBuiltinModule;
+  return typeof get === "function" ? (get(id) as T) : undefined;
+}
+
+/**
+ * Where `pnpm contracts:deploy:local` writes the local chain's addresses
+ * (contracts/deployments/31337.json). Gitignored and never synced into deployments.json,
+ * because a fork's addresses change with its state. Resolved from this module (src/ or
+ * dist/ of packages/config) to the repo root; undefined without a filesystem.
+ */
+export function localDeploymentsFile(): string | undefined {
+  const path = nodeBuiltin<typeof import("node:path")>("node:path");
+  if (!path || !import.meta.dirname) return undefined;
+  return path.resolve(import.meta.dirname, "../../..", "contracts/deployments/31337.json");
+}
+
+export interface LoadConfigOptions {
+  /** Override the local deployments file (tests). `null` disables reading it. */
+  localDeploymentsFile?: string | null;
+}
+
+/**
+ * Read the local chain's deployed addresses at load time, or {} when the file does not
+ * exist (contracts not deployed yet) or when there is no filesystem (browser bundles).
+ */
+function readLocalDeployments(file: string | undefined | null): Record<string, string> {
+  if (!file) return {};
+  const fs = nodeBuiltin<typeof import("node:fs")>("node:fs");
+  if (!fs || !fs.existsSync(file)) return {};
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("expected an object of contract name to address");
+    }
+    return parsed as Record<string, string>;
+  } catch (err) {
+    throw new ConfigError(`Invalid local deployments file ${file}: ${String(err)}`);
+  }
+}
+
 /**
  * Build and validate config for the environment named by CERTA_ENV (default "local").
  * Fails fast with every problem listed. Production also requires ALLOW_MAINNET=true.
+ * The local profile picks up contract addresses from contracts/deployments/31337.json
+ * when a local deploy has written it, and is valid with no contracts when it has not.
  */
-export function loadConfig(env: Env = process.env): CertaConfig {
+export function loadConfig(env: Env = process.env, opts: LoadConfigOptions = {}): CertaConfig {
   const name = (env.CERTA_ENV ?? "local") as Environment;
   if (!ENVIRONMENTS.includes(name)) {
     throw new ConfigError(`CERTA_ENV must be one of ${ENVIRONMENTS.join(", ")}; got "${name}"`);
@@ -175,7 +230,17 @@ export function loadConfig(env: Env = process.env): CertaConfig {
       USDC: profile.tokens.USDC,
       EURC: eurcAddress ? { address: eurcAddress, decimals: 6 } : undefined,
     },
-    contracts: deployments[String(profile.chain.id)] ?? {},
+    contracts:
+      name === "local"
+        ? {
+            ...deployments[String(profile.chain.id)],
+            ...readLocalDeployments(
+              opts.localDeploymentsFile === undefined
+                ? localDeploymentsFile()
+                : opts.localDeploymentsFile,
+            ),
+          }
+        : (deployments[String(profile.chain.id)] ?? {}),
     adapters,
     databaseUrl: env.DATABASE_URL,
     redisUrl: env.REDIS_URL,

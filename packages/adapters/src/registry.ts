@@ -23,12 +23,19 @@ export class AdapterNotConfiguredError extends Error {
   override name = "AdapterNotConfiguredError";
 }
 
-/** A placeholder for a real adapter that has not been written yet. Any call throws. */
+/**
+ * A placeholder for a real adapter that has not been written yet. Any method call
+ * throws; the identifying data properties (`source`, `name`) are plain strings so
+ * health checks and logs can name it.
+ */
 export function notConfigured<T extends object>(name: AdapterName): T {
+  const label = `${name}(not configured)`;
   return new Proxy({ [REAL_STUB]: name } as object, {
     get(target, prop) {
       if (prop === REAL_STUB) return name;
-      if (prop === "then") return undefined; // not a thenable
+      if (prop === "then" || prop === "toJSON") return undefined; // not a thenable
+      if (prop === "source" || prop === "name") return label;
+      if (prop === "toString") return () => label;
       if (typeof prop === "symbol") return Reflect.get(target, prop);
       return () => {
         throw new AdapterNotConfiguredError(
@@ -89,8 +96,26 @@ export function createAdapters(
   };
 }
 
+export type AdapterKind = "mock" | "real" | "stub";
+
 /** "mock" | "real" | "stub" — for health checks and tests. */
-export function adapterKind(a: object): "mock" | "real" | "stub" {
+export function adapterKind(a: object): AdapterKind {
   if ((a as Record<symbol, unknown>)[REAL_STUB]) return "stub";
   return Symbol.for("certa.adapter.mock") in a ? "mock" : "real";
+}
+
+/**
+ * What is actually wired into each adapter slot. The price-feed slot is "stub" if any
+ * feed is (or if there are none), else the kind of its feeds.
+ */
+export function adapterKinds(adapters: Adapters): Record<AdapterName, AdapterKind> {
+  const feeds = adapters.priceFeeds.map(adapterKind);
+  return {
+    priceFeed: feeds.length === 0 || feeds.includes("stub") ? "stub" : feeds[0]!,
+    fxVenue: adapterKind(adapters.fxVenue),
+    kyb: adapterKind(adapters.kyb),
+    walletScreening: adapterKind(adapters.walletScreening),
+    email: adapterKind(adapters.email),
+    yieldSource: adapterKind(adapters.yieldSource),
+  };
 }

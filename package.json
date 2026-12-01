@@ -9,6 +9,7 @@
     "dev": "pnpm infra:up && pnpm db:deploy && turbo run dev --concurrency=32",
     "build": "turbo run build",
     "lint": "turbo run lint",
+    "check:src-artifacts": "node scripts/check-src-artifacts.mjs",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:contracts": "pnpm --filter @certa/contracts test",

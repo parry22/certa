@@ -66,19 +66,54 @@ contract SettlementTest is Base {
         settlement.settle(id);
     }
 
-    function test_settle_revertsWhenFloatShort() public {
+    function test_settle_floatShort_settlesAndOwesExactPayout() public {
         uint256 id = _create(_quote(alice, Side.SELL_BASE, 10_000 * USDC, 30 days));
         uint256 floatNow = settlement.floatAvailable(address(eurc));
         vm.prank(treasury);
         settlement.withdrawFloat(IERC20(address(eurc)), floatNow - 100 * USDC, treasury);
         vm.warp(_lock(id).maturity);
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                Settlement.InsufficientFloat.selector, address(eurc), 9_180 * USDC, 100 * USDC
-            )
-        );
+
+        uint256 usdcBefore = usdc.balanceOf(alice);
+        uint256 eurcBefore = eurc.balanceOf(alice);
+        vm.expectEmit(address(settlement));
+        emit Settlement.PayoutOwed(id, alice, address(eurc), 9_180 * USDC);
         vm.prank(alice);
         settlement.settle(id);
+
+        // Delivered, deposit back, lock settled: a customer who delivers can't be defaulted.
+        assertEq(uint8(_lock(id).status), uint8(LockStatus.Settled));
+        assertEq(usdcBefore - usdc.balanceOf(alice), 10_000 * USDC - 500 * USDC);
+        assertEq(eurc.balanceOf(alice), eurcBefore);
+        assertEq(settlement.claimable(address(eurc), alice), 9_180 * USDC);
+        assertEq(settlement.floatAvailable(address(eurc)), 0);
+        assertEq(settlement.floatShortfall(address(eurc)), 9_080 * USDC);
+        vm.prank(keeper);
+        vm.expectRevert(abi.encodeWithSelector(Settlement.LockNotActive.selector, id));
+        settlement.settleDefault(id);
+
+        // TREASURY can't take any of the remaining (owed) float.
+        vm.prank(treasury);
+        vm.expectRevert(
+            abi.encodeWithSelector(Settlement.InsufficientFloat.selector, address(eurc), 1, 0)
+        );
+        settlement.withdrawFloat(IERC20(address(eurc)), 1, treasury);
+
+        // Claim waits for the refill, then pays exactly the locked amount.
+        vm.prank(alice);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                PullPayer.ClaimNotYetFunded.selector, address(eurc), 9_180 * USDC, 100 * USDC
+            )
+        );
+        settlement.claim(address(eurc));
+        eurc.mint(address(this), 9_080 * USDC);
+        eurc.approve(address(settlement), 9_080 * USDC);
+        settlement.fundFloat(IERC20(address(eurc)), 9_080 * USDC);
+        assertEq(settlement.floatShortfall(address(eurc)), 0);
+        vm.prank(alice);
+        settlement.claim(address(eurc));
+        assertEq(eurc.balanceOf(alice) - eurcBefore, 9_180 * USDC);
+        assertEq(settlement.totalClaimable(address(eurc)), 0);
     }
 
     function test_settle_blockedReceiver_paymentBecomesClaimable() public {
@@ -171,6 +206,66 @@ contract SettlementTest is Base {
         vm.expectRevert(Settlement.InvalidConfig.selector);
         settlement.setGracePeriod(31 days);
         vm.stopPrank();
+    }
+
+    function test_grace_loweringNeverShortensExistingLocks() public {
+        uint256 id = _create(_quote(alice, Side.SELL_BASE, 1_000 * USDC, 30 days));
+        Lock memory l = _lock(id);
+        vm.warp(block.timestamp + 1 days);
+        vm.prank(admin);
+        settlement.setGracePeriod(1 hours);
+
+        // The existing lock keeps its 48h grace.
+        assertEq(settlement.graceFor(l.createdAt), GRACE);
+        assertEq(settlement.defaultableAt(id), uint256(l.maturity) + GRACE);
+        vm.warp(l.maturity + 1 hours);
+        vm.prank(keeper);
+        vm.expectRevert(
+            abi.encodeWithSelector(Settlement.GraceNotElapsed.selector, uint256(l.maturity) + GRACE)
+        );
+        settlement.settleDefault(id);
+
+        // A lock created after the change gets the new, shorter grace.
+        _setMarket(RATE);
+        uint256 id2 = _create(_quote(alice, Side.SELL_BASE, 1_000 * USDC, 30 days));
+        assertEq(settlement.defaultableAt(id2), uint256(_lock(id2).maturity) + 1 hours);
+    }
+
+    function test_grace_loweredInSameBlockAsCreation_keepsOldGrace() public {
+        uint256 id = _create(_quote(alice, Side.SELL_BASE, 1_000 * USDC, 30 days));
+        vm.prank(admin);
+        settlement.setGracePeriod(1 hours); // same timestamp as the lock's creation
+        assertEq(settlement.defaultableAt(id), uint256(_lock(id).maturity) + GRACE);
+    }
+
+    function test_grace_loweredLaterInLockBlock_keepsOldGrace() public {
+        // A later block than deployment: lock first, then the grace drops in that block.
+        vm.warp(block.timestamp + 1 days);
+        _setMarket(RATE);
+        uint256 id = _create(_quote(alice, Side.SELL_BASE, 1_000 * USDC, 30 days));
+        vm.startPrank(admin);
+        settlement.setGracePeriod(2 hours);
+        settlement.setGracePeriod(1 hours);
+        vm.stopPrank();
+        assertEq(settlement.defaultableAt(id), uint256(_lock(id).maturity) + GRACE);
+
+        // Locks from the next block on get the new grace.
+        vm.warp(block.timestamp + 1);
+        _setMarket(RATE);
+        uint256 id2 = _create(_quote(alice, Side.SELL_BASE, 1_000 * USDC, 30 days));
+        assertEq(settlement.defaultableAt(id2), uint256(_lock(id2).maturity) + 1 hours);
+    }
+
+    function test_grace_raisingAppliesToExistingLocks() public {
+        uint256 id = _create(_quote(alice, Side.SELL_BASE, 1_000 * USDC, 30 days));
+        Lock memory l = _lock(id);
+        vm.prank(admin);
+        settlement.setGracePeriod(7 days);
+        assertEq(settlement.defaultableAt(id), uint256(l.maturity) + 7 days);
+        vm.warp(l.maturity + GRACE);
+        vm.prank(keeper);
+        vm.expectPartialRevert(Settlement.GraceNotElapsed.selector);
+        settlement.settleDefault(id);
     }
 
     function test_constructor_rejectsZeroPool() public {

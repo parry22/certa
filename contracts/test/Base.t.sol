@@ -141,6 +141,7 @@ abstract contract Base is Test {
 
         vm.startPrank(admin);
         pool.grantRole(Roles.OPERATOR, address(lm));
+        pool.setRiskManager(IRiskManager(address(risk)));
         risk.grantRole(Roles.OPERATOR, address(lm));
         escrow.grantRole(Roles.OPERATOR, address(lm));
         escrow.grantRole(Roles.OPERATOR, address(settlement));
