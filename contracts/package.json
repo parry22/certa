@@ -7,7 +7,10 @@
     "test": "arc-forge test",
     "lint": "arc-forge fmt --check",
     "dev": "sh ./scripts/anvil.sh",
-    "deploy:local": "arc-forge script script/DeployHello.s.sol --rpc-url local --broadcast --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
-    "deploy:testnet": "sh ./scripts/deploy-testnet.sh"
+    "deploy:local": "arc-forge script script/DeployCerta.s.sol --rpc-url local --broadcast --with-gas-price 40gwei",
+    "deploy:testnet": "sh ./scripts/deploy-testnet.sh",
+    "e2e:create": "sh ./scripts/e2e.sh create",
+    "e2e:settle": "sh ./scripts/e2e.sh settle",
+    "coverage": "arc-forge coverage --no-match-coverage '(test|script)/' --report summary && arc-forge build --force >/dev/null"
   }
 }

@@ -167,3 +167,100 @@ services discover local contract addresses.
 1. Pair naming is `USDC/EURC`, with sides `sell_base` (customer delivers USDC) and `buy_base`.
 2. v1 tenors are 7, 30 and 60 days (`TENORS_DAYS_V1`); the types allow any positive day count.
 3. The repo lives at github.com/parry22/certa (private). `main` is the default branch; phase work lands through pull requests.
+
+## Phase 1: Smart contracts on Arc (2026-12-01)
+
+### Decisions approved
+
+| #   | Decision              | Choice                                                                                                                               |
+| --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Upgradeability        | **None in v1.** No proxies. Fix by pause, redeploy, migrate                                                                          |
+| 2   | Deposit and fee       | Both in USDC at creation. Deposit 5–10% of the USDC notional (set by the quote, bounded on-chain). Fee bounded at 1%                 |
+| 3   | EURC at maturity      | Settlement holds a USDC/EURC float, topped up by TREASURY (buying EURC through StableFX). Exact payout or `InsufficientFloat` revert |
+| 4   | Pool reserve per lock | 10% of the USDC notional, inside the 60% utilisation cap                                                                             |
+| 5   | Default grace         | 48 hours after maturity; then KEEPER seizes the deposit to the pool                                                                  |
+| 6   | Fee split             | 50% pool / 50% protocol; partner share comes out of the protocol half                                                                |
+| 7   | Min tenor             | 7 days on mainnet; 10 minutes on testnet and local (deploy-time `MIN_TENOR`)                                                         |
+| 8   | ADMIN                 | Deployer EOA on testnet; a Safe on mainnet                                                                                           |
+
+Also decided while building (within the approved plan):
+
+- **Roles added beyond the brief:** COMPLIANCE (KYB allowlist), TREASURY (float withdrawals),
+  FEEDER (pushed prices), OPERATOR (contract-to-contract only). ADMIN alone sets limits; RISK
+  and PAUSER can only pause; only ADMIN unpauses.
+- **Approvals:** customers approve LockManager for USDC (deposit and fee, plus any cancel cost
+  above the deposit) and Settlement for the token they deliver.
+- **Oracle sanity band:** a quote's rate must be within 3% of the oracle mid (covers forward
+  points and fees on tenors up to a year, while catching a compromised PRICER key).
+- **Cancellation cost goes to the pool**, which bears the hedge unwind.
+- **Pull payments:** failed payouts and refunds stay claimable by the same address only.
+- **Events:** `LockCreated` carries the full `Lock` struct as one tuple for the indexer.
+
+Full list of admin powers and assumptions: [audit/admin-powers-and-assumptions.md](audit/admin-powers-and-assumptions.md).
+
+### EUR/USD oracle on Arc: none confirmed
+
+Checked 2026-12-01: Chainlink's address page returned 404 and its feed explorer rate-limited
+us. Pyth lists Arc (mainnet Core `0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a`; testnet has
+only Pyth Pro `0xACeA761c27A909d4D3895128EBe6370FDE2dF481`, which stores no price). No FX
+feed ID was confirmed. RedStone's list showed no Arc entry in the part that loaded.
+Chronicle and Stork were not checked.
+
+So `OracleAdapter` reads any `AggregatorV3`-shaped source, and testnet uses two
+`PushedPriceFeed`s fed by one key. **Open before mainnet:** wire an independent source
+(Chainlink if it lists Arc EUR/USD, or a Pyth Core wrapper) as the primary, and keep
+StableFX as the pushed secondary.
+
+### Test results
+
+- 84 tests under Arc rules (`arc-forge`, `network = "arc"`): unit tests for every function
+  and revert, fuzz tests (1,000 runs locally, 5,000 in CI) on amounts, rates and tenors, the
+  brief's six scenarios, and invariants (256×64 locally, 512×128 in CI).
+- Coverage 100% lines, statements, branches and functions on every contract in `src/`.
+- The three brief invariants, plus exposure bookkeeping, hold across randomised create,
+  settle, default, cancel, pause, market-move and time-jump sequences.
+
+### Gotchas found
+
+- **Arc rejects transactions from protocol-blocked senders** (`transaction validation error:
+Blocked address`). The invariant fuzzer's random senders hit this, so the invariant test
+  pins `targetSender` to ordinary addresses.
+- **`arc-forge coverage` leaves instrumented artifacts** that make `forge script` fail with
+  `No contract bytecode`. Run `arc-forge build --force` after coverage.
+- **Blockscout rate-limits verification** ("Too many requests"). Deploy-time `--verify` gets
+  through about two contracts; the rest are re-verified one at a time with pauses.
+
+### Testnet deployment (2026-12-01)
+
+27 transactions, blocks 75079527–75079542, 11.75M gas in total. The deployer
+`0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E` holds every role (testnet only).
+
+| Contract                      | Address                                      |
+| ----------------------------- | -------------------------------------------- |
+| LockManager                   | `0x31A17F05f5E79A4bAf2644a56D011EDA85B91441` |
+| Settlement                    | `0x7320f85922305973E0219B0188c6c4e41c9B95C8` |
+| CertaPool                     | `0xD4ef73ae666457913fA8c7d56b67d08B5d472151` |
+| CollateralEscrow              | `0xF112b183F0AB710E56c9e4C68B43dA716A9AC264` |
+| RiskManager                   | `0xD9e45d147d7158E3e380542E9C5510009fc6A5eB` |
+| OracleAdapter                 | `0x728a576FAf76632081daf7fCAEb93e323f8Ec14C` |
+| FeeRouter                     | `0x846462eC5d39830D0cA00af8a960E712A321754B` |
+| PriceFeedPrimary (stand-in)   | `0x0e33ddd48471344a2eDDA55273ffC55caafefF35` |
+| PriceFeedSecondary (stand-in) | `0xFCc78D1D303f8b502C40e7fD8032176d28713c43` |
+
+Explorer: `https://explorer.testnet.arc.io/address/<address>`. Testnet parameters: minimum
+tenor 10 minutes, the brief's limits, 7-day pool notice, 48-hour grace, initial rate 0.918.
+
+**End-to-end lock on testnet:** 5 USDC sold for 4.59 EURC at 0.918, a 10-minute tenor,
+0.25 USDC deposit, 0.015 USDC fee.
+
+| Step                | Tx                                                                   | Block    |
+| ------------------- | -------------------------------------------------------------------- | -------- |
+| createLock (lock 1) | `0xf9348c4e50a00edc63244db097c4c68c2285815dd96e7963ce2b9d5db8b7ad82` | 75080264 |
+| settle (lock 1)     | `0xae4e4466b0c1b92d901eaeb214d479176bbf6a8717f3626a9e9d11626050c917` | 75081698 |
+
+The script asserted the payout: exactly 4,590,000 EURC minor units (4.59 EURC).
+
+**Verification:** forge's `--verify` uses Blockscout's v1 API, which rate-limits after about
+two contracts. The rest were verified through the v2 endpoint
+(`POST /api/v2/smart-contracts/<address>/verification/via/standard-input`) with the standard
+JSON from `arc-forge verify-contract --show-standard-json-input`, which accepted them right away.

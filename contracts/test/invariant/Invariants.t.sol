@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity 0.8.30;
+
+import {StdInvariant} from "forge-std/StdInvariant.sol";
+import {console2} from "forge-std/console2.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Base} from "../Base.t.sol";
+import {Lock, Side} from "../../src/libraries/Types.sol";
+import {Handler} from "./Handler.sol";
+
+/// @notice The brief's three invariants, plus bookkeeping that keeps them meaningful.
+contract InvariantsTest is StdInvariant, Base {
+    Handler internal handler;
+
+    function setUp() public override {
+        super.setUp();
+        address[] memory customers = new address[](3);
+        customers[0] = alice;
+        customers[1] = bob;
+        customers[2] = makeAddr("carol");
+        _mintAndApprove(customers[2], address(lm), 1_000_000 * USDC, 0);
+        _mintAndApprove(customers[2], address(settlement), 1_000_000 * USDC, 1_000_000 * USDC);
+        address[] memory k = new address[](1);
+        k[0] = customers[2];
+        vm.prank(compliance);
+        lm.setKyb(k, true);
+        // give every customer plenty of both tokens for deliveries
+        for (uint256 i; i < 3; ++i) {
+            usdc.mint(customers[i], 10_000_000 * USDC);
+            eurc.mint(customers[i], 10_000_000 * USDC);
+        }
+        settlement.fundFloat(IERC20(address(eurc)), 4_000_000 * USDC);
+        settlement.fundFloat(IERC20(address(usdc)), 4_000_000 * USDC);
+
+        handler = new Handler(
+            Handler.Wiring(
+                lm, settlement, risk, pool, feedA, feedB, pricerKey, keeper, pauser, admin
+            ),
+            customers
+        );
+        targetContract(address(handler));
+        // Arc rejects transactions sent from protocol-blocked addresses ("Blocked address"),
+        // which random fuzzer senders can hit. The handler acts through vm.prank anyway.
+        targetSender(makeAddr("invariant-caller-1"));
+        targetSender(makeAddr("invariant-caller-2"));
+    }
+
+    /// Invariant 1: total customer claims never exceed escrow plus reserved pool capital.
+    /// Every active deposit (and every deferred refund) is fully held by the escrow, and
+    /// every active lock's reserve is backed by pool capital.
+    function invariant_customerClaimsCovered() public view {
+        uint256 deposits;
+        uint256 reserves;
+        uint256 n = handler.activeCount();
+        for (uint256 i; i < n; ++i) {
+            Lock memory l = lm.getLock(handler.activeIds(i));
+            deposits += l.deposit;
+            reserves += l.reserve;
+        }
+        assertEq(escrow.totalHeld(), deposits, "escrow bookkeeping");
+        assertGe(
+            usdc.balanceOf(address(escrow)),
+            deposits + escrow.totalClaimable(address(usdc)),
+            "escrow solvent"
+        );
+        assertEq(pool.reservedAssets(), reserves, "reserve bookkeeping");
+        assertLe(pool.reservedAssets(), pool.totalAssets(), "reserves backed by pool");
+    }
+
+    /// Invariant 2: a settled lock always pays exactly its locked amount.
+    function invariant_settledLocksPayExactly() public view {
+        assertEq(handler.ghostPayoutMismatches(), 0);
+    }
+
+    /// Invariant 3: the paused state never blocks settlement.
+    function invariant_pauseNeverBlocksSettlement() public view {
+        assertEq(handler.ghostSettleBlockedWhilePaused(), 0);
+    }
+
+    /// Exposure always equals the sum of active locks (no leaks on any close path).
+    function invariant_exposureMatchesActiveLocks() public view {
+        int256 net;
+        uint256 n = handler.activeCount();
+        for (uint256 i; i < n; ++i) {
+            Lock memory l = lm.getLock(handler.activeIds(i));
+            net += l.side == Side.SELL_BASE ? int256(l.usdcNotional) : -int256(l.usdcNotional);
+        }
+        assertEq(risk.netExposure(PAIR), net);
+    }
+
+    function invariant_callSummary() public view {
+        // Not an assertion: shows with -vv that the run really created, settled and
+        // settled-while-paused (so the invariants above were exercised).
+        console2.log("locks created", handler.ghostLocksCreated());
+        console2.log("settled", handler.ghostSettled());
+        console2.log("settled while paused", handler.ghostPausedSettles());
+    }
+}

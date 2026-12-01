@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: UNLICENSED
+pragma solidity 0.8.30;
+
+import {Script, console} from "forge-std/Script.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {CertaPool} from "../src/CertaPool.sol";
+import {CollateralEscrow} from "../src/CollateralEscrow.sol";
+import {FeeRouter} from "../src/FeeRouter.sol";
+import {LockManager} from "../src/LockManager.sol";
+import {OracleAdapter} from "../src/OracleAdapter.sol";
+import {RiskManager} from "../src/RiskManager.sol";
+import {Settlement} from "../src/Settlement.sol";
+import {PushedPriceFeed} from "../src/oracles/PushedPriceFeed.sol";
+import {ICertaPool} from "../src/interfaces/ICertaPool.sol";
+import {ICollateralEscrow} from "../src/interfaces/ICollateralEscrow.sol";
+import {IFeeRouter} from "../src/interfaces/IFeeRouter.sol";
+import {ILockManager} from "../src/interfaces/ILockManager.sol";
+import {IOracleAdapter} from "../src/interfaces/IOracleAdapter.sol";
+import {IRiskManager} from "../src/interfaces/IRiskManager.sol";
+import {IAggregatorV3} from "../src/interfaces/IAggregatorV3.sol";
+import {Roles} from "../src/libraries/Roles.sol";
+
+/// @notice Deploys and wires the whole Certa system, then writes every address to
+///         deployments/<chainId>.json. Testnet/local only: the deployer holds every role.
+///         On mainnet ADMIN must be a Safe, and roles go to separate keys.
+/// @dev Env: DEPLOYER_PRIVATE_KEY (required except on chain 31337), MIN_TENOR seconds
+///      (default 600 = 10 minutes on testnet/local), INITIAL_RATE_E8 (default 91800000).
+contract DeployCerta is Script {
+    bytes32 internal constant PAIR = keccak256("USDC/EURC");
+    address internal constant USDC = 0x3600000000000000000000000000000000000000;
+    address internal constant EURC_TESTNET = 0x89B50855Aa3bE2F677cD6303Cec089B5F319D72a;
+    uint256 internal constant ANVIL_KEY =
+        0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80;
+
+    struct Deployed {
+        CertaPool pool;
+        RiskManager risk;
+        OracleAdapter oracle;
+        CollateralEscrow escrow;
+        FeeRouter feeRouter;
+        LockManager lm;
+        Settlement settlement;
+        PushedPriceFeed feedPrimary;
+        PushedPriceFeed feedSecondary;
+    }
+
+    function run() external returns (Deployed memory d) {
+        require(
+            block.chainid == 5042002 || block.chainid == 31337, "DeployCerta: testnet or local only"
+        );
+        uint256 key = block.chainid == 31337
+            ? vm.envOr("DEPLOYER_PRIVATE_KEY", ANVIL_KEY)
+            : vm.envUint("DEPLOYER_PRIVATE_KEY");
+        address deployer = vm.addr(key);
+        uint64 minTenor = uint64(vm.envOr("MIN_TENOR", uint256(10 minutes)));
+        int256 rateE8 = int256(vm.envOr("INITIAL_RATE_E8", uint256(91_800_000)));
+
+        vm.startBroadcast(key);
+        d = _deploy(deployer, minTenor);
+        _wire(d, deployer, rateE8);
+        vm.stopBroadcast();
+
+        _write(d);
+    }
+
+    function _deploy(address admin, uint64 minTenor) internal returns (Deployed memory d) {
+        IERC20 usdc = IERC20(USDC);
+        d.pool = new CertaPool(usdc, admin, 7 days);
+        d.risk = new RiskManager(
+            admin,
+            ICertaPool(address(d.pool)),
+            RiskManager.Limits({
+                maxPerLock: 50_000e6,
+                maxPerCustomer: 250_000e6,
+                maxNetPerPair: 1_000_000e6,
+                maxUtilisationBps: 6000
+            })
+        );
+        d.oracle = new OracleAdapter(admin);
+        d.escrow = new CollateralEscrow(usdc, admin);
+        d.feeRouter = new FeeRouter(usdc, address(d.pool), admin, admin, 5000);
+        d.lm = new LockManager(
+            admin,
+            usdc,
+            ICollateralEscrow(address(d.escrow)),
+            ICertaPool(address(d.pool)),
+            IRiskManager(address(d.risk)),
+            IOracleAdapter(address(d.oracle)),
+            IFeeRouter(address(d.feeRouter)),
+            LockManager.Params({
+                minTenor: minTenor,
+                maxTenor: 365 days,
+                minDepositBps: 500,
+                maxDepositBps: 1000,
+                reserveBps: 1000,
+                maxFeeBps: 100,
+                maxQuoteDeviationBps: 300
+            })
+        );
+        d.settlement = new Settlement(
+            admin,
+            ILockManager(address(d.lm)),
+            ICollateralEscrow(address(d.escrow)),
+            address(d.pool),
+            48 hours
+        );
+        // Testnet stand-ins until a real EUR/USD oracle exists on Arc (see docs/decisions.md).
+        d.feedPrimary = new PushedPriceFeed(admin, 8, "Testnet stand-in: EURC per USDC (primary)");
+        d.feedSecondary = new PushedPriceFeed(admin, 8, "Testnet stand-in: StableFX EURC per USDC");
+    }
+
+    function _wire(Deployed memory d, address ops, int256 rateE8) internal {
+        d.pool.grantRole(Roles.OPERATOR, address(d.lm));
+        d.risk.grantRole(Roles.OPERATOR, address(d.lm));
+        d.escrow.grantRole(Roles.OPERATOR, address(d.lm));
+        d.escrow.grantRole(Roles.OPERATOR, address(d.settlement));
+        d.feeRouter.grantRole(Roles.OPERATOR, address(d.lm));
+        d.lm.grantRole(Roles.OPERATOR, address(d.settlement));
+
+        d.lm.grantRole(Roles.PRICER, ops);
+        d.lm.grantRole(Roles.COMPLIANCE, ops);
+        d.settlement.grantRole(Roles.KEEPER, ops);
+        d.settlement.grantRole(Roles.TREASURY, ops);
+        d.risk.grantRole(Roles.PAUSER, ops);
+        d.risk.grantRole(Roles.RISK, ops);
+        d.feedPrimary.grantRole(Roles.FEEDER, ops);
+        d.feedSecondary.grantRole(Roles.FEEDER, ops);
+
+        address eurc =
+            block.chainid == 5042002 || block.chainid == 31337 ? EURC_TESTNET : address(0);
+        d.lm.setPair(PAIR, eurc, true);
+        d.oracle
+            .setPairOracle(
+                PAIR,
+                OracleAdapter.Source(IAggregatorV3(address(d.feedPrimary)), false, 1 hours),
+                OracleAdapter.Source(IAggregatorV3(address(d.feedSecondary)), false, 1 hours),
+                15
+            );
+        d.feedPrimary.push(rateE8);
+        d.feedSecondary.push(rateE8);
+    }
+
+    function _write(Deployed memory d) internal {
+        string memory k = "certa";
+        vm.serializeAddress(k, "CertaPool", address(d.pool));
+        vm.serializeAddress(k, "RiskManager", address(d.risk));
+        vm.serializeAddress(k, "OracleAdapter", address(d.oracle));
+        vm.serializeAddress(k, "CollateralEscrow", address(d.escrow));
+        vm.serializeAddress(k, "FeeRouter", address(d.feeRouter));
+        vm.serializeAddress(k, "LockManager", address(d.lm));
+        vm.serializeAddress(k, "Settlement", address(d.settlement));
+        vm.serializeAddress(k, "PriceFeedPrimary", address(d.feedPrimary));
+        string memory json = vm.serializeAddress(k, "PriceFeedSecondary", address(d.feedSecondary));
+
+        string memory path =
+            string.concat(vm.projectRoot(), "/deployments/", vm.toString(block.chainid), ".json");
+        // Keep earlier entries (e.g. Hello) in the same file.
+        if (vm.exists(path)) {
+            string memory old = vm.readFile(path);
+            if (vm.keyExistsJson(old, ".Hello")) {
+                json = vm.serializeAddress(k, "Hello", vm.parseJsonAddress(old, ".Hello"));
+            }
+        }
+        vm.writeJson(json, path);
+        console.log("LockManager", address(d.lm));
+        console.log("Settlement", address(d.settlement));
+        console.log("CertaPool", address(d.pool));
+    }
+}
