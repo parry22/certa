@@ -6,3 +6,5 @@ contracts/broadcast/
 **/.next/
 **/dist/
 **/generated/
+# Written by forge scripts
+contracts/deployments/
