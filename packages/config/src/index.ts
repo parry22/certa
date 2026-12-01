@@ -199,3 +199,8 @@ export function publicConfig(c: CertaConfig) {
 
 /** The product name, for code that only needs branding (works in the browser too). */
 export const DEFAULT_PRODUCT_NAME = DEFAULTS.productName;
+
+/** Product name from CERTA_PRODUCT_NAME, falling back to the default. No other config needed. */
+export function productName(env: Env = process.env): string {
+  return env.CERTA_PRODUCT_NAME || DEFAULT_PRODUCT_NAME;
+}
