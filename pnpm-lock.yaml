@@ -199,6 +199,12 @@ importers:
 
   packages/eslint-config: {}
 
+  packages/money:
+    devDependencies:
+      '@certa/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+
   packages/tsconfig: {}
 
 packages:
