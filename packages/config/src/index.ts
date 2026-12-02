@@ -147,7 +147,7 @@ const DEFAULTS = {
       venueFeeBps: "2",
       slippageAtDepthBps: "10",
       fundingBpsPerYear: "0",
-      bufferK: "0.5",
+      bufferK: "0.1", // lowered from 0.5 on 2026-12-02 (backtest: buffer was nearly pure margin)
       volatility: "0.0553", // realised EUR/USD, ECB daily, Dec 2025–Nov 2026
       depositBps: 500,
     },

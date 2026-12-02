@@ -13,9 +13,9 @@ YEAR = D(365 * 24 * 3600)
 BP = D("0.0001")
 
 # Approved defaults (2026-12-02): SOFR 4.03%, €STR 2.445%, 2 bps venue fee, 10 bps slippage at
-# full depth, no funding yet, k = 0.5, fee 30 bps, deposit 5%.
+# full depth, no funding yet, k = 0.1, fee 30 bps, deposit 5%.
 BASE = dict(r_usd=D("0.0403"), r_eur=D("0.02445"), venue_bps=D(2), slip_bps=D(10),
-            funding_bps_yr=D(0), k=D("0.5"), fee_bps=D(30), deposit_bps=D(500))
+            funding_bps_yr=D(0), k=D("0.1"), fee_bps=D(30), deposit_bps=D(500))
 
 H, DAY = 3600, 86400
 CASES = [

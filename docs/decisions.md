@@ -394,7 +394,7 @@ recorded, grace never shortened, LP claims within the cap and the value at reque
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Weekend and intraday locks | **Yes.** Locks from 1 hour to 72 hours, for OTC desks, ramps and liquidity providers, alongside 7–720 day locks. Replaces the Phase 1 "7-day minimum on mainnet" decision: `minTenor` becomes 1 hour on every network (a `setParams` change, no contract change). Needs a 24/7 hedge venue on Arc before mainnet (see the venue research in [roadmap.md](roadmap.md))                                                                                                                                                           |
 | Partner markup             | **Crebit's model.** A platform admin may add `spreadPercent` to any quote it requests for one of its members: 0 to 5% of the USDC notional, up to 8 decimal places, chosen per quote, never a saved default. It is added to the upfront fee; the locked rate, deposit and settlement amount do not change. It is frozen on the quote and paid to the platform once, when the lock is created. Contract change for v1.1: the signed quote carries the markup amount and FeeRouter pays it to the partner in the same transaction |
-| Pricing defaults (Phase 2) | **Approved as recommended.** Interest rates from configured reference rates (€STR, SOFR) until a venue's funding rate is wired in Phase 3; hedge cost = 2 bps venue fee + slippage from order-book depth + expected funding over the tenor; risk buffer = 0.5 × σ × √t, halved for quotes that reduce net exposure; fee 0.30%; every rounding goes against the customer by at most 1 minor unit                                                                                                                                 |
+| Pricing defaults (Phase 2) | **Approved as recommended.** Interest rates from configured reference rates (€STR, SOFR) until a venue's funding rate is wired in Phase 3; hedge cost = 2 bps venue fee + slippage from order-book depth + expected funding over the tenor; risk buffer = k × σ × √t with k = 0.5 (lowered to 0.1 after the Phase 2 backtest), halved for quotes that reduce net exposure; fee 0.30%; every rounding goes against the customer by at most 1 minor unit                                                                          |
 
 ### Landing page redesign (2026-12-02)
 
@@ -440,28 +440,32 @@ and the footer.
 
 ### Defaults
 
-| Input                                        | Value              | Source                                                   |
-| -------------------------------------------- | ------------------ | -------------------------------------------------------- |
-| USD reference rate                           | 4.03%              | SOFR, New York Fed, 30 Nov 2026                          |
-| EUR reference rate                           | 2.445%             | €STR, ECB, 30 Nov 2026                                   |
-| Volatility                                   | 5.53%              | Realised EUR/USD, ECB daily fixings, Dec 2025 – Nov 2026 |
-| Venue fee / slippage at full depth / funding | 2 bps / 10 bps / 0 | Approved; funding is wired with a venue in Phase 3       |
-| k / fee / deposit                            | 0.5 / 30 bps / 5%  | Approved                                                 |
+| Input                                        | Value              | Source                                                             |
+| -------------------------------------------- | ------------------ | ------------------------------------------------------------------ |
+| USD reference rate                           | 4.03%              | SOFR, New York Fed, 30 Nov 2026                                    |
+| EUR reference rate                           | 2.445%             | €STR, ECB, 30 Nov 2026                                             |
+| Volatility                                   | 5.53%              | Realised EUR/USD, ECB daily fixings, Dec 2025 – Nov 2026           |
+| Venue fee / slippage at full depth / funding | 2 bps / 10 bps / 0 | Approved; funding is wired with a venue in Phase 3                 |
+| k / fee / deposit                            | 0.1 / 30 bps / 5%  | k approved at 0.5, lowered to 0.1 on 2026-12-02 after the backtest |
 
 ### Results
 
 - Local latency over 200 quotes: p50 3.7 ms, p95 69 ms (target: under 300 ms).
 - Backtest over 12 months of ECB data and 1,908 locks: [backtest.md](backtest.md).
   Hedged, the book keeps the fee and buffer on every lock. Unhedged, it would have lost money
-  on up to 47% of locks (60-day locks where the customer buys USDC).
+  on up to 60% of locks (60-day locks where the customer buys USDC).
 
-### Open pricing question
+### Risk buffer: k lowered to 0.1 (2026-12-02)
 
-At k = 0.5 the risk buffer dominates the price. All-in cost on a 10,000 USDC lock in the
-backtest is about 0.44% (1 day), 0.68% (7 days), 1.1% (30 days) and 1.4% (60 days). Crebit
-advertises "from ~0.1%". Once every lock is hedged, the buffer mainly covers hedge slippage and
-gaps between quote and hedge, so a lower k (for example 0.1, or a buffer driven by the time to
-hedge rather than the tenor) would price closer to the market. **Needs a decision.**
+At the first approved k of 0.5, the risk buffer dominated the price. All-in cost on a 10,000 USDC
+lock was about 0.44% (1 day), 0.68% (7 days), 1.1% (30 days) and 1.4% (60 days), against Crebit's
+advertised "from ~0.1%". Once every lock is hedged, the buffer only has to cover hedge slippage
+and the gap between quote and hedge, so it was almost pure margin. **Decision: k = 0.1.**
+
+After the change the backtest gives an all-in cost of about 0.33% (1 day), 0.38% (7 days), 0.46%
+(30 days) and 0.52% (60 days); the 0.30% fee is now most of the price. The hedged book still
+earns on every tenor ($79,483 on 1,908 locks). Unhedged, it would have lost on 30- and 60-day
+locks where the customer buys USDC, which confirms every lock must be hedged (Phase 3).
 
 ### Contracts v1.1 and testnet acceptance
 

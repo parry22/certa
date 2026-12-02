@@ -172,7 +172,7 @@ export const DEFAULT_PARAMS: PricingParams = {
   venueFee: 2n * BP,
   slippageAtDepth: 10n * BP,
   fundingPerYear: 0n,
-  bufferK: WAD / 2n,
+  bufferK: WAD / 10n, // k = 0.1 (decision 2026-12-02)
   feeBps: 30n,
   depositBps: 500n,
 };
