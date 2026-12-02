@@ -185,8 +185,8 @@ export class MemoryLedgerStore implements LedgerStore {
 }
 
 export interface Mismatch {
-  /** chain_vs_db: a lock differs; exposure: on-chain net vs the mirror; venue_vs_fills: a venue position vs our fills. */
-  kind: "chain_vs_db" | "exposure" | "venue_vs_fills";
+  /** chain_vs_db: a lock differs; exposure: on-chain net vs the mirror; pool_reserve: the pool's reserves vs the active locks; venue_vs_fills: a venue position vs our fills. */
+  kind: "chain_vs_db" | "exposure" | "pool_reserve" | "venue_vs_fills";
   subject: string;
   field: string;
   expected: string;
@@ -207,9 +207,61 @@ export interface ReconciliationStore {
   save(r: ReconciliationRecord): Promise<void>;
 }
 
-export class MemoryReconciliationStore implements ReconciliationStore {
-  readonly runs: ReconciliationRecord[] = [];
+/** A person's sign-off on a run with mismatches. */
+export interface ReviewInput {
+  actor: string;
+  reason: string;
+  at: Date;
+}
+
+export interface ReviewedRun extends ReconciliationRecord {
+  reviewedBy: string | null;
+  reviewReason: string | null;
+  reviewedAt: Date | null;
+}
+
+export type ReviewResult =
+  | { status: "reviewed"; run: ReviewedRun }
+  | { status: "not_found" }
+  | { status: "nothing_to_review" }
+  | { status: "already_reviewed"; run: ReviewedRun };
+
+/**
+ * Reviewing a run is the only way its risk event closes (the risk monitor never closes
+ * reconciliation events). It does not unpause: only ADMIN unpauses RiskManager, on-chain.
+ */
+export interface ReconciliationReviews {
+  /** Runs with mismatches that nobody has reviewed yet, oldest first. */
+  unreviewed(): Promise<ReviewedRun[]>;
+  /** Mark the run reviewed, resolve its risk event and write the audit log, atomically. */
+  review(id: string, input: ReviewInput): Promise<ReviewResult>;
+}
+
+export class MemoryReconciliationStore implements ReconciliationStore, ReconciliationReviews {
+  readonly runs: ReviewedRun[] = [];
+  readonly audit: Array<{ actor: string; action: string; target: string; reason: string }> = [];
+  constructor(private readonly events?: RiskEventStore) {}
   async save(r: ReconciliationRecord) {
-    this.runs.push(r);
+    this.runs.push({ ...r, reviewedBy: null, reviewReason: null, reviewedAt: null });
+  }
+  async unreviewed() {
+    return this.runs.filter((r) => !r.ok && r.reviewedAt === null);
+  }
+  async review(id: string, input: ReviewInput): Promise<ReviewResult> {
+    const run = this.runs.find((r) => r.id === id);
+    if (run === undefined) return { status: "not_found" };
+    if (run.ok) return { status: "nothing_to_review" };
+    if (run.reviewedAt !== null) return { status: "already_reviewed", run };
+    run.reviewedBy = input.actor;
+    run.reviewReason = input.reason;
+    run.reviewedAt = input.at;
+    if (run.riskEventId !== null) await this.events?.resolve(run.riskEventId, input.at);
+    this.audit.push({
+      actor: input.actor,
+      action: "reconciliation.review",
+      target: `reconciliation_run:${id}`,
+      reason: input.reason,
+    });
+    return { status: "reviewed", run };
   }
 }

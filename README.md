@@ -54,6 +54,23 @@ mock, picked by `CERTA_ADAPTER_*=mock|real`; secrets only come from `.env`.
 | `pnpm --filter @certa/hedging chain:pause-and-settle`           | Phase 3 acceptance on the local chain: the risk monitor pauses, every lock still settles exactly            |
 | `pnpm infra:down`                                               | Stop Postgres and Redis                                                                                     |
 
+## Admin API
+
+Off unless `ADMIN_API_TOKEN` is set; every call needs `Authorization: Bearer <token>`.
+
+| Route                                   | Does                                                                                                                                                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /admin/reconciliation/unreviewed`  | Reconciliation runs with mismatches that no one has reviewed yet                                                                                                                                              |
+| `POST /admin/reconciliation/:id/review` | Body `{ "actor": "...", "reason": "at least 10 characters" }`. Marks the run reviewed, resolves its risk event and writes the audit log, in one transaction. It never unpauses: ADMIN does that on-chain (D8) |
+
+## Database roles
+
+Migrations run as the table owner (`MIGRATE_DATABASE_URL`, or `DATABASE_URL` when unset). The
+services connect as a login in the `certa_app` role, which can read and write rows but cannot
+delete, truncate, change append-only tables, alter tables or disable triggers. Create one per
+environment with `packages/db/scripts/app-login.sql`. In `staging` and `production` the
+services refuse to start as the owner or a superuser.
+
 ## Environments
 
 `CERTA_ENV` picks one; only config differs, never code.

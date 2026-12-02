@@ -1,11 +1,12 @@
 /**
  * indexer worker. Mirrors LockManager events into Postgres (chain_event, lock) and queues a
- * hedger run for every pair whose locks changed.
+ * hedger run for every pair whose locks changed. Settlement, RiskManager, CertaPool and
+ * HedgeVault events are recorded into chain_event, each from its own cursor.
  */
 import { Queue } from "bullmq";
 import { loadConfig } from "@certa/config";
-import { createDb } from "@certa/db";
-import { Indexer, RpcLogSource, publicClient } from "@certa/hedging";
+import { createDb, requireAppRole } from "@certa/db";
+import { Indexer, RpcLogSource, eventStreams, publicClient } from "@certa/hedging";
 import { startWorker } from "@certa/runtime";
 import type { Address } from "viem";
 
@@ -14,6 +15,7 @@ const POLL_MS = Number(process.env.INDEXER_POLL_MS ?? 2_000);
 const config = loadConfig();
 const lockManager = config.contracts.LockManager as Address | undefined;
 const db = createDb(config.databaseUrl);
+await requireAppRole(db, config.env);
 const hedgerQueue = new Queue("hedger", { connection: { url: config.redisUrl } });
 
 const { log, onClose } = await startWorker({
@@ -34,6 +36,7 @@ if (!lockManager) {
     // Arc finalises in one block; one confirmation guards against an RPC node that is behind.
     confirmations: BigInt(process.env.INDEXER_CONFIRMATIONS ?? (config.env === "local" ? 0 : 1)),
     batchBlocks: BigInt(process.env.INDEXER_BATCH_BLOCKS ?? 2_000),
+    streams: eventStreams(config.contracts),
     onLockEvent: async (pair) => {
       await hedgerQueue.add(
         "lock-event",
@@ -56,7 +59,15 @@ if (!lockManager) {
         running = false;
       });
   }, POLL_MS);
-  log.info({ lockManager, chainId: config.chain.id, pollMs: POLL_MS }, "indexing LockManager");
+  log.info(
+    {
+      lockManager,
+      streams: eventStreams(config.contracts).map((st) => st.contract),
+      chainId: config.chain.id,
+      pollMs: POLL_MS,
+    },
+    "indexing",
+  );
   onClose(() => clearInterval(timer));
 }
 

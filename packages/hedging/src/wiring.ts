@@ -15,15 +15,27 @@ import {
 import type { CertaConfig } from "@certa/config";
 import type { PrismaClient } from "@certa/db";
 import { PAIRS, type Pair } from "@certa/types";
-import { defineChain, type Hex } from "viem";
+import { defineChain, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { Alerter } from "./alerts.js";
 import { PrismaBufferControl } from "./buffers.js";
-import { ChainPauser, OnchainState, chainAddresses, publicClient } from "./chain.js";
+import {
+  ChainPauser,
+  OnchainHedgeVault,
+  OnchainState,
+  chainAddresses,
+  publicClient,
+  type TxSigner,
+} from "./chain.js";
 import { Hedger } from "./hedger.js";
 import { Ledger } from "./ledger.js";
 import { HedgeLoop, RiskLoop, ServiceRiskActions, type LoopLog, type PairLock } from "./loops.js";
-import { MarginManager, MemoryMarginSource, type MarginSource } from "./margin.js";
+import {
+  MarginManager,
+  MemoryMarginSource,
+  VaultMarginSource,
+  type MarginSource,
+} from "./margin.js";
 import { PnlTracker } from "./pnl.js";
 import {
   PrismaHedgeStore,
@@ -41,6 +53,12 @@ const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf
 
 export interface EngineEnv {
   RISK_PRIVATE_KEY?: string;
+  /** "mock" (default): an in-memory hedge wallet. "vault": draw margin from the pool. */
+  HEDGE_MARGIN_SOURCE?: string;
+  /** HEDGER role on HedgeVault (vault source). Anvil key 0 on local. */
+  HEDGER_PRIVATE_KEY?: string;
+  /** The hedge wallet: receives venue withdrawals and repays the pool (vault source). */
+  HEDGE_WALLET_PRIVATE_KEY?: string;
   HEDGE_WALLET_MOCK_BALANCE_USDC?: string;
   ALERT_EMAIL_TO?: string;
   SLACK_WEBHOOK_URL?: string;
@@ -86,16 +104,61 @@ export function wireEngine(
     },
   });
 
+  const client = publicClient(config.chain.rpcUrl);
+  const chain = defineChain({
+    id: config.chain.id,
+    name: config.chain.name,
+    nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
+    rpcUrls: { default: { http: [config.chain.rpcUrl] } },
+  });
+  const signer = (key: Hex): TxSigner => ({
+    client,
+    account: privateKeyToAccount(key),
+    chain,
+    rpcUrl: config.chain.rpcUrl,
+    minMaxFeePerGas: BigInt(config.chain.minMaxFeePerGasWei),
+  });
+  // An empty value (`KEY=` in .env) counts as unset.
+  const localKey = (k: string | undefined) =>
+    (k || (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
+
+  const sourceKind = env.HEDGE_MARGIN_SOURCE || "mock";
   let wallet: MarginSource;
-  if (mockVenues) {
-    const whole = BigInt(env.HEDGE_WALLET_MOCK_BALANCE_USDC ?? "5000000");
+  let vault: OnchainHedgeVault | null = null;
+  if (sourceKind === "vault") {
+    const hedgerKey = localKey(env.HEDGER_PRIVATE_KEY);
+    const walletKey = localKey(env.HEDGE_WALLET_PRIVATE_KEY);
+    if (!config.contracts.HedgeVault || !hedgerKey || !walletKey) {
+      throw new Error(
+        "HEDGE_MARGIN_SOURCE=vault needs HedgeVault in the deployment, HEDGER_PRIVATE_KEY " +
+          "(HEDGER role on HedgeVault) and HEDGE_WALLET_PRIVATE_KEY.",
+      );
+    }
+    if (!mockVenues) {
+      // Each real venue has its own deposit address; they arrive with the first real adapter.
+      throw new Error("Real venues need deposit addresses for the vault; none are configured yet.");
+    }
+    const hedgeWallet = signer(walletKey);
+    vault = new OnchainHedgeVault(
+      config.contracts.HedgeVault as Address,
+      config.tokens.USDC.address as Address,
+      signer(hedgerKey),
+      hedgeWallet,
+    );
+    // Mock venues hold margin in memory, so the hedge wallet stands in as every venue's
+    // deposit address (ADMIN allowlists it with HedgeVault.setVenue): drawn USDC really
+    // leaves the pool and really comes back.
+    const deposits = Object.fromEntries(
+      venues.map((v) => [v.name, hedgeWallet.account.address]),
+    ) as Record<string, Address>;
+    wallet = new VaultMarginSource(vault, deposits);
+  } else if (sourceKind !== "mock") {
+    throw new Error(`HEDGE_MARGIN_SOURCE must be "mock" or "vault", not "${sourceKind}"`);
+  } else if (mockVenues) {
+    const whole = BigInt(env.HEDGE_WALLET_MOCK_BALANCE_USDC || "5000000");
     wallet = new MemoryMarginSource(whole * 1_000_000n);
   } else {
-    // A real venue needs its own deposit path (D2: TREASURY-funded wallet on testnet); it is
-    // built with the first real venue adapter.
-    throw new Error(
-      "Real venues need a margin source; none is built yet (Phase 3 runs on mock venues).",
-    );
+    throw new Error("Real venues draw margin through the vault: set HEDGE_MARGIN_SOURCE=vault.");
   }
   const margin = new MarginManager({
     venues,
@@ -114,7 +177,6 @@ export function wireEngine(
   const hasChain = Boolean(
     config.contracts.LockManager && config.contracts.RiskManager && config.contracts.CertaPool,
   );
-  const client = publicClient(config.chain.rpcUrl);
   const onchain = hasChain
     ? new OnchainState(client, chainAddresses(config.contracts), config.chain.id)
     : null;
@@ -150,19 +212,20 @@ export function wireEngine(
       environment: config.env,
       log: (msg, err) => log.error({ err }, msg),
     });
-    const key = (env.RISK_PRIVATE_KEY ?? (config.env === "local" ? ANVIL_KEY_0 : undefined)) as
-      Hex | undefined;
+    const key = localKey(env.RISK_PRIVATE_KEY);
+    // Fail at start, not at the first hard breach: a risk loop that cannot pause only pages.
+    if (onchain && !key) {
+      throw new Error(
+        `RISK_PRIVATE_KEY is required in ${config.env}: the risk monitor must be able to pause ` +
+          "new locks (the key needs the RISK role on RiskManager).",
+      );
+    }
     const pauser =
       onchain && key
         ? new ChainPauser(
             client,
             privateKeyToAccount(key),
-            defineChain({
-              id: config.chain.id,
-              name: config.chain.name,
-              nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
-              rpcUrls: { default: { http: [config.chain.rpcUrl] } },
-            }),
+            chain,
             config.chain.rpcUrl,
             chainAddresses(config.contracts).RiskManager,
             BigInt(config.chain.minMaxFeePerGasWei),
@@ -198,6 +261,9 @@ export function wireEngine(
         pool,
         locks,
         pnl: new PnlTracker(venues),
+        ...(vault && wallet instanceof VaultMarginSource
+          ? { hedgeVault: { vault, venues: wallet.venues } }
+          : {}),
       },
       monitor,
       ledger: new Ledger(new PrismaLedgerStore(db)),
@@ -247,6 +313,7 @@ export function wireEngine(
     hedger,
     margin,
     wallet,
+    vault,
     onchain,
     hedgeLoop,
     riskLoop,

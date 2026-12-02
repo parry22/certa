@@ -208,7 +208,12 @@ change contract code.
    exact payout, paid at settlement or owed to the receiver until the float is refilled; they
    do not guarantee the float is full. A customer who delivers can never be defaulted.
 6. **The pool is the economic counterparty for losses on-chain.** Cancellation costs and
-   seized deposits go to the pool. Hedge P&L and venue margin are off-chain (Phase 3).
+   seized deposits go to the pool. Hedge margin is pool money too (v1.2): HEDGER draws it
+   through `HedgeVault` to ADMIN-allowlisted venue addresses, at most 20% of pool assets out
+   and 5% drawn per UTC day. While out it counts at cost in `totalAssets`; a venue loss lowers
+   the share price only when ADMIN books it with `recordLoss`, so until then the share price
+   can be overstated. The risk monitor alerts when vault-funded venue equity stays more than
+   $1,000 under what is out for an hour (rule `unbooked_hedge_loss`).
 7. **Early cancellation cost is never negative.** A customer exiting early at a favourable
    rate gets at most their deposit back.
 8. **Fees and partner markups are paid up front and not refunded** on cancel or default.
@@ -224,10 +229,10 @@ change contract code.
     one key. No EUR/USD feed from Chainlink, Pyth (Core) or RedStone was confirmed on Arc
     testnet on 2026-12-01. **An independent on-chain source is required before mainnet.**
 13. **Pool share price.** A claim pays the lower of the shares' value at request and at claim:
-    queued shares bear losses and a claim earns nothing while queued. **But a cancelled request
-    returns all its shares, gains included**, so an LP can keep a mature request open as a
-    free early-exit option and still earn by cancelling it (review 2026-12-02; a contract fix
-    is proposed for v1.2). A 6-decimal virtual share offset defends the
+    queued shares bear losses and a claim earns nothing while queued. A cancelled request
+    keeps no gain either (fixed in v1.2): if the shares rose while queued, the cancel returns
+    only enough of them to be worth the value at request and burns the rest for the LPs who
+    stayed; if they fell, every share comes back. A 6-decimal virtual share offset defends the
     first deposit against inflation attacks. Mature requests are not served in order; any can
     claim, up to the utilisation cap.
 14. **Arc-specific.** Arc rejects transactions from protocol-blocked sender addresses. Contracts

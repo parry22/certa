@@ -39,6 +39,8 @@ export interface RiskOptions {
   marketMoveSoftBps: bigint;
   marketMoveWindowMs: number;
   bufferCoolDownMs: number;
+  unbookedLossSoftMinor: bigint;
+  unbookedLossForMs: number;
 }
 
 export function riskOptions(c: CertaConfig["riskMonitor"]): RiskOptions {
@@ -57,6 +59,8 @@ export function riskOptions(c: CertaConfig["riskMonitor"]): RiskOptions {
     marketMoveSoftBps: BigInt(c.marketMoveSoftBps),
     marketMoveWindowMs: c.marketMoveWindowMs,
     bufferCoolDownMs: c.bufferCoolDownMs,
+    unbookedLossSoftMinor: BigInt(c.unbookedLossSoftUsdcMinor),
+    unbookedLossForMs: c.unbookedLossForMs,
   };
 }
 
@@ -88,6 +92,11 @@ export interface RiskSnapshot {
   dailyPnl: bigint;
   /** Venues where a margin top-up failed in the last run. */
   failedTopUps: string[];
+  /**
+   * With margin drawn from the pool (HedgeVault): what the pool has out, and what the venues
+   * it funded hold now. Null or absent otherwise, or when either could not be read.
+   */
+  hedgeVault?: { outstanding: bigint; venueEquity: bigint } | null;
 }
 
 /** What the monitor does about a breach. Every call must be safe to repeat. */
@@ -278,6 +287,28 @@ export function conditions(
         threshold: `${pct(o.dailyLossSoftBps)} of the pool (${usd(soft)})`,
         forMs: 0,
         details,
+      });
+    }
+  }
+
+  // Pool money at venues is booked at cost until ADMIN records a realised loss, so a lasting
+  // shortfall means the pool's share price is overstated. Soft: ADMIN decides whether the
+  // loss is realised (HedgeVault.recordLoss); the monitor never books it.
+  if (s.hedgeVault) {
+    const short = s.hedgeVault.outstanding - s.hedgeVault.venueEquity;
+    if (short > o.unbookedLossSoftMinor) {
+      out.push({
+        rule: "unbooked_hedge_loss",
+        subject: "HedgeVault",
+        severity: "soft",
+        value: usd(short),
+        threshold: `over ${usd(o.unbookedLossSoftMinor)} for ${o.unbookedLossForMs / 60_000} min`,
+        forMs: o.unbookedLossForMs,
+        details: {
+          outstanding: s.hedgeVault.outstanding.toString(),
+          venueEquity: s.hedgeVault.venueEquity.toString(),
+          action: "If the loss is realised, ADMIN books it with HedgeVault.recordLoss",
+        },
       });
     }
   }

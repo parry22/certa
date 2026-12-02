@@ -122,6 +122,9 @@ const configSchema = z.object({
     /** Soft breach: multiply k by this (D4) until the cool-down passes with none open. */
     bufferMultiplier: decimalString,
     bufferCoolDownMs: z.number().int().min(0),
+    /** Soft alert: pool hedge money out exceeds the funded venues' equity by more than this. */
+    unbookedLossSoftUsdcMinor: minor,
+    unbookedLossForMs: z.number().int().min(0),
   }),
   adapters: z.record(z.enum(ADAPTERS), z.enum(["mock", "real"])),
   databaseUrl: z.string().min(1),
@@ -222,6 +225,9 @@ const DEFAULTS = {
     marketMoveWindowMs: 300_000,
     bufferMultiplier: "2", // D4: k × 2
     bufferCoolDownMs: 900_000, // D4: 15 minutes
+    // Unrealised swings settle within the hour; a shortfall that lasts is a loss to book.
+    unbookedLossSoftUsdcMinor: (1_000n * USDC_6).toString(),
+    unbookedLossForMs: 3_600_000,
   },
   adapters: Object.fromEntries(ADAPTERS.map((a) => [a, "mock"])) as Record<
     AdapterName,

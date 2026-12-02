@@ -9,12 +9,13 @@
  */
 import { systemClock } from "@certa/adapters";
 import { loadConfig } from "@certa/config";
-import { createDb } from "@certa/db";
+import { createDb, requireAppRole } from "@certa/db";
 import { wireEngine } from "@certa/hedging";
 import { startWorker } from "@certa/runtime";
 
 const config = loadConfig();
 const db = createDb(config.databaseUrl);
+await requireAppRole(db, config.env);
 const engine = wireEngine(config, db, systemClock);
 
 let reconcile: (() => Promise<unknown>) | null = null;

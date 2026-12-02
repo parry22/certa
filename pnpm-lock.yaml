@@ -531,6 +531,9 @@ importers:
         specifier: 2.58.8
         version: 2.58.8(typescript@6.0.3)(zod@4.6.7)
     devDependencies:
+      '@certa/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
       '@certa/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
@@ -624,12 +627,18 @@ importers:
       '@certa/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@certa/hedging':
+        specifier: workspace:*
+        version: link:../../packages/hedging
       '@certa/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
       fastify:
         specifier: 5.12.8
         version: 5.12.8
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@certa/tsconfig':
         specifier: workspace:*

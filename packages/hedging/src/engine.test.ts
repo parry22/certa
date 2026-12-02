@@ -4,7 +4,7 @@ import { parseMoney } from "@certa/money";
 import { MemoryLockSource, netExposure, targetHedge } from "./exposure.js";
 import { Hedger } from "./hedger.js";
 import { allocate, dayEntries, Ledger, secondsOpen } from "./ledger.js";
-import { MarginManager, MemoryMarginSource } from "./margin.js";
+import { MarginManager, MemoryMarginSource, VaultMarginSource } from "./margin.js";
 import { floorDiv, lockMark, PnlTracker } from "./pnl.js";
 import { Reconciler, type ChainLock } from "./reconcile.js";
 import { route, routeReducingFirst } from "./router.js";
@@ -14,7 +14,17 @@ import {
   MemoryReconciliationStore,
   MemoryRiskEventStore,
 } from "./stores.js";
-import { HEDGE_OPTIONS, lock, MARGIN_OPTIONS, market, MID0, PAIR, USDC } from "./testing.js";
+import { hedgeVaultFigures } from "./snapshot.js";
+import {
+  FakeHedgeVault,
+  HEDGE_OPTIONS,
+  lock,
+  MARGIN_OPTIONS,
+  market,
+  MID0,
+  PAIR,
+  USDC,
+} from "./testing.js";
 
 const T0 = new Date("2026-03-02T00:00:00.000Z");
 
@@ -241,6 +251,82 @@ describe("margin manager", () => {
   });
 });
 
+describe("hedge vault margin source", () => {
+  const DEPOSIT = "0x00000000000000000000000000000000000000a1" as const;
+
+  async function vaultFunded(room: bigint, steps: string[] = []) {
+    const h = hedgerSetup(steps);
+    h.locks.upsert(lock("sell_base", 600_000n, T0));
+    await h.hedger.rebalance(PAIR);
+    const vault = new FakeHedgeVault(room);
+    const source = new VaultMarginSource(vault, { alpha: DEPOSIT });
+    const margin = new MarginManager({
+      venues: h.venues,
+      source,
+      store: h.store,
+      clock: h.clock,
+      pairs: [PAIR],
+      options: MARGIN_OPTIONS,
+    });
+    return { ...h, vault, source, margin };
+  }
+
+  it("draws a top-up from the pool to the venue's deposit address", async () => {
+    const h = await vaultFunded(1_000_000n * USDC, ["USDC/EURC +10% at minute 1"]);
+    await h.margin.run(); // sweep the starting excess: repaid to the pool
+    expect(h.vault.repays).toHaveLength(1);
+    h.clock.advanceMinutes(1);
+    const [action] = await h.margin.run();
+    expect(action).toMatchObject({ direction: "to_venue", status: "done" });
+    expect(h.vault.draws).toEqual([{ to: DEPOSIT, amount: action!.amount }]);
+    expect((await h.margin.levels())[0]!.ratioBps).toBe(3_250n);
+    expect(await h.source.balance()).toBe(1_000_000n * USDC - action!.amount);
+  });
+
+  it("refuses a top-up over what the vault may draw now, without drawing", async () => {
+    const h = await vaultFunded(1n * USDC, ["USDC/EURC +10% at minute 1"]);
+    await h.margin.run();
+    h.clock.advanceMinutes(1);
+    const [action] = await h.margin.run();
+    expect(action!.status).toBe("failed");
+    expect(action!.error).toMatch(/can draw only 1000000 now/);
+    expect(h.vault.draws).toEqual([]);
+  });
+
+  it("repays the pool when the venue refuses the deposit", async () => {
+    const h = await vaultFunded(1_000_000n * USDC, ["USDC/EURC +10% at minute 1"]);
+    await h.margin.run();
+    h.clock.advanceMinutes(1);
+    (h.venues[0] as MockVenue).addMargin = async () => {
+      throw new Error("venue refused");
+    };
+    const [action] = await h.margin.run();
+    expect(action!.status).toBe("failed");
+    expect(h.vault.repays.at(-1)).toBe(h.vault.draws[0]!.amount);
+  });
+
+  it("refuses a venue with no deposit address", async () => {
+    const source = new VaultMarginSource(new FakeHedgeVault(10n), {});
+    await expect(source.sendTo("beta", 1n)).rejects.toThrow(/no deposit address for venue beta/);
+  });
+
+  it("sums the vault-funded venues' equity, and gives up when one cannot be read", async () => {
+    const vault = new FakeHedgeVault(0n, 500n);
+    const margins = [
+      { venue: "alpha", reachable: true, hedgeSize: 0n, equity: 300n, ratioBps: null },
+      { venue: "beta", reachable: true, hedgeSize: 0n, equity: 150n, ratioBps: null },
+      { venue: "other", reachable: false, hedgeSize: 0n, equity: 0n, ratioBps: null },
+    ];
+    expect(await hedgeVaultFigures(vault, ["alpha", "beta"], margins)).toEqual({
+      outstanding: 500n,
+      venueEquity: 450n,
+    });
+    expect(await hedgeVaultFigures(vault, ["alpha", "other"], margins)).toBeNull();
+    vault.outstanding = () => Promise.reject(new Error("rpc down"));
+    expect(await hedgeVaultFigures(vault, ["alpha"], margins)).toBeNull();
+  });
+});
+
 describe("P&L", () => {
   it("floors signed division", () => {
     expect(floorDiv(-7n, 2n)).toBe(-4n);
@@ -340,18 +426,21 @@ describe("reconciliation", () => {
     h.locks.upsert(b);
     await h.hedger.rebalance(PAIR);
     const chain: ChainLock[] = [a, b].map(
-      ({ key, pair, side, status, usdcNotional, eurcAmount }) => ({
+      ({ key, pair, side, status, usdcNotional, eurcAmount, reserve }) => ({
         key,
         pair,
         side,
         status,
         usdcNotional,
         eurcAmount,
+        reserve: reserve!,
       }),
     );
+    const pool = { reserved: 14_000n * USDC };
     const chainState = {
       locks: async () => chain,
       netExposure: async () => 60_000n * USDC,
+      reservedAssets: async () => pool.reserved,
     };
     const events = new MemoryRiskEventStore();
     const runs = new MemoryReconciliationStore();
@@ -373,7 +462,7 @@ describe("reconciliation", () => {
       clock: h.clock,
       pairs: [PAIR],
     });
-    return { ...h, a, b, chain, reconciler, events, runs, paused };
+    return { ...h, a, b, chain, pool, reconciler, events, runs, paused };
   }
 
   it("passes when the chain, database and venue agree", async () => {
@@ -422,11 +511,50 @@ describe("reconciliation", () => {
       status: "active",
       usdcNotional: 1n,
       eurcAmount: 1n,
+      reserve: 0n,
     });
     const run = await s.reconciler.run();
     expect(run.mismatches).toContainEqual(
       expect.objectContaining({ subject: "5042002:999", actual: "missing in database" }),
     );
     expect(s.runs.runs).toHaveLength(1);
+  });
+
+  it("catches a lock reserve that differs between chain and database", async () => {
+    const s = await setup();
+    s.locks.upsert({ ...s.a, reserve: s.a.reserve! - 1n });
+    const run = await s.reconciler.run();
+    expect(run.mismatches).toContainEqual(
+      expect.objectContaining({ kind: "chain_vs_db", subject: s.a.key, field: "reserve" }),
+    );
+  });
+
+  it("catches pool reserves that the active locks do not explain", async () => {
+    const s = await setup();
+    s.pool.reserved += 1n;
+    const run = await s.reconciler.run();
+    expect(run.ok).toBe(false);
+    expect(run.mismatches).toEqual([
+      expect.objectContaining({
+        kind: "pool_reserve",
+        subject: "CertaPool",
+        field: "reservedAssets",
+        expected: (14_000n * USDC).toString(),
+        actual: (14_000n * USDC + 1n).toString(),
+      }),
+    ]);
+    expect(s.paused).toHaveLength(1);
+  });
+
+  it("counts only active locks' reserves", async () => {
+    const s = await setup();
+    // b settles on-chain and in the mirror: its reserve is released from the pool.
+    s.chain[1] = { ...s.chain[1]!, status: "settled" };
+    s.locks.upsert({ ...s.b, status: "settled", closedAt: s.clock.now() });
+    s.pool.reserved = 10_000n * USDC;
+    const chainLocks = s.chain;
+    expect(chainLocks.filter((l) => l.status === "active")).toHaveLength(1);
+    const run = await s.reconciler.run();
+    expect(run.mismatches.filter((m) => m.kind === "pool_reserve")).toEqual([]);
   });
 });

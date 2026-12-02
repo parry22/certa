@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "@certa/db";
-import { LOCK_MANAGER_EVENTS, PrismaLockSource, pairIdOf, type Db } from "@certa/hedging";
+import { LOCK_MANAGER_EVENTS, RISK_MANAGER_EVENTS, SETTLEMENT_EVENTS, pairIdOf } from "./chain.js";
+import { PrismaLockSource, type Db } from "./prisma.js";
 import { encodeAbiParameters, encodeEventTopics, getAbiItem, type Address, type Hex } from "viem";
-import { Indexer, type RawLog } from "./indexer.js";
+import { Indexer, eventStreams, type RawLog } from "./indexer.js";
 
 try {
   process.loadEnvFile("../../.env");
@@ -80,10 +81,13 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
 
   async function inTx(fn: (tx: Db) => Promise<void>) {
     await expect(
-      db.$transaction(async (tx) => {
-        await fn(tx);
-        throw ROLLBACK;
-      }),
+      db.$transaction(
+        async (tx) => {
+          await fn(tx);
+          throw ROLLBACK;
+        },
+        { timeout: 25_000, maxWait: 10_000 },
+      ),
     ).rejects.toBe(ROLLBACK);
   }
 
@@ -137,6 +141,67 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
       await indexer.poll();
       expect((await locks.active()).map((l) => l.key)).toEqual([]);
       expect((await locks.all()).find((l) => l.key === `${CHAIN}:1`)!.status).toBe("settled");
+    });
+  });
+
+  it("records Settlement, RiskManager and other streams from their own cursors", async () => {
+    await inTx(async (tx) => {
+      const SETTLEMENT = "0x00000000000000000000000000000000000000bb" as Address;
+      const RISK = "0x00000000000000000000000000000000000000cc" as Address;
+      const at = (address: Address, l: RawLog): RawLog => ({ ...l, address });
+      const paused = encodeEventTopics({
+        abi: RISK_MANAGER_EVENTS,
+        eventName: "Paused",
+        args: { by: customer },
+      }) as [Hex, ...Hex[]];
+      const settledTopics = encodeEventTopics({
+        abi: SETTLEMENT_EVENTS,
+        eventName: "LockSettled",
+        args: { lockId: 1n, receiver: customer },
+      }) as [Hex, ...Hex[]];
+      const settledData = encodeAbiParameters(
+        [{ type: "address" }, { type: "uint256" }, { type: "uint256" }],
+        [customer, 918n, 1_000n],
+      );
+      const logs = [
+        at(RISK, log(7n, 0, { topics: paused, data: "0x" })),
+        // An event outside the stream's ABI (an ERC-20 Transfer topic) is skipped.
+        at(RISK, log(7n, 1, { topics: [`0x${"ab".repeat(32)}`], data: "0x" })),
+        at(SETTLEMENT, log(8n, 0, { topics: settledTopics, data: settledData })),
+      ];
+      const indexer = new Indexer({
+        db: tx,
+        transact: (fn) => fn(tx),
+        source: {
+          head: async () => 20n,
+          logs: async (address, from, to) =>
+            logs.filter(
+              (l) => l.address === address && l.blockNumber >= from && l.blockNumber <= to,
+            ),
+        },
+        chainId: CHAIN,
+        lockManager: LM,
+        startBlock: 5n,
+        confirmations: 0n,
+        batchBlocks: 100n,
+        onLockEvent: async () => {},
+        streams: eventStreams({ Settlement: SETTLEMENT, RiskManager: RISK }),
+      });
+      expect(await indexer.poll()).toBe(3);
+      const rows = await tx.chainEvent.findMany({
+        where: { chainId: CHAIN },
+        orderBy: { blockNumber: "asc" },
+      });
+      expect(rows.map((r) => [r.contract, r.name])).toEqual([
+        ["RiskManager", "Paused"],
+        ["Settlement", "LockSettled"],
+      ]);
+      expect(rows[1]!.args).toMatchObject({ lockId: "1", receiveAmount: "918", delivered: "1000" });
+      expect(await indexer.cursor(tx, Indexer.cursorOf(CHAIN, "RiskManager", RISK))).toBe(20n);
+      // Replays are harmless.
+      await tx.indexerCursor.updateMany({ where: { chainId: CHAIN }, data: { blockNumber: 4n } });
+      await indexer.poll();
+      expect(await tx.chainEvent.count({ where: { chainId: CHAIN } })).toBe(2);
     });
   });
 });

@@ -18,7 +18,9 @@
     "@certa/adapters": "workspace:*",
     "@certa/config": "workspace:*",
     "@certa/db": "workspace:*",
+    "@certa/hedging": "workspace:*",
     "@certa/runtime": "workspace:*",
-    "fastify": "5.12.8"
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
   }
 }

@@ -265,8 +265,13 @@ describe("acceptance: a seeded month of random locks", () => {
     // The venues agree with our records at the end of the month.
     const run = await new Reconciler({
       chain: {
-        locks: async () => [...e.locks.locks.values()],
+        locks: async () => [...e.locks.locks.values()].map((l) => ({ ...l, reserve: l.reserve! })),
         netExposure: async () => (await e.hedger.state(PAIR)).net,
+        // The pool reserves exactly what the active locks reserve.
+        reservedAssets: async () =>
+          [...e.locks.locks.values()]
+            .filter((l) => l.status === "active")
+            .reduce((sum, l) => sum + l.reserve!, 0n),
       },
       mirror: e.locks,
       venues: e.venues,

@@ -1,12 +1,15 @@
 /**
  * Margin manager: keep each venue's equity between the floor and the ceiling (as a share of
  * the hedge it carries, never less than the working minimum), topping up from the hedge
- * wallet or sweeping back to it, always to the target. On testnet the wallet is funded by TREASURY (decision D2); on mainnet it will
- * draw from the pool through the v1.2 HedgeVault.
+ * wallet or sweeping back to it, always to the target. The source is either a hedge wallet
+ * (in memory with mock venues; decision D2) or the pool itself through the v1.2 HedgeVault
+ * (VaultMarginSource), inside the vault's caps.
  */
 import type { Clock, FxVenue } from "@certa/adapters";
 import { divRound, money } from "@certa/money";
 import type { Pair } from "@certa/types";
+import type { Address } from "viem";
+import type { HedgeVaultPort } from "./chain.js";
 import { abs } from "./exposure.js";
 import type { HedgeStore, MarginTransferRecord } from "./stores.js";
 
@@ -35,6 +38,49 @@ export class MemoryMarginSource implements MarginSource {
   }
   async receiveFrom(_venue: string, amount: bigint) {
     this.balanceMinor += amount;
+  }
+}
+
+/**
+ * Margin drawn from the pool through HedgeVault. A top-up is a HEDGER draw to the venue's
+ * deposit address (which ADMIN must have allowlisted on the vault); money coming back is
+ * repaid to the pool from the hedge wallet, where venue withdrawals land. The vault's caps
+ * (20% outstanding, 5% a UTC day), its draw pause and pool liquidity bound every top-up: a
+ * top-up over `drawableNow` fails before any transaction and is alerted as a failed top-up.
+ * Losses are never booked here: ADMIN books a realised loss with HedgeVault.recordLoss.
+ */
+export class VaultMarginSource implements MarginSource {
+  readonly name = "hedge-vault";
+  constructor(
+    private readonly vault: HedgeVaultPort,
+    /** Venue name to the venue's USDC deposit address. */
+    private readonly deposits: Readonly<Record<string, Address>>,
+  ) {}
+
+  /** Vault-funded venues: the ones with a deposit address. */
+  get venues(): string[] {
+    return Object.keys(this.deposits);
+  }
+
+  balance() {
+    return this.vault.drawableNow();
+  }
+
+  async sendTo(venue: string, amount: bigint) {
+    const to = this.deposits[venue];
+    if (!to) throw new Error(`no deposit address for venue ${venue}`);
+    const room = await this.vault.drawableNow();
+    if (amount > room) {
+      throw new Error(
+        `hedge vault can draw only ${room} now (caps, draw pause or pool liquidity), ` +
+          `asked for ${amount}`,
+      );
+    }
+    await this.vault.draw(to, amount);
+  }
+
+  async receiveFrom(_venue: string, amount: bigint) {
+    if (amount > 0n) await this.vault.repay(amount);
   }
 }
 

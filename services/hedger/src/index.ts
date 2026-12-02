@@ -6,7 +6,7 @@
  */
 import { systemClock } from "@certa/adapters";
 import { loadConfig } from "@certa/config";
-import { createDb } from "@certa/db";
+import { createDb, requireAppRole } from "@certa/db";
 import { wireEngine } from "@certa/hedging";
 import { createLogger, createRedis, startWorker } from "@certa/runtime";
 import type { Pair } from "@certa/types";
@@ -14,6 +14,7 @@ import { RedisPairLock } from "./pair-lock.js";
 
 const config = loadConfig();
 const db = createDb(config.databaseUrl);
+await requireAppRole(db, config.env);
 const redis = createRedis(config.redisUrl);
 const engine = wireEngine(config, db, systemClock);
 

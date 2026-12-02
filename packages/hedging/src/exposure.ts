@@ -22,6 +22,8 @@ export interface LockView {
   eurcAmount: bigint;
   /** Fee earned at creation, USDC minor units. */
   fee: bigint;
+  /** Pool capital the lock reserves, USDC minor units (reconciliation checks it). */
+  reserve?: bigint;
   openedAt: Date;
   maturity: Date;
   closedAt: Date | null;

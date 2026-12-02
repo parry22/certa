@@ -1,6 +1,6 @@
 import { loadConfig } from "@certa/config";
 import { createAdapters, systemClock } from "@certa/adapters";
-import { createDb } from "@certa/db";
+import { createDb, requireAppRole } from "@certa/db";
 import { createRedis, onShutdown } from "@certa/runtime";
 import type { Address, Hex } from "viem";
 import { buildPricing } from "./app.js";
@@ -15,9 +15,10 @@ const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf
 const config = loadConfig();
 const { priceFeeds, fxVenue } = createAdapters(config);
 const db = createDb(config.databaseUrl);
+await requireAppRole(db, config.env);
 const redis = createRedis(config.redisUrl);
 
-const pricerKey = (process.env.PRICER_PRIVATE_KEY ??
+const pricerKey = (process.env.PRICER_PRIVATE_KEY ||
   (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
 const lockManager = config.contracts.LockManager as Address | undefined;
 

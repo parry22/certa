@@ -26,6 +26,7 @@
     "viem": "2.58.8"
   },
   "devDependencies": {
+    "@certa/contracts": "workspace:*",
     "@certa/tsconfig": "workspace:*"
   }
 }

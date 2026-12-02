@@ -1,9 +1,11 @@
 /**
  * Reconciliation: compare the chain, our database mirror and the venues.
  *
- *   chain vs database: every lock's status, side, pair and amounts, and locks missing on
- *                      either side (a missed or invented event)
+ *   chain vs database: every lock's status, side, pair, amounts and reserve, and locks missing
+ *                      on either side (a missed or invented event)
  *   exposure:          RiskManager.netExposure per pair vs the net of the mirror's active locks
+ *   pool reserves:     CertaPool.reservedAssets vs the reserves of the active locks, on-chain
+ *                      and in the mirror
  *   venue vs fills:    each venue's position vs the signed sum of our recorded fills
  *
  * Any mismatch is saved with the run, opens a hard risk event and pauses new locks. The event
@@ -30,12 +32,15 @@ export interface ChainLock {
   status: LockStatus;
   usdcNotional: bigint;
   eurcAmount: bigint;
+  reserve: bigint;
 }
 
 export interface ChainState {
   /** Every lock the chain knows about. */
   locks(): Promise<ChainLock[]>;
   netExposure(pair: Pair): Promise<bigint>;
+  /** CertaPool.reservedAssets. */
+  reservedAssets(): Promise<bigint>;
 }
 
 /** The database's copy of every lock (all statuses). */
@@ -84,6 +89,15 @@ export function compareLocks(chain: readonly ChainLock[], db: readonly LockView[
         });
       }
     }
+    if (d.reserve !== undefined && d.reserve !== c.reserve) {
+      out.push({
+        kind: "chain_vs_db",
+        subject: c.key,
+        field: "reserve",
+        expected: c.reserve.toString(),
+        actual: d.reserve.toString(),
+      });
+    }
   }
   for (const key of byKey.keys()) {
     out.push({
@@ -115,6 +129,33 @@ export class Reconciler {
           field: "netExposure",
           expected: onchain.toString(),
           actual: mirrored.toString(),
+        });
+      }
+    }
+
+    // The pool's reserves must be exactly the active locks' reserves, on-chain and mirrored.
+    const reserved = await this.d.chain.reservedAssets();
+    const activeReserve = (ls: ReadonlyArray<{ status: LockStatus; reserve?: bigint }>) =>
+      ls.filter((l) => l.status === "active").reduce((sum, l) => sum + (l.reserve ?? 0n), 0n);
+    const fromChain = activeReserve(chainLocks);
+    if (reserved !== fromChain) {
+      mismatches.push({
+        kind: "pool_reserve",
+        subject: "CertaPool",
+        field: "reservedAssets",
+        expected: fromChain.toString(),
+        actual: reserved.toString(),
+      });
+    }
+    if (dbLocks.every((l) => l.status !== "active" || l.reserve !== undefined)) {
+      const fromDb = activeReserve(dbLocks);
+      if (fromDb !== fromChain) {
+        mismatches.push({
+          kind: "pool_reserve",
+          subject: "mirror",
+          field: "active reserves",
+          expected: fromChain.toString(),
+          actual: fromDb.toString(),
         });
       }
     }

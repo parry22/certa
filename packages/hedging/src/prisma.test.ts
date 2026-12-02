@@ -32,10 +32,14 @@ describe.skipIf(!url)("Postgres stores", { timeout: 30_000 }, () => {
   /** Runs `fn` in a transaction and always rolls it back. */
   async function inTx(fn: (tx: Db) => Promise<void>) {
     await expect(
-      db.$transaction(async (tx) => {
-        await fn(tx);
-        throw ROLLBACK;
-      }),
+      db.$transaction(
+        async (tx) => {
+          await fn(tx);
+          throw ROLLBACK;
+        },
+        // Prisma's 5 s default flakes when the whole repo's tests run in parallel.
+        { timeout: 25_000, maxWait: 10_000 },
+      ),
     ).rejects.toBe(ROLLBACK);
   }
 
@@ -209,7 +213,55 @@ describe.skipIf(!url)("Postgres stores", { timeout: 30_000 }, () => {
       });
       await expect(
         tx.$executeRawUnsafe(`UPDATE ledger_entry SET amount = 2 WHERE id = '${row.id}'`),
-      ).rejects.toThrow(/append-only/);
+        // The trigger as the owner; the grants stop it first as a certa_app login.
+      ).rejects.toThrow(/append-only|permission denied/);
+    });
+  });
+
+  it("reviews a reconciliation run: run, risk event and audit log in one go", async () => {
+    await inTx(async (tx) => {
+      const events = new PrismaRiskEventStore(tx);
+      const runs = new PrismaReconciliationStore(tx);
+      const at = new Date("2026-12-03T09:00:00.000Z");
+      const event = await events.open({
+        rule: "reconciliation",
+        subject: "run",
+        severity: "hard",
+        value: "1 mismatch",
+        threshold: "none",
+        action: "pause, page; review required",
+        openedAt: at,
+        details: {},
+      });
+      const id = "00000000-0000-4000-8000-00000000c0de";
+      await runs.save({
+        id,
+        startedAt: at,
+        finishedAt: at,
+        ok: false,
+        checked: { locks: 1, pairs: 1, venues: 1 },
+        mismatches: [
+          { kind: "pool_reserve", subject: "CertaPool", field: "x", expected: "1", actual: "2" },
+        ],
+        riskEventId: event.id,
+      });
+      expect((await runs.unreviewed()).map((r) => r.id)).toContain(id);
+
+      const later = new Date(at.getTime() + 60_000);
+      const res = await runs.review(id, { actor: "ops@certa", reason: "indexer lag", at: later });
+      expect(res).toMatchObject({ status: "reviewed", run: { reviewedBy: "ops@certa" } });
+      expect((await runs.unreviewed()).map((r) => r.id)).not.toContain(id);
+      expect((await events.openEvents()).map((e) => e.id)).not.toContain(event.id);
+      const audit = await tx.auditLog.findMany({ where: { target: `reconciliation_run:${id}` } });
+      expect(audit).toHaveLength(1);
+      expect(audit[0]).toMatchObject({ actor: "ops@certa", reason: "indexer lag" });
+
+      expect(await runs.review(id, { actor: "b", reason: "again", at: later })).toMatchObject({
+        status: "already_reviewed",
+      });
+      expect(
+        await runs.review("00000000-0000-4000-8000-000000000000", { actor: "b", reason: "x", at }),
+      ).toEqual({ status: "not_found" });
     });
   });
 });

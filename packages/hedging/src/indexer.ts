@@ -3,6 +3,10 @@
  * table kept in step (created, cancelled, settled, defaulted). After each batch commits, the
  * pairs it touched are handed to the hedger.
  *
+ * The other contracts (Settlement, RiskManager, CertaPool, HedgeVault) are recorded into
+ * `chain_event` only, each from its own cursor, so payouts, pauses, pool flows and hedge
+ * margin moves have an append-only on-chain trail.
+ *
  * It reads from a cursor up to `head − confirmations`, in block ranges, and commits each
  * range in one transaction with the cursor, so a crash replays at most one range and replays
  * are harmless (logs are unique by chain, tx and index; lock updates are idempotent).
@@ -10,7 +14,11 @@
  */
 import type { Prisma } from "@certa/db";
 import {
+  HEDGE_VAULT_EVENTS,
   LOCK_MANAGER_EVENTS,
+  POOL_EVENTS,
+  RISK_MANAGER_EVENTS,
+  SETTLEMENT_EVENTS,
   lockKey,
   pairOfId,
   sideOf,
@@ -19,7 +27,14 @@ import {
 } from "./chain.js";
 import type { Db } from "./prisma.js";
 import type { Pair } from "@certa/types";
-import { decodeEventLog, type Address, type Hex, type Log, type PublicClient } from "viem";
+import {
+  decodeEventLog,
+  type Abi,
+  type Address,
+  type Hex,
+  type Log,
+  type PublicClient,
+} from "viem";
 
 export interface RawLog {
   blockNumber: bigint;
@@ -84,6 +99,29 @@ export interface IndexerDeps {
   batchBlocks: bigint;
   /** Called once per pair after a batch that changed its locks commits. */
   onLockEvent: (pair: Pair) => Promise<void>;
+  /** Other contracts whose events are recorded into chain_event (no mirror). */
+  streams?: readonly EventStream[];
+}
+
+/** A contract whose events are recorded as they are. */
+export interface EventStream {
+  contract: string;
+  address: Address;
+  abi: Abi;
+}
+
+const STREAM_ABIS: Record<string, Abi> = {
+  Settlement: SETTLEMENT_EVENTS,
+  RiskManager: RISK_MANAGER_EVENTS,
+  CertaPool: POOL_EVENTS,
+  HedgeVault: HEDGE_VAULT_EVENTS,
+};
+
+/** The record-only streams for the contracts in config that exist. */
+export function eventStreams(contracts: Record<string, string>): EventStream[] {
+  return Object.entries(STREAM_ABIS)
+    .filter(([name]) => contracts[name])
+    .map(([contract, abi]) => ({ contract, address: contracts[contract] as Address, abi }));
 }
 
 /** JSON-safe event args: bigint as decimal strings. */
@@ -99,23 +137,45 @@ function jsonArgs(v: unknown): Prisma.InputJsonValue {
 export class Indexer {
   readonly cursorId: string;
   constructor(private readonly d: IndexerDeps) {
-    this.cursorId = `${d.chainId}:LockManager:${d.lockManager.toLowerCase()}`;
+    this.cursorId = Indexer.cursorOf(d.chainId, "LockManager", d.lockManager);
   }
 
-  async cursor(db: Db = this.d.db): Promise<bigint> {
-    const c = await db.indexerCursor.findUnique({ where: { id: this.cursorId } });
+  static cursorOf(chainId: number, contract: string, address: Address) {
+    return `${chainId}:${contract}:${address.toLowerCase()}`;
+  }
+
+  async cursor(db: Db = this.d.db, id: string = this.cursorId): Promise<bigint> {
+    const c = await db.indexerCursor.findUnique({ where: { id } });
     return c ? c.blockNumber : this.d.startBlock - 1n;
   }
 
-  /** Index everything confirmed so far. Returns the number of logs applied. */
+  /** Index everything confirmed so far, on every stream. Returns the number of logs applied. */
   async poll(): Promise<number> {
     const head = await this.d.source.head();
     const safe = head - this.d.confirmations;
+    let applied = await this.#pollStream(safe, this.cursorId, this.d.lockManager, (tx, log) =>
+      this.#apply(tx, log),
+    );
+    for (const st of this.d.streams ?? []) {
+      const id = Indexer.cursorOf(this.d.chainId, st.contract, st.address);
+      applied += await this.#pollStream(safe, id, st.address, (tx, log) =>
+        this.#record(tx, log, st),
+      );
+    }
+    return applied;
+  }
+
+  async #pollStream(
+    safe: bigint,
+    cursorId: string,
+    address: Address,
+    apply: (tx: Db, log: RawLog) => Promise<Pair | null>,
+  ): Promise<number> {
     let applied = 0;
-    let from = (await this.cursor()) + 1n;
+    let from = (await this.cursor(this.d.db, cursorId)) + 1n;
     while (from <= safe) {
       const to = from + this.d.batchBlocks - 1n < safe ? from + this.d.batchBlocks - 1n : safe;
-      const logs = await this.d.source.logs(this.d.lockManager, from, to);
+      const logs = await this.d.source.logs(address, from, to);
       const pairs = await this.d.transact(async (tx) => {
         const touched = new Set<Pair>();
         for (const log of logs.sort((a, b) =>
@@ -125,12 +185,12 @@ export class Indexer {
               ? -1
               : 1,
         )) {
-          const pair = await this.#apply(tx, log);
+          const pair = await apply(tx, log);
           if (pair) touched.add(pair);
         }
         await tx.indexerCursor.upsert({
-          where: { id: this.cursorId },
-          create: { id: this.cursorId, chainId: this.d.chainId, blockNumber: to },
+          where: { id: cursorId },
+          create: { id: cursorId, chainId: this.d.chainId, blockNumber: to },
           update: { blockNumber: to },
         });
         return touched;
@@ -142,13 +202,39 @@ export class Indexer {
     return applied;
   }
 
+  /** Record one log of a record-only stream. Events not in its ABI are skipped. */
+  async #record(tx: Db, log: RawLog, st: EventStream): Promise<null> {
+    let ev;
+    try {
+      ev = decodeEventLog({ abi: st.abi, topics: log.topics, data: log.data });
+    } catch {
+      return null; // e.g. ERC-20 Transfer and AccessControl role events
+    }
+    if (!ev.eventName) return null;
+    await tx.chainEvent.createMany({
+      data: [
+        {
+          chainId: this.d.chainId,
+          blockNumber: log.blockNumber,
+          txHash: log.transactionHash,
+          logIndex: log.logIndex,
+          contract: st.contract,
+          name: ev.eventName,
+          args: jsonArgs(ev.args ?? {}),
+        },
+      ],
+      skipDuplicates: true,
+    });
+    return null;
+  }
+
   /** Apply one log; returns the pair whose exposure it changed, if any. */
   async #apply(tx: Db, log: RawLog): Promise<Pair | null> {
     let ev;
     try {
       ev = decodeEventLog({ abi: LOCK_MANAGER_EVENTS, topics: log.topics, data: log.data });
     } catch {
-      return null; // an event the engine does not use (KybSet, PairSet, ParamsSet)
+      return null; // AccessControl role events and the EIP-712 domain event
     }
     const created = await tx.chainEvent.createMany({
       data: [
@@ -165,6 +251,14 @@ export class Indexer {
       skipDuplicates: true,
     });
     if (created.count === 0) return null; // seen before: already applied
+    // Admin events (KybSet, PairSet, ParamsSet) are recorded only.
+    if (
+      ev.eventName !== "LockCreated" &&
+      ev.eventName !== "LockCancelled" &&
+      ev.eventName !== "LockClosed"
+    ) {
+      return null;
+    }
 
     const id = ev.args.lockId;
     const where = { chainId_onchainId: { chainId: this.d.chainId, onchainId: id.toString() } };

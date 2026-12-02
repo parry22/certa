@@ -187,6 +187,38 @@ describe("risk monitor", () => {
     expect(m.actions.paused).toBe(false);
   });
 
+  it("alerts ADMIN after vault-funded equity sits $1K under the pool's outstanding for 1 hour", async () => {
+    const t = setup();
+    const short = (gapUsd: bigint) => ({
+      hedgeVault: { outstanding: 500_000n * USDC, venueEquity: (500_000n - gapUsd) * USDC },
+    });
+    await t.run(0, 7_200, short(1_000n)); // exactly $1K is not over it
+    expect(t.events.events).toEqual([]);
+    await t.run(7_210, 7_210 + 3_590, short(1_001n));
+    expect(t.events.events).toEqual([]); // not yet an hour
+    await t.monitor.tick(snap(7_210 + 3_600, short(1_001n)));
+    expect(t.events.events.map((e) => `${e.severity} ${e.rule} ${e.subject}`)).toEqual([
+      "soft unbooked_hedge_loss HedgeVault",
+    ]);
+    expect(t.events.events[0]!.details).toMatchObject({
+      outstanding: (500_000n * USDC).toString(),
+      venueEquity: (498_999n * USDC).toString(),
+    });
+    expect(t.actions.paused).toBe(false);
+    // Booked (outstanding falls) or the venue recovers: the event closes itself.
+    await t.monitor.tick(snap(7_210 + 3_610));
+    expect(await t.events.openEvents()).toEqual([]);
+  });
+
+  it("ignores a vault whose venues show a profit, and a snapshot without vault figures", async () => {
+    const t = setup();
+    await t.run(0, 7_200, {
+      hedgeVault: { outstanding: 500_000n * USDC, venueEquity: 600_000n * USDC },
+    });
+    await t.run(7_210, 14_400, { hedgeVault: null });
+    expect(t.events.events).toEqual([]);
+  });
+
   it("picks up events left open by an earlier run instead of opening them again", async () => {
     const t = setup();
     const gap = { exposures: [exposure(30_000n * USDC)] };

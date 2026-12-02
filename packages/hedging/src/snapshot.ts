@@ -5,9 +5,10 @@
  */
 import type { Clock, FxVenue, PriceFeed } from "@certa/adapters";
 import type { Pair } from "@certa/types";
+import type { HedgeVaultPort } from "./chain.js";
 import type { LockSource } from "./exposure.js";
 import type { Hedger } from "./hedger.js";
-import type { MarginManager } from "./margin.js";
+import type { MarginManager, VenueMargin } from "./margin.js";
 import type { PnlTracker, VenueTotals } from "./pnl.js";
 import type { FeedStatus, PairFeeds, RiskSnapshot } from "./risk-monitor.js";
 
@@ -54,6 +55,28 @@ export async function feedHealth(
   return { pair, feeds: statuses, disagree };
 }
 
+/**
+ * The pool's hedge money still out (HedgeVault) against the equity of the venues it funded.
+ * Null when either side cannot be read, so the unbooked-loss rule never fires on a guess.
+ */
+export async function hedgeVaultFigures(
+  vault: Pick<HedgeVaultPort, "outstanding">,
+  venues: readonly string[],
+  margins: readonly VenueMargin[],
+): Promise<RiskSnapshot["hedgeVault"]> {
+  let venueEquity = 0n;
+  for (const name of venues) {
+    const m = margins.find((x) => x.venue === name);
+    if (!m || !m.reachable) return null;
+    venueEquity += m.equity;
+  }
+  try {
+    return { outstanding: await vault.outstanding(), venueEquity };
+  } catch {
+    return null;
+  }
+}
+
 /** First venue mid that can be read, per pair. */
 export async function venueMids(
   venues: readonly FxVenue[],
@@ -84,6 +107,8 @@ export interface SnapshotDeps {
   pool: PoolReader;
   locks: LockSource;
   pnl: PnlTracker;
+  /** Set when margin comes from the pool through HedgeVault: the vault and the venues it funds. */
+  hedgeVault?: { vault: Pick<HedgeVaultPort, "outstanding">; venues: readonly string[] };
 }
 
 export interface CollectResult {
@@ -114,8 +139,21 @@ export async function collectSnapshot(
     // Unknown pool: the loss and utilisation rules are skipped this tick.
   }
   const { pnl, finished } = await d.pnl.update(at, await d.locks.active(), mids);
+  const hedgeVault = d.hedgeVault
+    ? await hedgeVaultFigures(d.hedgeVault.vault, d.hedgeVault.venues, margins)
+    : null;
   return {
-    snapshot: { at, exposures, margins, feeds, mids, pool, dailyPnl: pnl, failedTopUps },
+    snapshot: {
+      at,
+      exposures,
+      margins,
+      feeds,
+      mids,
+      pool,
+      dailyPnl: pnl,
+      failedTopUps,
+      hedgeVault,
+    },
     finishedDay: finished,
   };
 }

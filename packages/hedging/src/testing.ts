@@ -14,6 +14,8 @@ import {
 import { loadConfig } from "@certa/config";
 import { parseMoney } from "@certa/money";
 import type { Pair } from "@certa/types";
+import type { Address, Hex } from "viem";
+import type { HedgeVaultPort } from "./chain.js";
 import type { LockSide, LockView } from "./exposure.js";
 import type { RiskActions } from "./risk-monitor.js";
 import type { RiskEventRecord } from "./stores.js";
@@ -46,6 +48,8 @@ export function lock(
     usdcNotional,
     eurcAmount: (usdcNotional * MID0) / WAD,
     fee: usdcNotional / 1000n,
+    // LockManager reserves 10% of the USDC leg in the pool.
+    reserve: usdcNotional / 10n,
     openedAt,
     maturity: new Date(openedAt.getTime() + 30 * 86_400_000),
     closedAt: null,
@@ -115,5 +119,33 @@ export class RecordingActions implements RiskActions {
   }
   kinds() {
     return this.calls.map((c) => c.kind);
+  }
+}
+
+/** HedgeVault in memory: caps as one room figure, and every draw and repayment kept. */
+export class FakeHedgeVault implements HedgeVaultPort {
+  readonly draws: Array<{ to: Address; amount: bigint }> = [];
+  readonly repays: bigint[] = [];
+  constructor(
+    public room: bigint,
+    public out = 0n,
+  ) {}
+  async drawableNow() {
+    return this.room;
+  }
+  async outstanding() {
+    return this.out;
+  }
+  async draw(to: Address, amount: bigint): Promise<Hex> {
+    if (amount > this.room) throw new Error("OutstandingCapExceeded");
+    this.room -= amount;
+    this.out += amount;
+    this.draws.push({ to, amount });
+    return "0x01";
+  }
+  async repay(amount: bigint): Promise<Hex> {
+    this.out -= amount < this.out ? amount : this.out;
+    this.repays.push(amount);
+    return "0x02";
   }
 }

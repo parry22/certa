@@ -15,10 +15,15 @@ import type {
   LedgerStore,
   LedgerType,
   MarginTransferRecord,
+  Mismatch,
   OrderRecord,
   PositionSnapshot,
   ReconciliationRecord,
+  ReconciliationReviews,
   ReconciliationStore,
+  ReviewInput,
+  ReviewResult,
+  ReviewedRun,
   RiskEventRecord,
   RiskEventStore,
   Severity,
@@ -233,8 +238,84 @@ export class PrismaLedgerStore implements LedgerStore {
   }
 }
 
-export class PrismaReconciliationStore implements ReconciliationStore {
+type RunRow = {
+  id: string;
+  startedAt: Date;
+  finishedAt: Date;
+  ok: boolean;
+  checked: Prisma.JsonValue;
+  mismatches: Prisma.JsonValue;
+  riskEventId: string | null;
+  reviewedBy: string | null;
+  reviewReason: string | null;
+  reviewedAt: Date | null;
+};
+
+const runOf = (r: RunRow): ReviewedRun => ({
+  id: r.id,
+  startedAt: r.startedAt,
+  finishedAt: r.finishedAt,
+  ok: r.ok,
+  checked: r.checked as unknown as ReconciliationRecord["checked"],
+  mismatches: r.mismatches as unknown as Mismatch[],
+  riskEventId: r.riskEventId,
+  reviewedBy: r.reviewedBy,
+  reviewReason: r.reviewReason,
+  reviewedAt: r.reviewedAt,
+});
+
+export class PrismaReconciliationStore implements ReconciliationStore, ReconciliationReviews {
   constructor(private readonly db: Db) {}
+
+  async unreviewed() {
+    const rows = await this.db.reconciliationRun.findMany({
+      where: { ok: false, reviewedAt: null },
+      orderBy: { startedAt: "asc" },
+    });
+    return rows.map(runOf);
+  }
+
+  /** In one transaction: the run, its risk event and an audit_log row (or nothing). */
+  async review(id: string, input: ReviewInput): Promise<ReviewResult> {
+    const work = async (tx: Prisma.TransactionClient): Promise<ReviewResult> => {
+      // Lock the row so two reviewers cannot both succeed.
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM reconciliation_run WHERE id = ${id}::uuid FOR UPDATE`;
+      if (locked.length === 0) return { status: "not_found" };
+      const before = await tx.reconciliationRun.findUniqueOrThrow({ where: { id } });
+      if (before.ok) return { status: "nothing_to_review" };
+      if (before.reviewedAt !== null) return { status: "already_reviewed", run: runOf(before) };
+      const after = await tx.reconciliationRun.update({
+        where: { id },
+        data: { reviewedBy: input.actor, reviewReason: input.reason, reviewedAt: input.at },
+      });
+      if (before.riskEventId !== null) {
+        await tx.riskEvent.updateMany({
+          where: { id: before.riskEventId, status: "open" },
+          data: { status: "resolved", resolvedAt: input.at },
+        });
+      }
+      await tx.auditLog.create({
+        data: {
+          actor: input.actor,
+          action: "reconciliation.review",
+          target: `reconciliation_run:${id}`,
+          before: { reviewedAt: null, riskEventId: before.riskEventId, riskEvent: "open" },
+          after: {
+            reviewedAt: input.at.toISOString(),
+            reviewedBy: input.actor,
+            riskEvent: before.riskEventId === null ? null : "resolved",
+          },
+          reason: input.reason,
+        },
+      });
+      return { status: "reviewed", run: runOf(after) };
+    };
+    // Inside a caller's transaction (a TransactionClient has no $transaction) run in it.
+    return "$transaction" in this.db
+      ? (this.db as PrismaClient).$transaction(work)
+      : work(this.db as Prisma.TransactionClient);
+  }
 
   async save(r: ReconciliationRecord) {
     await this.db.reconciliationRun.create({
@@ -261,6 +342,7 @@ type LockRow = {
   deliverAmount: { toFixed(): string };
   receiveAmount: { toFixed(): string };
   fee: { toFixed(): string };
+  reserve: { toFixed(): string };
   openedAt: Date;
   maturity: Date;
   closedAt: Date | null;
@@ -276,6 +358,7 @@ export function lockViewOf(r: LockRow): LockView {
     usdcNotional: big(r.usdcNotional),
     eurcAmount: side === "sell_base" ? big(r.receiveAmount) : big(r.deliverAmount),
     fee: big(r.fee),
+    reserve: big(r.reserve),
     openedAt: r.openedAt,
     maturity: r.maturity,
     closedAt: r.closedAt,
