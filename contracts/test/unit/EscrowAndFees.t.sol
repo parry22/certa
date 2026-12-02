@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Base} from "../Base.t.sol";
+import {IPullPayerClaim} from "../../src/CertaPool.sol";
 import {CollateralEscrow} from "../../src/CollateralEscrow.sol";
 import {FeeRouter} from "../../src/FeeRouter.sol";
 import {Side} from "../../src/libraries/Types.sol";
@@ -98,5 +99,24 @@ contract EscrowAndFeesTest is Base {
         vm.prank(address(lm));
         vm.expectRevert(abi.encodeWithSelector(FeeRouter.FeeNotFunded.selector, 1, 0));
         feeRouter.distribute(2, 1, bytes32(0), 0);
+    }
+
+    // ---------------------------------------------------------------- v1.2 review fix 4
+
+    /// @dev If USDC ever blocked the pool, its fee share is owed instead of sent, so new
+    ///      locks keep working; the pool collects it later.
+    function test_feeRouter_blockedPool_defersFeeShare_lockStillCreated() public {
+        usdc.setBlocked(address(pool), true);
+        // createLock sends no USDC to the pool itself (its reserve is bookkeeping); only the
+        // fee share goes there.
+        uint256 id = _create(_quote(alice, Side.SELL_BASE, 10_000 * USDC, 30 days));
+        assertEq(_lock(id).usdcNotional, 10_000 * USDC);
+        // Fee 30 bps = 30 USDC; pool share 50% = 15 USDC, owed to the pool.
+        assertEq(feeRouter.claimable(address(usdc), address(pool)), 15 * USDC);
+
+        usdc.setBlocked(address(pool), false);
+        uint256 before = pool.totalAssets();
+        pool.collectDeferred(IPullPayerClaim(address(feeRouter)));
+        assertEq(pool.totalAssets() - before, 15 * USDC);
     }
 }

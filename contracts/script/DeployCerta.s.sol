@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CertaPool} from "../src/CertaPool.sol";
 import {CollateralEscrow} from "../src/CollateralEscrow.sol";
 import {FeeRouter} from "../src/FeeRouter.sol";
+import {HedgeVault} from "../src/HedgeVault.sol";
 import {LockManager} from "../src/LockManager.sol";
 import {OracleAdapter} from "../src/OracleAdapter.sol";
 import {RiskManager} from "../src/RiskManager.sol";
@@ -14,6 +15,7 @@ import {PushedPriceFeed} from "../src/oracles/PushedPriceFeed.sol";
 import {ICertaPool} from "../src/interfaces/ICertaPool.sol";
 import {ICollateralEscrow} from "../src/interfaces/ICollateralEscrow.sol";
 import {IFeeRouter} from "../src/interfaces/IFeeRouter.sol";
+import {IHedgePool} from "../src/interfaces/IHedgePool.sol";
 import {ILockManager} from "../src/interfaces/ILockManager.sol";
 import {IOracleAdapter} from "../src/interfaces/IOracleAdapter.sol";
 import {IRiskManager} from "../src/interfaces/IRiskManager.sol";
@@ -49,6 +51,7 @@ contract DeployCerta is Script {
         Settlement settlement;
         PushedPriceFeed feedPrimary;
         PushedPriceFeed feedSecondary;
+        HedgeVault hedgeVault;
     }
 
     function run() external returns (Deployed memory d) {
@@ -114,6 +117,9 @@ contract DeployCerta is Script {
             address(d.pool),
             48 hours
         );
+        // v1.2 (approved 2026-12-02): at most 20% of pool assets at venues, 5% drawn per UTC
+        // day. No venue is allowlisted at deploy: ADMIN adds each venue's deposit address.
+        d.hedgeVault = new HedgeVault(admin, usdc, IHedgePool(address(d.pool)), 2000, 500);
         // Testnet stand-ins until a real EUR/USD oracle exists on Arc (see docs/decisions.md).
         d.feedPrimary = new PushedPriceFeed(admin, 8, "Testnet stand-in: EURC per USDC (primary)");
         d.feedSecondary = new PushedPriceFeed(admin, 8, "Testnet stand-in: StableFX EURC per USDC");
@@ -122,6 +128,7 @@ contract DeployCerta is Script {
     function _wire(Deployed memory d, address ops, int256 rateE8) internal {
         d.pool.grantRole(Roles.OPERATOR, address(d.lm));
         d.pool.setRiskManager(IRiskManager(address(d.risk)));
+        d.pool.setHedgeVault(address(d.hedgeVault));
         d.risk.grantRole(Roles.OPERATOR, address(d.lm));
         d.escrow.grantRole(Roles.OPERATOR, address(d.lm));
         d.escrow.grantRole(Roles.OPERATOR, address(d.settlement));
@@ -134,6 +141,9 @@ contract DeployCerta is Script {
         d.settlement.grantRole(Roles.TREASURY, ops);
         d.risk.grantRole(Roles.PAUSER, ops);
         d.risk.grantRole(Roles.RISK, ops);
+        d.hedgeVault.grantRole(Roles.HEDGER, ops);
+        d.hedgeVault.grantRole(Roles.PAUSER, ops);
+        d.hedgeVault.grantRole(Roles.RISK, ops);
         d.feedPrimary.grantRole(Roles.FEEDER, ops);
         d.feedSecondary.grantRole(Roles.FEEDER, ops);
 
@@ -164,6 +174,7 @@ contract DeployCerta is Script {
         vm.serializeAddress(k, "FeeRouter", address(d.feeRouter));
         vm.serializeAddress(k, "LockManager", address(d.lm));
         vm.serializeAddress(k, "Settlement", address(d.settlement));
+        vm.serializeAddress(k, "HedgeVault", address(d.hedgeVault));
         vm.serializeAddress(k, "PriceFeedPrimary", address(d.feedPrimary));
         string memory json = vm.serializeAddress(k, "PriceFeedSecondary", address(d.feedSecondary));
 

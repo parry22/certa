@@ -6,7 +6,7 @@ Writes examples.csv, the spreadsheet the TypeScript engine must reproduce.
 Run: python3 -I make_examples.py
 """
 import csv
-from decimal import Decimal as D, getcontext, ROUND_FLOOR, ROUND_CEILING, ROUND_HALF_UP
+from decimal import Decimal as D, getcontext, ROUND_FLOOR, ROUND_CEILING
 
 getcontext().prec = 60
 YEAR = D(365 * 24 * 3600)
@@ -40,7 +40,12 @@ CASES = [
     ("30d buy, markup 0.125%", "buy_base", "7777.77", 30 * DAY, "0.916842", "0.07", "2000000", "0", "0.125", {}),
     ("7d sell, max markup 5%, tier fee 20 bps", "sell_base", "1000", 7 * DAY, "0.916842", "0.07", "2000000", "0", "5", {"fee_bps": D(20)}),
     ("1h buy, tiny notional, 10% deposit", "buy_base", "1", 1 * H, "0.916842", "0.05", "2000000", "0", "0", {"deposit_bps": D(1000)}),
+    # Amounts at the on-chain caps: rounding up would exceed LockManager's floor bound.
+    ("30d sell, markup 5% at the cap", "sell_base", "1.1", 30 * DAY, "0.916842", "0.07", "2000000", "0", "5", {}),
+    ("7d sell, fee 1% and deposit 10% at the caps", "sell_base", "1.000001", 7 * DAY, "0.916842", "0.07", "2000000", "0", "0", {"fee_bps": D(100), "deposit_bps": D(1000)}),
 ]
+# LockManager caps as deployed (maxFeeBps, maxDepositBps, maxMarkupBps).
+CAP_FEE, CAP_DEPOSIT, CAP_MARKUP = D(100), D(1000), D(500)
 
 def q(x, places, mode):
     return x.quantize(D(1).scaleb(-places), rounding=mode)
@@ -65,9 +70,11 @@ for name, side, notional, tenor, spot, vol, depth, net, markup, ov in CASES:
         rate = q(F * (1 + adj), 18, ROUND_CEILING)
         quote_leg = q(n * rate, 6, ROUND_CEILING)
         deliver, receive = quote_leg, n
-    fee = q(n * p["fee_bps"] / 10000, 6, ROUND_CEILING)
-    deposit = q(n * p["deposit_bps"] / 10000, 6, ROUND_CEILING)
-    markup_amt = q(n * mk / 100, 2, ROUND_HALF_UP)
+    # Rounded up to the minor unit, then clamped to the on-chain cap (a floor).
+    cap = lambda bps: q(n * bps / 10000, 6, ROUND_FLOOR)
+    fee = min(q(n * p["fee_bps"] / 10000, 6, ROUND_CEILING), cap(CAP_FEE))
+    deposit = min(q(n * p["deposit_bps"] / 10000, 6, ROUND_CEILING), cap(CAP_DEPOSIT))
+    markup_amt = min(q(n * mk / 100, 6, ROUND_CEILING), cap(CAP_MARKUP))
     rows.append({
         "name": name.replace(", ", " - "), "side": side, "notional_usdc": notional, "tenor_seconds": tenor,
         "spot": spot, "volatility": vol, "depth_usdc": depth, "net_exposure_usdc": net,

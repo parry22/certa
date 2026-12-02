@@ -4,6 +4,7 @@ pragma solidity 0.8.30;
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {ICertaPool} from "./interfaces/ICertaPool.sol";
@@ -311,7 +312,8 @@ contract LockManager is ILockManager, AccessControl, EIP712 {
         if (diff > 1) revert AmountsDoNotMatchRate(expectedQuote, quoteAmt);
 
         Params memory p = params;
-        uint256 minDeposit = (usdcNotional * p.minDepositBps) / BPS;
+        // Rounded up (v1.2), so every lock carries a deposit: minDepositBps > 0 and notional > 0.
+        uint256 minDeposit = Math.mulDiv(usdcNotional, p.minDepositBps, BPS, Math.Rounding.Ceil);
         uint256 maxDeposit = (usdcNotional * p.maxDepositBps) / BPS;
         if (q.deposit < minDeposit || q.deposit > maxDeposit) {
             revert DepositOutOfBounds(q.deposit, minDeposit, maxDeposit);

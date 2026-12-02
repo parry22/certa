@@ -33,7 +33,16 @@ export interface PricingParams {
   feeBps: bigint;
   /** Deposit in basis points of notional (integer, within the on-chain 5–10% band). */
   depositBps: bigint;
+  /**
+   * LockManager's caps (`Params.maxFeeBps`, `maxDepositBps`, `maxMarkupBps`). The contract
+   * bounds each amount with a floor, so a rounded-up amount at the cap would revert;
+   * amounts are clamped to these. Defaults: the deployed values (100, 1000, 500).
+   */
+  caps?: { maxFeeBps: bigint; maxDepositBps: bigint; maxMarkupBps: bigint };
 }
+
+/** LockManager parameters as deployed (contracts/script/DeployCerta.s.sol). */
+export const ONCHAIN_CAPS = { maxFeeBps: 100n, maxDepositBps: 1000n, maxMarkupBps: 500n } as const;
 
 export interface MarketInputs {
   /** Mid spot, quote per base, WAD (EURC per USDC). */
@@ -83,7 +92,6 @@ export class PricingError extends Error {
 }
 
 const MAX_MARKUP_PERCENT = 5n * 10n ** 18n; // 5 (percent), WAD
-const CENT = 10_000n; // 0.01 in 6-decimal minor units
 
 export function yearsOf(tenorSeconds: bigint): bigint {
   return div(tenorSeconds * WAD, SECONDS_PER_YEAR, "halfEven");
@@ -141,10 +149,18 @@ export function priceLock(req: LockRequest, mkt: MarketInputs, p: PricingParams)
   const [deliverMinor, receiveMinor] =
     req.side === "sell_base" ? [req.notionalMinor, quoteLeg] : [quoteLeg, req.notionalMinor];
 
-  const feeMinor = div(req.notionalMinor * p.feeBps, 10_000n, "ceil");
-  const depositMinor = div(req.notionalMinor * p.depositBps, 10_000n, "ceil");
-  // Partner markup: percent of notional, rounded half-up to the cent (Crebit's convention).
-  const markupMinor = div(req.notionalMinor * markupPercent, 100n * WAD * CENT, "halfUp") * CENT;
+  // Rounded up (against the customer by at most one minor unit), then clamped to the
+  // on-chain cap, which LockManager computes with a floor.
+  const caps = p.caps ?? ONCHAIN_CAPS;
+  const n = req.notionalMinor;
+  const capped = (amount: bigint, capBps: bigint) => {
+    const cap = div(n * capBps, 10_000n, "floor");
+    return amount > cap ? cap : amount;
+  };
+  const feeMinor = capped(div(n * p.feeBps, 10_000n, "ceil"), caps.maxFeeBps);
+  const depositMinor = capped(div(n * p.depositBps, 10_000n, "ceil"), caps.maxDepositBps);
+  // Partner markup: percent of notional (up to 8 decimals), in minor units.
+  const markupMinor = capped(div(n * markupPercent, 100n * WAD, "ceil"), caps.maxMarkupBps);
 
   return {
     t,

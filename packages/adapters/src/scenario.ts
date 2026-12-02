@@ -8,7 +8,8 @@
  *   "feed chainlink stale at minute 2"
  *   "feed chainlink live at minute 4"     (unfreezes a stale feed)
  *   "feed stablefx skew +0.2% at minute 1"
- *   "venue down at minute 3 for 60 seconds"
+ *   "venue down at minute 3 for 60 seconds"          (every venue)
+ *   "venue alpha down at minute 3 for 60 seconds"    (one venue, by name)
  */
 import type { Pair } from "@certa/types";
 import { PAIRS } from "@certa/types";
@@ -19,7 +20,7 @@ export type ScenarioStep =
   | { atMs: number; kind: "feedStale"; source: string }
   | { atMs: number; kind: "feedLive"; source: string }
   | { atMs: number; kind: "feedSkew"; source: string; bps: number }
-  | { atMs: number; kind: "venueDown"; durationMs: number };
+  | { atMs: number; kind: "venueDown"; durationMs: number; venue?: string };
 
 const UNIT_MS = { second: 1_000, minute: 60_000, hour: 3_600_000 } as const;
 
@@ -54,10 +55,13 @@ export function parseStep(line: string): ScenarioStep {
     const [, source = "", pct = "", unit = "", n = ""] = m;
     return { atMs: at(n, unit), kind: "feedSkew", source, bps: pctToBps(pct) };
   }
-  m = /^venue down at (second|minute|hour) (\d+) for (\d+) (seconds|minutes)$/.exec(s);
+  m = /^venue (?:(\S+) )?down at (second|minute|hour) (\d+) for (\d+) (seconds|minutes)$/.exec(s);
   if (m) {
-    const [, unit = "", n = "", d = "", dUnit = ""] = m;
-    return { atMs: at(n, unit), kind: "venueDown", durationMs: at(d, dUnit.replace(/s$/, "")) };
+    const [, venue, unit = "", n = "", d = "", dUnit = ""] = m;
+    const durationMs = at(d, dUnit.replace(/s$/, ""));
+    return venue
+      ? { atMs: at(n, unit), kind: "venueDown", durationMs, venue }
+      : { atMs: at(n, unit), kind: "venueDown", durationMs };
   }
   throw new Error(`Cannot parse scenario step: "${line}"`);
 }
@@ -123,10 +127,15 @@ export class Scenario {
       .reduce((acc, s) => acc + s.bps, 0);
   }
 
-  venueDown(): boolean {
+  /** Whether `venue` (or, with no name, any step naming no venue) is down now. */
+  venueDown(venue?: string): boolean {
     const t = this.elapsedMs();
     return this.steps.some(
-      (s) => s.kind === "venueDown" && s.atMs <= t && t < s.atMs + s.durationMs,
+      (s) =>
+        s.kind === "venueDown" &&
+        (s.venue === undefined || s.venue === venue) &&
+        s.atMs <= t &&
+        t < s.atMs + s.durationMs,
     );
   }
 

@@ -51,6 +51,11 @@ contract InvariantsTest is StdInvariant, Base {
         vm.prank(admin);
         feeRouter.setPartner(partnerId, partnerPayout, 2000, true);
         handler.setPartner(feeRouter, partnerPayout);
+        // v1.2: hedge margin moves out and back while locks run. Wider caps than the
+        // defaults so the run reaches them.
+        vm.prank(admin);
+        vault.setCaps(5000, 2000);
+        handler.setHedge(vault, hedger, venueA);
         targetContract(address(handler));
         // Arc rejects transactions sent from protocol-blocked addresses ("Blocked address"),
         // which random fuzzer senders can hit. The handler acts through vm.prank anyway.
@@ -145,6 +150,20 @@ contract InvariantsTest is StdInvariant, Base {
         );
     }
 
+    /// v1.2: hedge margin is counted exactly, stays within the cap at draw time, is never
+    /// claimed by LPs, and a cancelled withdrawal never keeps a gain earned while queued.
+    function invariant_hedgeMarginAccounted() public view {
+        assertEq(
+            pool.totalAssets(),
+            usdc.balanceOf(address(pool)) + pool.hedgeOutstanding(),
+            "total = held + outstanding"
+        );
+        assertGe(usdc.balanceOf(handler.venue()), pool.hedgeOutstanding(), "venue holds the margin");
+        assertEq(handler.ghostDrawOverCap(), 0, "outstanding cap");
+        assertEq(handler.ghostClaimTookHedgeMargin(), 0, "claims only take USDC held");
+        assertEq(handler.ghostCancelKeptGain(), 0, "cancel keeps no gain");
+    }
+
     function invariant_callSummary() public view {
         // Not an assertion: shows with -vv that the run really created, settled and
         // settled-while-paused (so the invariants above were exercised).
@@ -156,5 +175,7 @@ contract InvariantsTest is StdInvariant, Base {
         console2.log("locks with a markup", handler.ghostMarkupLocks());
         console2.log("markup total (minor units)", handler.ghostMarkupTotal());
         console2.log("partner claims", handler.ghostPartnerClaims());
+        console2.log("hedge draws", handler.ghostDraws());
+        console2.log("LP cancels", handler.ghostCancels());
     }
 }

@@ -73,8 +73,13 @@ export const rateSchema = z
     }
   });
 
+/** Tenors the UI suggests; any tenor from 1 hour to 365 days can be quoted. */
 export const TENORS_DAYS_V1 = [7, 30, 60] as const;
 export const tenorDays = z.number().int().positive();
+/** Lock length in seconds (1-hour and weekend locks need finer than days). */
+export const tenorSeconds = z.number().int().positive();
+/** Types.sol `bytes32`, e.g. Quote.partnerId on-chain. */
+export const bytes32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/);
 
 export const partnerStatus = z.enum(["pending", "sandbox", "live", "suspended"]);
 export const partnerSchema = z.object({
@@ -161,13 +166,17 @@ export const quoteSchema = z
   .object({
     id,
     customerId: id,
+    /** The partner's database id; `onchainPartnerId` is the bytes32 the quote signs. */
     partnerId: id.nullable(),
+    onchainPartnerId: bytes32,
     ...legs,
     /** The USDC leg; every risk limit is measured in it. */
     usdcNotional: usdcMoneySchema,
     fee: usdcMoneySchema,
     feeBps: z.number().int().min(0),
-    tenorDays,
+    /** Paid to the partner at lock creation (Quote.partnerMarkup); zero without a partner. */
+    partnerMarkup: usdcMoneySchema,
+    tenorSeconds,
     /** Last moment the quote can be accepted, unix seconds (uint64 expiry). */
     expiry: unixSeconds,
     nonce: uintString,

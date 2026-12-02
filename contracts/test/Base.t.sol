@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CertaPool} from "../src/CertaPool.sol";
 import {CollateralEscrow} from "../src/CollateralEscrow.sol";
 import {FeeRouter} from "../src/FeeRouter.sol";
+import {HedgeVault} from "../src/HedgeVault.sol";
 import {LockManager} from "../src/LockManager.sol";
 import {OracleAdapter} from "../src/OracleAdapter.sol";
 import {RiskManager} from "../src/RiskManager.sol";
@@ -13,6 +14,7 @@ import {Settlement} from "../src/Settlement.sol";
 import {ICertaPool} from "../src/interfaces/ICertaPool.sol";
 import {ICollateralEscrow} from "../src/interfaces/ICollateralEscrow.sol";
 import {IFeeRouter} from "../src/interfaces/IFeeRouter.sol";
+import {IHedgePool} from "../src/interfaces/IHedgePool.sol";
 import {ILockManager} from "../src/interfaces/ILockManager.sol";
 import {IOracleAdapter} from "../src/interfaces/IOracleAdapter.sol";
 import {IRiskManager} from "../src/interfaces/IRiskManager.sol";
@@ -43,6 +45,7 @@ abstract contract Base is Test {
     FeeRouter internal feeRouter;
     LockManager internal lm;
     Settlement internal settlement;
+    HedgeVault internal vault;
 
     address internal admin = makeAddr("admin");
     address internal keeper = makeAddr("keeper");
@@ -54,6 +57,8 @@ abstract contract Base is Test {
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
     address internal stranger = makeAddr("stranger");
+    address internal hedger = makeAddr("hedger");
+    address internal venueA = makeAddr("venueA");
     uint256 internal pricerKey = 0xA11CE;
     address internal pricer;
 
@@ -139,8 +144,15 @@ abstract contract Base is Test {
             address(pool),
             GRACE
         );
+        // v1.2: 20% of pool assets may be out at venues, 5% drawn per UTC day.
+        vault = new HedgeVault(admin, IERC20(address(usdc)), IHedgePool(address(pool)), 2000, 500);
 
         vm.startPrank(admin);
+        pool.setHedgeVault(address(vault));
+        vault.grantRole(Roles.HEDGER, hedger);
+        vault.grantRole(Roles.PAUSER, pauser);
+        vault.grantRole(Roles.RISK, riskOfficer);
+        vault.setVenue(venueA, true);
         pool.grantRole(Roles.OPERATOR, address(lm));
         pool.setRiskManager(IRiskManager(address(risk)));
         risk.grantRole(Roles.OPERATOR, address(lm));
@@ -203,7 +215,8 @@ abstract contract Base is Test {
             rate: rate,
             fee: (usdcNotional * 30) / 10_000,
             partnerMarkup: 0,
-            deposit: (usdcNotional * 500) / 10_000,
+            // v1.2: the minimum deposit rounds up.
+            deposit: (usdcNotional * 500 + 9_999) / 10_000,
             maturity: uint64(block.timestamp) + tenor,
             expiry: uint64(block.timestamp) + 30,
             nonce: nonce++,

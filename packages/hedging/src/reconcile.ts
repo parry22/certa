@@ -1,0 +1,187 @@
+/**
+ * Reconciliation: compare the chain, our database mirror and the venues.
+ *
+ *   chain vs database: every lock's status, side, pair and amounts, and locks missing on
+ *                      either side (a missed or invented event)
+ *   exposure:          RiskManager.netExposure per pair vs the net of the mirror's active locks
+ *   venue vs fills:    each venue's position vs the signed sum of our recorded fills
+ *
+ * Any mismatch is saved with the run, opens a hard risk event and pauses new locks. The event
+ * stays open until a person reviews it (the risk monitor does not close it).
+ */
+import { randomUUID } from "node:crypto";
+import type { Clock, FxVenue } from "@certa/adapters";
+import type { Pair } from "@certa/types";
+import { netExposure, type LockSide, type LockStatus, type LockView } from "./exposure.js";
+import { RECONCILIATION_RULE, type RiskActions } from "./risk-monitor.js";
+import type {
+  HedgeStore,
+  Mismatch,
+  ReconciliationRecord,
+  ReconciliationStore,
+  RiskEventStore,
+} from "./stores.js";
+
+/** A lock as the chain stores it. */
+export interface ChainLock {
+  key: string;
+  pair: Pair;
+  side: LockSide;
+  status: LockStatus;
+  usdcNotional: bigint;
+  eurcAmount: bigint;
+}
+
+export interface ChainState {
+  /** Every lock the chain knows about. */
+  locks(): Promise<ChainLock[]>;
+  netExposure(pair: Pair): Promise<bigint>;
+}
+
+/** The database's copy of every lock (all statuses). */
+export interface LockMirror {
+  all(): Promise<LockView[]>;
+}
+
+export interface ReconcilerDeps {
+  chain: ChainState;
+  mirror: LockMirror;
+  venues: readonly FxVenue[];
+  hedges: HedgeStore;
+  events: RiskEventStore;
+  runs: ReconciliationStore;
+  actions: Pick<RiskActions, "alert" | "pause">;
+  clock: Clock;
+  pairs: readonly Pair[];
+}
+
+const FIELDS = ["pair", "side", "status", "usdcNotional", "eurcAmount"] as const;
+
+export function compareLocks(chain: readonly ChainLock[], db: readonly LockView[]): Mismatch[] {
+  const out: Mismatch[] = [];
+  const byKey = new Map(db.map((l) => [l.key, l]));
+  for (const c of chain) {
+    const d = byKey.get(c.key);
+    byKey.delete(c.key);
+    if (d === undefined) {
+      out.push({
+        kind: "chain_vs_db",
+        subject: c.key,
+        field: "lock",
+        expected: "present",
+        actual: "missing in database",
+      });
+      continue;
+    }
+    for (const f of FIELDS) {
+      if (String(c[f]) !== String(d[f])) {
+        out.push({
+          kind: "chain_vs_db",
+          subject: c.key,
+          field: f,
+          expected: String(c[f]),
+          actual: String(d[f]),
+        });
+      }
+    }
+  }
+  for (const key of byKey.keys()) {
+    out.push({
+      kind: "chain_vs_db",
+      subject: key,
+      field: "lock",
+      expected: "missing",
+      actual: "present in database only",
+    });
+  }
+  return out;
+}
+
+export class Reconciler {
+  constructor(private readonly d: ReconcilerDeps) {}
+
+  async run(): Promise<ReconciliationRecord> {
+    const startedAt = this.d.clock.now();
+    const [chainLocks, dbLocks] = await Promise.all([this.d.chain.locks(), this.d.mirror.all()]);
+    const mismatches = compareLocks(chainLocks, dbLocks);
+
+    for (const pair of this.d.pairs) {
+      const onchain = await this.d.chain.netExposure(pair);
+      const mirrored = netExposure(dbLocks, pair);
+      if (onchain !== mirrored) {
+        mismatches.push({
+          kind: "exposure",
+          subject: pair,
+          field: "netExposure",
+          expected: onchain.toString(),
+          actual: mirrored.toString(),
+        });
+      }
+    }
+
+    for (const v of this.d.venues) {
+      for (const pair of this.d.pairs) {
+        // An unreachable venue throws: a run that cannot see a venue has not reconciled it.
+        const actual = (await v.getPosition(pair)).sizeMinor;
+        const recorded = await this.d.hedges.recordedPosition(v.name, pair);
+        if (actual !== recorded) {
+          mismatches.push({
+            kind: "venue_vs_fills",
+            subject: `${v.name} ${pair}`,
+            field: "position",
+            expected: recorded.toString(),
+            actual: actual.toString(),
+          });
+        }
+      }
+    }
+
+    const id = randomUUID();
+    let riskEventId: string | null = null;
+    if (mismatches.length > 0) {
+      const event = await this.d.events.open({
+        rule: RECONCILIATION_RULE,
+        subject: id,
+        severity: "hard",
+        value: `${mismatches.length} mismatch${mismatches.length === 1 ? "" : "es"}`,
+        threshold: "none",
+        action: "pause, page; review required",
+        openedAt: this.d.clock.now(),
+        details: { mismatches: mismatches.slice(0, 50) },
+      });
+      riskEventId = event.id;
+      let pauseError: unknown = null;
+      try {
+        await this.d.actions.pause(`reconciliation run ${id}: ${event.value}`);
+      } catch (err) {
+        pauseError = err;
+      }
+      await this.d.actions.alert(event, { page: true });
+      if (pauseError !== null) {
+        await this.#save(id, startedAt, chainLocks.length, mismatches, riskEventId);
+        throw pauseError;
+      }
+    }
+    return this.#save(id, startedAt, chainLocks.length, mismatches, riskEventId);
+  }
+
+  async #save(
+    id: string,
+    startedAt: Date,
+    locks: number,
+    mismatches: Mismatch[],
+    riskEventId: string | null,
+  ) {
+    const rec: ReconciliationRecord = {
+      id,
+      startedAt,
+      finishedAt: this.d.clock.now(),
+      ok: mismatches.length === 0,
+      checked: { locks, pairs: this.d.pairs.length, venues: this.d.venues.length },
+      mismatches,
+      riskEventId,
+    };
+    await this.d.runs.save(rec);
+    return rec;
+  }
+}

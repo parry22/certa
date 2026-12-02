@@ -117,4 +117,18 @@ contract OracleAdapterTest is Base {
         assertEq(answer, 91_800_000);
         assertEq(updatedAt, block.timestamp);
     }
+
+    // ---------------------------------------------------------------- v1.2 review fix 3
+
+    /// @dev The event carries every field of both sources, so an indexer can mirror them.
+    function test_setPairOracle_emitsFullSources() public {
+        OracleAdapter.Source memory a =
+            OracleAdapter.Source(IAggregatorV3(address(feedA)), true, 1800);
+        OracleAdapter.Source memory b =
+            OracleAdapter.Source(IAggregatorV3(address(feedB)), false, 3600);
+        vm.expectEmit(address(oracle));
+        emit OracleAdapter.PairOracleSet(PAIR, a, b, 20);
+        vm.prank(admin);
+        oracle.setPairOracle(PAIR, a, b, 20);
+    }
 }

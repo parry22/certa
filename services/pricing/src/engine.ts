@@ -97,14 +97,25 @@ export function toModelParams(p: ModelParams, feeBps: number): PricingParams {
 /** Both sources fresh and in agreement, or no quote. Returns the mid of the two. */
 async function readSpot(d: EngineDeps, pair: (typeof PAIRS)[number]) {
   const { maxFeedStalenessSeconds, maxFeedDeviationBps } = d.config.pricing;
+  if (d.priceFeeds.length < 2) {
+    // The brief's rule needs two independent sources; one source cannot be cross-checked.
+    throw new Refusal(
+      "STALE_PRICE",
+      "Two price sources are needed to quote and fewer are configured, so no quote can be given.",
+      503,
+    );
+  }
   const now = d.clock.now().getTime();
   const quotes = await Promise.all(d.priceFeeds.map((f) => f.getPrice(pair)));
   for (const q of quotes) {
     const age = (now - q.updatedAt.getTime()) / 1000;
-    if (age > maxFeedStalenessSeconds) {
+    // A price from the future (beyond a few seconds of clock skew) is as unusable as a stale one.
+    if (age > maxFeedStalenessSeconds || age < -MAX_CLOCK_SKEW_SECONDS || q.rate.scaled <= 0n) {
       throw new Refusal(
         "STALE_PRICE",
-        `The ${q.source} price is ${Math.round(age)} seconds old, more than the ${maxFeedStalenessSeconds}-second limit, so no quote can be given right now.`,
+        q.rate.scaled <= 0n || age < 0
+          ? `The ${q.source} price is not usable right now, so no quote can be given.`
+          : `The ${q.source} price is ${Math.round(age)} seconds old, more than the ${maxFeedStalenessSeconds}-second limit, so no quote can be given right now.`,
         503,
         { source: q.source, ageSeconds: Math.round(age) },
       );
@@ -129,6 +140,9 @@ async function readSpot(d: EngineDeps, pair: (typeof PAIRS)[number]) {
   return { spot, sources: quotes };
 }
 
+/** Tolerance for a price source whose timestamp is slightly ahead of our clock. */
+const MAX_CLOCK_SKEW_SECONDS = 5;
+
 export function hashKey(apiKey: string): string {
   return createHash("sha256").update(apiKey).digest("hex");
 }
@@ -151,16 +165,31 @@ export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) 
     );
   }
 
+  // LockManager measures the tenor from the block that creates the lock, which can be as
+  // late as the quote's expiry. So the shortest tenor is checked from the expiry and the
+  // longest from now: a quote for tenorSeconds matures tenorSeconds after its expiry
+  // (capped at the longest tenor), and the price covers the whole time to maturity.
   const nowS = Math.floor(nowMs / 1000);
-  const tenor = req.tenorSeconds ?? (req.maturity ?? 0) - nowS;
   const { minTenorSeconds, maxTenorSeconds, quoteTtlSeconds } = d.config.pricing;
-  if (tenor < minTenorSeconds || tenor > maxTenorSeconds) {
+  const expiryS = nowS + quoteTtlSeconds;
+  const maturityS =
+    req.tenorSeconds !== undefined
+      ? Math.min(expiryS + req.tenorSeconds, nowS + maxTenorSeconds)
+      : (req.maturity ?? 0);
+  const requested = req.tenorSeconds ?? maturityS - nowS;
+  if (
+    requested < minTenorSeconds ||
+    requested > maxTenorSeconds ||
+    maturityS - expiryS < minTenorSeconds ||
+    maturityS - nowS > maxTenorSeconds
+  ) {
     throw new Refusal(
       "TENOR_OUT_OF_RANGE",
-      `Locks run from ${minTenorSeconds / 3600} hour to ${maxTenorSeconds / 86400} days ahead.`,
+      `Locks run from ${minTenorSeconds / 3600} hour to ${maxTenorSeconds / 86400} days ahead, counted from when the quote expires.`,
       400,
     );
   }
+  const tenor = maturityS - nowS;
   const spreadPercent = req.spreadPercent ? parseWad(req.spreadPercent) : 0n;
   if (spreadPercent > 5n * WAD) {
     throw new Refusal(
@@ -187,10 +216,27 @@ export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) 
   const customer = getAddress(req.customer) as Address;
 
   const reserve = div(notional * BigInt(d.config.risk.poolReserveBps), 10_000n, "floor");
+  if (reserve === 0n) {
+    // LockManager reverts ReserveTooSmall: the pool must reserve at least one minor unit.
+    throw new Refusal("INVALID_REQUEST", "This amount is too small to lock.", 400);
+  }
   const limit = await d.risk.check({ customer, pairId, side, usdcNotional: notional, reserve });
   if (limit) throw new Refusal("LIMIT_EXCEEDED", limit.message, 422, { limit: limit.limit });
 
-  const [depth, net] = await Promise.all([d.venue.getDepth(req.pair), d.risk.netExposure(pairId)]);
+  const [depth, net, fundingRate] = await Promise.all([
+    d.venue.getDepth(req.pair),
+    d.risk.netExposure(pairId),
+    d.venue.getFundingRate(req.pair),
+  ]);
+  // Funding on the hedge (Phase 3: from the venue, replacing the configured figure). The hedge
+  // of a sell_base lock is short USDC and receives funding when longs pay (rate > 0); a
+  // buy_base hedge is long and pays it. Only a cost is charged: funding can turn over a
+  // lock's life, so a credit today is not passed on as a lower price.
+  const fundingCostBps = req.side === "sell_base" ? -fundingRate : fundingRate;
+  const modelParams = {
+    ...toModelParams(params, feeBps),
+    fundingPerYear: fundingCostBps > 0 ? bps(String(fundingCostBps)) : 0n,
+  };
   const depthMinor = depth.bid.minor < depth.ask.minor ? depth.bid.minor : depth.ask.minor;
   let out;
   try {
@@ -202,7 +248,7 @@ export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) 
         markupPercent: spreadPercent,
       },
       { spot, volatility: parseWad(params.model.volatility), depthMinor, netExposureMinor: net },
-      toModelParams(params, feeBps),
+      modelParams,
     );
   } catch (e) {
     if (e instanceof PricingError && e.code === "INSUFFICIENT_LIQUIDITY") {
@@ -227,8 +273,8 @@ export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) 
     fee: out.feeMinor,
     partnerMarkup: out.markupMinor,
     deposit: out.depositMinor,
-    maturity: BigInt(nowS + tenor),
-    expiry: BigInt(nowS + quoteTtlSeconds),
+    maturity: BigInt(maturityS),
+    expiry: BigInt(expiryS),
     nonce: BigInt(`0x${randomBytes(32).toString("hex")}`),
     partnerId: (req.partnerId ?? `0x${"0".repeat(64)}`) as Hex,
   };

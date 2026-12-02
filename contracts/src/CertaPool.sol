@@ -22,6 +22,10 @@ import {Roles} from "./libraries/Roles.sol";
 ///      A claim pays the lower of the shares' value at request and at claim: queued shares
 ///      take losses but earn nothing, so queuing early to skip the notice gains nothing.
 ///      Claims may not push utilisation above the RiskManager cap; partial claims are allowed.
+///      v1.2: HedgeVault (through the IHedgePool hooks) may send USDC to venues as hedge margin. That USDC still counts in
+///      `totalAssets` (as `hedgeOutstanding`) until it is returned or written off as a loss,
+///      but it cannot be claimed or drawn again: claims and draws only take USDC held here
+///      and not reserved (`liquidFreeAssets`).
 interface IPullPayerClaim {
     function claim(address token) external;
 }
@@ -52,6 +56,10 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
     /// @notice Source of the utilisation cap applied to claims. Unset: claims are limited
     ///         only by free assets.
     IRiskManager public riskManager;
+    /// @notice The only contract that may send USDC out as hedge margin (v1.2). Unset: none.
+    address public hedgeVault;
+    /// @notice USDC sent to venues as hedge margin and not yet returned or written off.
+    uint256 public hedgeOutstanding;
 
     event Reserved(uint256 indexed lockId, uint256 amount, uint256 reservedAssets);
     event ReserveReleased(uint256 indexed lockId, uint256 amount, uint256 reservedAssets);
@@ -69,6 +77,10 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
     event WithdrawalNoticeSet(uint64 notice);
     event RiskManagerSet(address riskManager);
     event DeferredCollected(address indexed from, uint256 amount);
+    event HedgeVaultSet(address hedgeVault);
+    event HedgeFunded(address indexed to, uint256 amount, uint256 hedgeOutstanding);
+    event HedgeReturned(uint256 amount, uint256 principal, uint256 hedgeOutstanding);
+    event HedgeWrittenOff(uint256 amount, uint256 hedgeOutstanding);
 
     error ReserveExceedsAssets(uint256 requested, uint256 available);
     error ReserveExists(uint256 lockId);
@@ -83,6 +95,10 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
     error InvalidNotice();
     error ClaimExceedsRequest(uint256 shares, uint256 requested);
     error UtilisationCapReached(uint256 assets, uint256 claimable);
+    error NotHedgeVault();
+    error HedgeOutstanding(uint256 amount);
+    error InsufficientLiquidity(uint256 amount, uint256 liquidFree);
+    error LossExceedsOutstanding(uint256 amount, uint256 hedgeOutstanding);
 
     constructor(IERC20 usdc, address admin, uint64 notice)
         ERC20("Certa Pool USDC", "cpUSDC")
@@ -113,8 +129,15 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
         emit ReserveReleased(lockId, amount, reservedAssets);
     }
 
+    /// @notice USDC held here plus hedge margin out at venues.
     function totalAssets() public view override(ERC4626, ICertaPool) returns (uint256) {
-        return super.totalAssets();
+        return super.totalAssets() + hedgeOutstanding;
+    }
+
+    /// @notice USDC held here that no lock reserves: what claims and hedge draws may take.
+    function liquidFreeAssets() public view returns (uint256) {
+        uint256 held = IERC20(asset()).balanceOf(address(this));
+        return held > reservedAssets ? held - reservedAssets : 0;
     }
 
     /// @notice Assets not backing any lock.
@@ -144,11 +167,26 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
         emit WithdrawalRequested(requestId, msg.sender, receiver, shares, claimableAt);
     }
 
+    /// @notice Cancel a request. If the shares have gained value while queued, returns only
+    ///         enough of them to be worth the value at request and burns the rest, so the
+    ///         gain goes to the LPs who stayed (v1.2). Otherwise returns every share.
     function cancelWithdrawal(uint256 requestId) external {
         WithdrawalRequest storage r = _ownedOpenRequest(requestId);
+        uint256 shares = r.shares;
+        uint256 v = r.assetsAtRequest;
+        uint256 back = shares;
+        if (previewRedeem(shares) > v) {
+            // Return b shares worth v once the other s - b are burned:
+            //   b * A / (S - (s - b)) = v  =>  b = v * (S - s) / (A - v),
+            // with A and S as ERC-4626 counts them (virtual offset included). A > v here.
+            uint256 a = totalAssets() + 1;
+            uint256 others = totalSupply() + 10 ** _decimalsOffset() - shares;
+            back = Math.mulDiv(v, others, a - v);
+        }
         r.open = false;
-        queuedShares -= r.shares;
-        _transfer(address(this), r.owner, r.shares);
+        queuedShares -= shares;
+        if (back < shares) _burn(address(this), shares - back);
+        _transfer(address(this), r.owner, back);
         emit WithdrawalCancelled(requestId);
     }
 
@@ -162,7 +200,8 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
 
         uint256 cap = Math.mulDiv(r.assetsAtRequest, shares, r.shares);
         assets = Math.min(previewRedeem(shares), cap);
-        uint256 free = freeAssets();
+        // Only USDC held here and not reserved can leave (none of the hedge margin at venues).
+        uint256 free = liquidFreeAssets();
         if (assets > free) revert InsufficientFreeAssets(assets, free);
         uint256 limit = claimableUnderCap();
         if (assets > limit) revert UtilisationCapReached(assets, limit);
@@ -194,6 +233,43 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
         uint256 before = IERC20(asset()).balanceOf(address(this));
         from.claim(asset());
         emit DeferredCollected(address(from), IERC20(asset()).balanceOf(address(this)) - before);
+    }
+
+    // ---------------------------------------------------------------- hedge margin (v1.2)
+
+    /// @notice Send `amount` to a venue as hedge margin. HedgeVault checks the role, venue and
+    ///         caps; the pool checks that the USDC is here and not reserved.
+    function sendToHedge(address to, uint256 amount) external onlyHedgeVault {
+        uint256 free = liquidFreeAssets();
+        if (amount > free) revert InsufficientLiquidity(amount, free);
+        hedgeOutstanding += amount;
+        IERC20(asset()).safeTransfer(to, amount);
+        emit HedgeFunded(to, amount, hedgeOutstanding);
+    }
+
+    /// @notice HedgeVault has just paid `amount` in. Up to what is outstanding it is margin
+    ///         coming home; anything above is hedge profit (it raises the share price).
+    function hedgeReturned(uint256 amount) external onlyHedgeVault returns (uint256 principal) {
+        principal = Math.min(amount, hedgeOutstanding);
+        hedgeOutstanding -= principal;
+        emit HedgeReturned(amount, principal, hedgeOutstanding);
+    }
+
+    /// @notice A realised hedge loss: `amount` of the outstanding margin will not come back.
+    function writeOffHedge(uint256 amount) external onlyHedgeVault {
+        if (amount > hedgeOutstanding) revert LossExceedsOutstanding(amount, hedgeOutstanding);
+        hedgeOutstanding -= amount;
+        emit HedgeWrittenOff(amount, hedgeOutstanding);
+    }
+
+    /// @notice Set (or, with address(0), remove) the HedgeVault. Only with nothing
+    ///         outstanding, so margin at venues is never orphaned.
+    // address(0) is allowed on purpose: it switches hedge draws off.
+    // forge-lint: disable-next-line(missing-zero-check)
+    function setHedgeVault(address vault) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (hedgeOutstanding != 0) revert HedgeOutstanding(hedgeOutstanding);
+        hedgeVault = vault;
+        emit HedgeVaultSet(vault);
     }
 
     function setRiskManager(IRiskManager riskManager_) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -229,6 +305,16 @@ contract CertaPool is ICertaPool, ERC4626, AccessControl {
     }
 
     // ---------------------------------------------------------------- internal
+
+    modifier onlyHedgeVault() {
+        _onlyHedgeVault();
+        _;
+    }
+
+    function _onlyHedgeVault() internal view {
+        // msg.sender is never address(0), so an unset vault matches no caller.
+        if (msg.sender != hedgeVault) revert NotHedgeVault();
+    }
 
     function _ownedOpenRequest(uint256 requestId)
         internal

@@ -33,30 +33,30 @@ model AuditLog {
 /// Every signed quote, with every pricing component, so pricing can be audited later.
 /// Immutable once written.
 model Quote {
-  id             String   @id @db.Uuid
-  apiKeyHash     String   @map("api_key_hash")
-  pair           String
-  side           String
-  customer       String
-  receiver       String
-  usdcNotional   Decimal  @map("usdc_notional") @db.Decimal(78, 0)
-  deliverAmount  Decimal  @map("deliver_amount") @db.Decimal(78, 0)
-  receiveAmount  Decimal  @map("receive_amount") @db.Decimal(78, 0)
+  id            String   @id @db.Uuid
+  apiKeyHash    String   @map("api_key_hash")
+  pair          String
+  side          String
+  customer      String
+  receiver      String
+  usdcNotional  Decimal  @map("usdc_notional") @db.Decimal(78, 0)
+  deliverAmount Decimal  @map("deliver_amount") @db.Decimal(78, 0)
+  receiveAmount Decimal  @map("receive_amount") @db.Decimal(78, 0)
   /// Quote per base, 18 decimals, as an integer.
-  rate           Decimal  @db.Decimal(78, 0)
-  fee            Decimal  @db.Decimal(78, 0)
-  partnerMarkup  Decimal  @map("partner_markup") @db.Decimal(78, 0)
-  deposit        Decimal  @db.Decimal(78, 0)
-  maturity       DateTime @db.Timestamptz(3)
-  expiry         DateTime @db.Timestamptz(3)
-  nonce          Decimal  @db.Decimal(78, 0)
-  partnerId      String   @map("partner_id")
+  rate          Decimal  @db.Decimal(78, 0)
+  fee           Decimal  @db.Decimal(78, 0)
+  partnerMarkup Decimal  @map("partner_markup") @db.Decimal(78, 0)
+  deposit       Decimal  @db.Decimal(78, 0)
+  maturity      DateTime @db.Timestamptz(3)
+  expiry        DateTime @db.Timestamptz(3)
+  nonce         Decimal  @db.Decimal(78, 0)
+  partnerId     String   @map("partner_id")
   /// Spot, forward, hedge cost, buffer, inputs and the parameter version used.
-  components     Json
-  paramsVersion  Int      @map("params_version")
-  digest         String
-  signature      String
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  components    Json
+  paramsVersion Int      @map("params_version")
+  digest        String
+  signature     String
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([customer])
   @@index([createdAt])
@@ -73,4 +73,215 @@ model PricingParamVersion {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@map("pricing_param_version")
+}
+
+// ---------------------------------------------------------------- Phase 3: hedging and risk
+
+/// Every contract log the indexer has read, exactly once. Append-only.
+model ChainEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  chainId     Int      @map("chain_id")
+  blockNumber BigInt   @map("block_number")
+  txHash      String   @map("tx_hash")
+  logIndex    Int      @map("log_index")
+  contract    String
+  name        String
+  /// Decoded arguments; integers as decimal strings.
+  args        Json
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([chainId, txHash, logIndex])
+  @@index([chainId, blockNumber])
+  @@map("chain_event")
+}
+
+/// Where the indexer has read up to, per chain and stream.
+model IndexerCursor {
+  id          String   @id
+  chainId     Int      @map("chain_id")
+  blockNumber BigInt   @map("block_number")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("indexer_cursor")
+}
+
+/// Mirror of LockManager locks, written only by the indexer. Contracts are the source of truth.
+model Lock {
+  id            String    @id @default(uuid()) @db.Uuid
+  chainId       Int       @map("chain_id")
+  onchainId     Decimal   @map("onchain_id") @db.Decimal(78, 0)
+  customer      String
+  receiver      String
+  pair          String
+  side          String
+  /// active | settled | cancelled | defaulted
+  status        String
+  usdcNotional  Decimal   @map("usdc_notional") @db.Decimal(78, 0)
+  deliverAmount Decimal   @map("deliver_amount") @db.Decimal(78, 0)
+  receiveAmount Decimal   @map("receive_amount") @db.Decimal(78, 0)
+  rate          Decimal   @db.Decimal(78, 0)
+  deposit       Decimal   @db.Decimal(78, 0)
+  reserve       Decimal   @db.Decimal(78, 0)
+  fee           Decimal   @db.Decimal(78, 0)
+  partnerMarkup Decimal   @map("partner_markup") @db.Decimal(78, 0)
+  partnerId     String    @map("partner_id")
+  openedAt      DateTime  @map("opened_at") @db.Timestamptz(3)
+  maturity      DateTime  @db.Timestamptz(3)
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
+  createTx      String    @map("create_tx")
+  closeTx       String?   @map("close_tx")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([chainId, onchainId])
+  @@index([status, pair])
+  @@map("lock")
+}
+
+/// One order sent to a venue by the hedger.
+model HedgeOrder {
+  id           String   @id @default(uuid()) @db.Uuid
+  venue        String
+  venueOrderId String?  @map("venue_order_id")
+  pair         String
+  /// buy | sell (of the base asset, USDC)
+  side         String
+  size         Decimal  @db.Decimal(78, 0)
+  limitRate    Decimal? @map("limit_rate") @db.Decimal(78, 0)
+  filled       Decimal  @db.Decimal(78, 0)
+  avgRate      Decimal? @map("avg_rate") @db.Decimal(78, 0)
+  fee          Decimal  @db.Decimal(78, 0)
+  /// placed | filled | cancelled | failed
+  status       String
+  /// Why it was placed: target, position and gap at the time.
+  reason       Json
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([venue, pair, createdAt])
+  @@map("hedge_order")
+}
+
+/// Every fill. Append-only.
+model HedgeFill {
+  id        String   @id @default(uuid()) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  venue     String
+  pair      String
+  side      String
+  size      Decimal  @db.Decimal(78, 0)
+  rate      Decimal  @db.Decimal(78, 0)
+  fee       Decimal  @db.Decimal(78, 0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([venue, pair])
+  @@map("hedge_fill")
+}
+
+/// Venue position and account snapshot, about once a minute. Append-only.
+model HedgePosition {
+  id          String   @id @default(uuid()) @db.Uuid
+  venue       String
+  pair        String
+  /// Signed, base minor units: positive = long USDC.
+  sizeMinor   Decimal  @map("size_minor") @db.Decimal(78, 0)
+  entryRate   Decimal? @map("entry_rate") @db.Decimal(78, 0)
+  margin      Decimal  @db.Decimal(78, 0)
+  equity      Decimal  @db.Decimal(78, 0)
+  fundingPaid Decimal  @map("funding_paid") @db.Decimal(78, 0)
+  takenAt     DateTime @map("taken_at") @db.Timestamptz(3)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([venue, pair, takenAt])
+  @@map("hedge_position")
+}
+
+/// Funding paid (negative) or received (positive) on a venue position. Append-only.
+model FundingPayment {
+  id        String   @id @default(uuid()) @db.Uuid
+  venue     String
+  pair      String
+  amount    Decimal  @db.Decimal(78, 0)
+  paidAt    DateTime @map("paid_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([venue, paidAt])
+  @@map("funding_payment")
+}
+
+/// Margin moved between the hedge wallet and a venue. Append-only.
+model MarginTransfer {
+  id        String   @id @default(uuid()) @db.Uuid
+  venue     String
+  /// to_venue | from_venue
+  direction String
+  amount    Decimal  @db.Decimal(78, 0)
+  /// done | failed
+  status    String
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([venue, createdAt])
+  @@map("margin_transfer")
+}
+
+/// P&L per lock per day. Append-only; one row per (day, lock, type).
+model LedgerEntry {
+  id        String   @id @default(uuid()) @db.Uuid
+  day       DateTime @db.Date
+  /// "<chainId>:<onchainId>"
+  lockKey   String   @map("lock_key")
+  /// fee | hedge_result | funding | venue_fee | yield
+  type      String
+  /// Signed USDC minor units: positive = earned by the book.
+  amount    Decimal  @db.Decimal(78, 0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([day, lockKey, type])
+  @@index([lockKey])
+  @@map("ledger_entry")
+}
+
+/// A risk rule breach and what was done about it.
+model RiskEvent {
+  id         String    @id @default(uuid()) @db.Uuid
+  rule       String
+  /// What the rule is about: a pair, a venue, a feed, the pool, or a reconciliation run id.
+  subject    String
+  severity   String
+  value      String
+  threshold  String
+  action     String
+  /// open | resolved
+  status     String
+  details    Json?
+  openedAt   DateTime  @map("opened_at") @db.Timestamptz(3)
+  resolvedAt DateTime? @map("resolved_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, rule, subject])
+  @@map("risk_event")
+}
+
+/// One reconciliation of chain vs database vs venues.
+model ReconciliationRun {
+  id           String    @id @default(uuid()) @db.Uuid
+  startedAt    DateTime  @map("started_at") @db.Timestamptz(3)
+  finishedAt   DateTime  @map("finished_at") @db.Timestamptz(3)
+  ok           Boolean
+  /// How much was compared: locks, pairs, venues.
+  checked      Json
+  mismatches   Json
+  /// The hard risk event a mismatch opened, if any.
+  riskEventId  String?   @map("risk_event_id") @db.Uuid
+  reviewedBy   String?   @map("reviewed_by")
+  reviewReason String?   @map("review_reason")
+  reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([ok, reviewedAt])
+  @@map("reconciliation_run")
 }

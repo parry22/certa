@@ -11,6 +11,7 @@
     "deploy:testnet": "sh ./scripts/deploy-testnet.sh",
     "e2e:create": "sh ./scripts/e2e.sh create",
     "e2e:settle": "sh ./scripts/e2e.sh settle",
+    "e2e:hedge": "sh ./scripts/e2e.sh hedge",
     "coverage": "arc-forge coverage --no-match-coverage '(test|script)/' --report summary && arc-forge build --force >/dev/null"
   }
 }

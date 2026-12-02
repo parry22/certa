@@ -18,6 +18,8 @@ library Roles {
     bytes32 internal constant TREASURY = keccak256("certa.role.TREASURY");
     /// @notice Pushes prices into a PushedPriceFeed.
     bytes32 internal constant FEEDER = keccak256("certa.role.FEEDER");
+    /// @notice Moves pool USDC to allowlisted venues as hedge margin, within HedgeVault's caps.
+    bytes32 internal constant HEDGER = keccak256("certa.role.HEDGER");
     /// @notice Contracts allowed to move escrow, pool reserves and exposure (LockManager, Settlement).
     bytes32 internal constant OPERATOR = keccak256("certa.role.OPERATOR");
 }

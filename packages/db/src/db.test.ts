@@ -30,4 +30,10 @@ describe.skipIf(!url)("database", { timeout: 30_000 }, () => {
     ).rejects.toThrow(/append-only/);
     await expect(db.auditLog.delete({ where: { id: row.id } })).rejects.toThrow(/append-only/);
   });
+
+  it("blocks TRUNCATE on every append-only table", async () => {
+    for (const table of ["audit_log", "quote", "pricing_param_version"]) {
+      await expect(db.$executeRawUnsafe(`TRUNCATE ${table}`), table).rejects.toThrow(/append-only/);
+    }
+  });
 });

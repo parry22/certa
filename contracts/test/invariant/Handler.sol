@@ -7,6 +7,7 @@ import {StdUtils} from "forge-std/StdUtils.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {CertaPool} from "../../src/CertaPool.sol";
 import {FeeRouter} from "../../src/FeeRouter.sol";
+import {HedgeVault} from "../../src/HedgeVault.sol";
 import {LockManager} from "../../src/LockManager.sol";
 import {RiskManager} from "../../src/RiskManager.sol";
 import {Settlement} from "../../src/Settlement.sol";
@@ -59,6 +60,18 @@ contract Handler is CommonBase, StdCheats, StdUtils {
     /// @notice Everything the partner should have received: fee shares plus markups.
     uint256 public ghostPartnerExpected;
     uint256 public ghostPartnerClaims;
+    // v1.2 hedge margin and LP cancels
+    uint256 public ghostDraws;
+    uint256 public ghostDrawOverCap;
+    uint256 public ghostClaimTookHedgeMargin;
+    uint256 public ghostCancels;
+    uint256 public ghostCancelKeptGain;
+    /// @notice USDC that left the system as realised hedge losses.
+    uint256 public ghostHedgeLost;
+
+    HedgeVault internal vault;
+    address internal hedger;
+    address public venue;
 
     FeeRouter internal feeRouter;
     address public partnerPayout;
@@ -111,6 +124,14 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         if (address(feeRouter) != address(0)) return;
         feeRouter = feeRouter_;
         partnerPayout = payout;
+    }
+
+    /// @dev One-shot, like setExtra.
+    function setHedge(HedgeVault vault_, address hedger_, address venue_) external {
+        if (address(vault) != address(0)) return;
+        vault = vault_;
+        hedger = hedger_;
+        venue = venue_;
     }
 
     // ---------------------------------------------------------------- actions
@@ -265,16 +286,78 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         uint256 part = (shares * bound(frac, 1, 100)) / 100;
         if (part == 0) return;
         uint256 cap = (valueAtRequest * part) / shares;
+        uint256 liquid = pool.liquidFreeAssets();
         vm.prank(lp);
         try pool.claim(rid, part) returns (uint256 assets) {
             ghostLpClaims++;
             if (assets > cap) ghostClaimAboveRequestValue++;
+            if (assets > liquid) ghostClaimTookHedgeMargin++;
             if (pool.reservedAssets() * 10_000 > pool.totalAssets() * risk.maxUtilisationBps()) {
                 ghostClaimAboveCap++;
             }
         } catch {
             // over the cap or short of free assets: allowed
         }
+    }
+
+    /// @notice The LP cancels a request; it must never keep a gain earned while queued.
+    function lpCancel(uint256 pick) external {
+        if (openRequests.length == 0) return;
+        uint256 idx = pick % openRequests.length;
+        uint256 rid = openRequests[idx];
+        openRequests[idx] = openRequests[openRequests.length - 1];
+        openRequests.pop();
+        (,,, uint256 valueAtRequest,, bool open) = pool.requests(rid);
+        if (!open) return;
+        uint256 before = pool.balanceOf(lp);
+        vm.prank(lp);
+        pool.cancelWithdrawal(rid);
+        ghostCancels++;
+        // The shares handed back are worth at most the request's value at request time (one
+        // minor unit of rounding). The LP's other shares may rise: here the same LP is also
+        // the one who stayed, and burned shares go to whoever stays.
+        uint256 back = pool.balanceOf(lp) - before;
+        if (pool.previewRedeem(back) > valueAtRequest + 1) ghostCancelKeptGain++;
+    }
+
+    /// @notice HEDGER sends margin to the venue; the vault's caps and the pool's liquidity
+    ///         must hold.
+    function hedgeDraw(uint256 amount) external {
+        uint256 room = vault.drawableNow();
+        if (room == 0) return;
+        amount = bound(amount, 1, room);
+        vm.prank(hedger);
+        vault.draw(venue, amount);
+        ghostDraws++;
+        if (pool.hedgeOutstanding() * BPS > pool.totalAssets() * vault.maxOutstandingBps()) {
+            ghostDrawOverCap++;
+        }
+    }
+
+    /// @notice The venue sends margin back, sometimes with a profit.
+    function hedgeRepay(uint256 frac, uint256 profit) external {
+        uint256 out = pool.hedgeOutstanding();
+        uint256 amount = (out * bound(frac, 0, 100)) / 100 + bound(profit, 0, 5_000 * USDC);
+        if (amount == 0) return;
+        usdc.mint(venue, amount > usdc.balanceOf(venue) ? amount - usdc.balanceOf(venue) : 0);
+        vm.startPrank(venue);
+        usdc.approve(address(vault), amount);
+        vault.repay(amount);
+        vm.stopPrank();
+    }
+
+    /// @notice ADMIN books a realised loss. Bounded by free capital: a loss larger than the
+    ///         unreserved pool is a solvency event, outside what these invariants describe.
+    function hedgeLoss(uint256 frac) external {
+        uint256 out = pool.hedgeOutstanding();
+        uint256 total = pool.totalAssets();
+        uint256 free = total > pool.reservedAssets() ? total - pool.reservedAssets() : 0;
+        uint256 amount = (out * bound(frac, 1, 100)) / 100;
+        if (amount > free) amount = free;
+        if (amount == 0) return;
+        vm.prank(admin);
+        vault.recordLoss(amount, "invariant");
+        ghostHedgeLost += amount;
     }
 
     /// @notice The partner's payout address gets blocked or unblocked by the token issuer.
@@ -350,7 +433,7 @@ contract Handler is CommonBase, StdCheats, StdUtils {
             rate: rate,
             fee: (notional * 30) / 10_000,
             partnerMarkup: mode >= 2 ? (notional * ((markupSeed / 4) % 501)) / BPS : 0,
-            deposit: (notional * 500) / 10_000,
+            deposit: (notional * 500 + 9_999) / 10_000,
             maturity: uint64(block.timestamp + tenor),
             expiry: uint64(block.timestamp + 30),
             nonce: nonce++,

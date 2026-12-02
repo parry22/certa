@@ -11,3 +11,8 @@ allowBuilds:
   esbuild: true
   # Optional native speed-up for BullMQ serialisation; the pure-JS fallback is fine.
   msgpackr-extract: false
+
+# Security floors for transitive dependencies (pnpm audit).
+overrides:
+  # GHSA-37g9-w4hg-h9qr, via viem; pricing uses only the http transport, but keep it patched.
+  ws: ">=8.23.0 <9"

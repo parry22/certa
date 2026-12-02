@@ -28,8 +28,10 @@ contract OracleAdapter is IOracleAdapter, AccessControl {
 
     mapping(bytes32 pairId => PairOracle) internal _pairs;
 
+    /// @dev v1.2: carries both full sources (feed, invert, maxStaleness) so an indexer can
+    ///      mirror the configuration.
     event PairOracleSet(
-        bytes32 indexed pairId, address primary, address secondary, uint16 maxDeviationBps
+        bytes32 indexed pairId, Source primary, Source secondary, uint16 maxDeviationBps
     );
 
     error PairNotConfigured(bytes32 pairId);
@@ -54,7 +56,7 @@ contract OracleAdapter is IOracleAdapter, AccessControl {
                 || maxDeviationBps > 500 || primary.maxStaleness == 0 || secondary.maxStaleness == 0
         ) revert InvalidConfig();
         _pairs[pairId] = PairOracle(primary, secondary, maxDeviationBps);
-        emit PairOracleSet(pairId, address(primary.feed), address(secondary.feed), maxDeviationBps);
+        emit PairOracleSet(pairId, primary, secondary, maxDeviationBps);
     }
 
     function pairOracle(bytes32 pairId) external view returns (PairOracle memory) {

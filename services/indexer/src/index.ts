@@ -1,7 +1,66 @@
 /**
- * indexer worker. Mirrors contract events into the database (Phase 4).
- * Phase 0: skeleton only — consumes its queue, logs jobs and serves /health.
+ * indexer worker. Mirrors LockManager events into Postgres (chain_event, lock) and queues a
+ * hedger run for every pair whose locks changed.
  */
+import { Queue } from "bullmq";
+import { loadConfig } from "@certa/config";
+import { createDb } from "@certa/db";
+import { Indexer, RpcLogSource, publicClient } from "@certa/hedging";
 import { startWorker } from "@certa/runtime";
+import type { Address } from "viem";
 
-await startWorker({ name: "indexer", healthPort: Number(process.env.HEALTH_PORT ?? 4013) });
+const POLL_MS = Number(process.env.INDEXER_POLL_MS ?? 2_000);
+
+const config = loadConfig();
+const lockManager = config.contracts.LockManager as Address | undefined;
+const db = createDb(config.databaseUrl);
+const hedgerQueue = new Queue("hedger", { connection: { url: config.redisUrl } });
+
+const { log, onClose } = await startWorker({
+  name: "indexer",
+  healthPort: Number(process.env.HEALTH_PORT ?? 4013),
+});
+
+if (!lockManager) {
+  log.warn("No LockManager in config (deploy the contracts first); nothing to index.");
+} else {
+  const indexer = new Indexer({
+    db,
+    transact: (fn) => db.$transaction((tx) => fn(tx)),
+    source: new RpcLogSource(publicClient(config.chain.rpcUrl)),
+    chainId: config.chain.id,
+    lockManager,
+    startBlock: BigInt(process.env.INDEXER_START_BLOCK ?? 0),
+    // Arc finalises in one block; one confirmation guards against an RPC node that is behind.
+    confirmations: BigInt(process.env.INDEXER_CONFIRMATIONS ?? (config.env === "local" ? 0 : 1)),
+    batchBlocks: BigInt(process.env.INDEXER_BATCH_BLOCKS ?? 2_000),
+    onLockEvent: async (pair) => {
+      await hedgerQueue.add(
+        "lock-event",
+        { pair },
+        { removeOnComplete: 1_000, removeOnFail: 1_000 },
+      );
+    },
+  });
+  let running = false;
+  const timer = setInterval(() => {
+    if (running) return;
+    running = true;
+    indexer
+      .poll()
+      .then((n) => {
+        if (n > 0) log.info({ logs: n }, "indexed");
+      })
+      .catch((err) => log.error({ err }, "index poll failed"))
+      .finally(() => {
+        running = false;
+      });
+  }, POLL_MS);
+  log.info({ lockManager, chainId: config.chain.id, pollMs: POLL_MS }, "indexing LockManager");
+  onClose(() => clearInterval(timer));
+}
+
+onClose(async () => {
+  await hedgerQueue.close();
+  await db.$disconnect();
+});

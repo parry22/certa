@@ -31,7 +31,7 @@ Testnet USDC and EURC (for deploys and the end-to-end lock): https://faucet.circ
 contracts/   Foundry project (Solidity, tests, deploy scripts)
 services/    api, pricing (Fastify) · hedger, risk, keeper, indexer (BullMQ workers)
 apps/        web, runway, pool, partners, admin, docs (Next.js)
-packages/    money · config · types · adapters · db · runtime · ui · tsconfig · eslint-config
+packages/    money · config · types · adapters · db · runtime · hedging · ui · tsconfig · eslint-config
 docs/        decisions.md: every non-obvious choice and why
 ```
 
@@ -49,7 +49,9 @@ mock, picked by `CERTA_ADAPTER_*=mock|real`; secrets only come from `.env`.
 | `pnpm contracts:deploy:local`                                   | Deploy all contracts to the local chain                                                                     |
 | `pnpm contracts:deploy:testnet`                                 | Deploy and verify all contracts on Arc testnet (needs `DEPLOYER_PRIVATE_KEY`)                               |
 | `pnpm --filter @certa/contracts e2e:create` / `e2e:settle <id>` | One full lock on a live chain: quote, create, then settle after maturity (`NETWORK=local` or `arc_testnet`) |
+| `pnpm --filter @certa/contracts e2e:hedge`                      | v1.2: draw hedge margin through HedgeVault to a stand-in venue and return it (after `e2e:create`)           |
 | `pnpm --filter @certa/contracts coverage`                       | Contract coverage summary                                                                                   |
+| `pnpm --filter @certa/hedging chain:pause-and-settle`           | Phase 3 acceptance on the local chain: the risk monitor pauses, every lock still settles exactly            |
 | `pnpm infra:down`                                               | Stop Postgres and Redis                                                                                     |
 
 ## Environments

@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
 
+# Least privilege: CI only reads the repo (gh attestation verify needs no write scope).
+permissions:
+  contents: read
+  attestations: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
