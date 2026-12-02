@@ -8,6 +8,7 @@ import {OracleAdapter} from "../../src/OracleAdapter.sol";
 import {Roles} from "../../src/libraries/Roles.sol";
 import {CancelQuote, Lock, LockStatus, Quote, Side} from "../../src/libraries/Types.sol";
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 contract LockManagerTest is Base {
     // ---------------------------------------------------------------- create: happy paths
@@ -376,7 +377,7 @@ contract LockManagerTest is Base {
         p.minTenor = 10 minutes;
         vm.prank(admin);
         lm.setParams(p);
-        (uint64 minTenor,,,,,,) = lm.params();
+        (uint64 minTenor,,,,,,,) = lm.params();
         assertEq(minTenor, 10 minutes);
 
         p.minTenor = 0;
@@ -426,6 +427,53 @@ contract LockManagerTest is Base {
         assertEq(l.reserve, notional / 10);
         assertEq(escrow.depositOf(id), q.deposit);
         assertEq(risk.customerExposure(alice), notional);
+    }
+
+    // ---------------------------------------------------------------- EIP-712 quote hash
+
+    /// @dev v1.1 field order: `partnerMarkup` directly after `fee`. The pricing engine and
+    ///      the app sign this exact string.
+    function test_quoteTypehash_v11FieldOrder() public view {
+        assertEq(
+            lm.QUOTE_TYPEHASH(),
+            keccak256(
+                "Quote(address customer,address receiver,bytes32 pairId,uint8 side,uint256 deliverAmount,uint256 receiveAmount,uint256 rate,uint256 fee,uint256 partnerMarkup,uint256 deposit,uint64 maturity,uint64 expiry,uint256 nonce,bytes32 partnerId)"
+            )
+        );
+    }
+
+    /// @dev The split encoding in hashQuote equals the canonical EIP-712 struct hash,
+    ///      keccak256(abi.encode(QUOTE_TYPEHASH, q)), for every quote.
+    function testFuzz_hashQuote_isCanonicalStructHash(
+        address customer,
+        address receiver,
+        bytes32 pairId,
+        bool sell,
+        uint256[6] memory amounts,
+        uint64 maturity,
+        uint64 expiry,
+        bytes32 partnerId
+    ) public view {
+        Quote memory q = Quote({
+            customer: customer,
+            receiver: receiver,
+            pairId: pairId,
+            side: sell ? Side.SELL_BASE : Side.BUY_BASE,
+            deliverAmount: amounts[0],
+            receiveAmount: amounts[1],
+            rate: amounts[2],
+            fee: amounts[3],
+            partnerMarkup: amounts[4],
+            deposit: amounts[5],
+            maturity: maturity,
+            expiry: expiry,
+            nonce: uint256(keccak256(abi.encode(amounts))),
+            partnerId: partnerId
+        });
+        bytes32 structHash = keccak256(abi.encode(lm.QUOTE_TYPEHASH(), q));
+        assertEq(
+            lm.hashQuote(q), MessageHashUtils.toTypedDataHash(lm.domainSeparator(), structHash)
+        );
     }
 
     // ---------------------------------------------------------------- helpers

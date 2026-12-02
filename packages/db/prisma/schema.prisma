@@ -29,3 +29,48 @@ model AuditLog {
   @@index([createdAt])
   @@map("audit_log")
 }
+
+/// Every signed quote, with every pricing component, so pricing can be audited later.
+/// Immutable once written.
+model Quote {
+  id             String   @id @db.Uuid
+  apiKeyHash     String   @map("api_key_hash")
+  pair           String
+  side           String
+  customer       String
+  receiver       String
+  usdcNotional   Decimal  @map("usdc_notional") @db.Decimal(78, 0)
+  deliverAmount  Decimal  @map("deliver_amount") @db.Decimal(78, 0)
+  receiveAmount  Decimal  @map("receive_amount") @db.Decimal(78, 0)
+  /// Quote per base, 18 decimals, as an integer.
+  rate           Decimal  @db.Decimal(78, 0)
+  fee            Decimal  @db.Decimal(78, 0)
+  partnerMarkup  Decimal  @map("partner_markup") @db.Decimal(78, 0)
+  deposit        Decimal  @db.Decimal(78, 0)
+  maturity       DateTime @db.Timestamptz(3)
+  expiry         DateTime @db.Timestamptz(3)
+  nonce          Decimal  @db.Decimal(78, 0)
+  partnerId      String   @map("partner_id")
+  /// Spot, forward, hedge cost, buffer, inputs and the parameter version used.
+  components     Json
+  paramsVersion  Int      @map("params_version")
+  digest         String
+  signature      String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([customer])
+  @@index([createdAt])
+  @@map("quote")
+}
+
+/// Pricing parameters, one immutable row per change (the newest wins). Every change also
+/// writes an audit_log entry in the same transaction.
+model PricingParamVersion {
+  version   Int      @id @default(autoincrement())
+  params    Json
+  actor     String
+  reason    String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("pricing_param_version")
+}

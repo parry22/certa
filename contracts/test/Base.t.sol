@@ -109,7 +109,8 @@ abstract contract Base is Test {
             maxDepositBps: 1000,
             reserveBps: 1000,
             maxFeeBps: 100,
-            maxQuoteDeviationBps: 300
+            maxQuoteDeviationBps: 300,
+            maxMarkupBps: 500
         });
     }
 
@@ -201,6 +202,7 @@ abstract contract Base is Test {
             receiveAmount: side == Side.SELL_BASE ? quoteAmt : usdcNotional,
             rate: rate,
             fee: (usdcNotional * 30) / 10_000,
+            partnerMarkup: 0,
             deposit: (usdcNotional * 500) / 10_000,
             maturity: uint64(block.timestamp) + tenor,
             expiry: uint64(block.timestamp) + 30,

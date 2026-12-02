@@ -20,6 +20,9 @@ enum LockStatus {
 /// @notice A signed, time-limited price for a lock (EIP-712 typed data).
 /// @dev All amounts are token minor units (6 decimals for USDC and EURC on Arc's ERC-20
 ///      interface). `rate` is quote-token per base-token with 18 decimals.
+///      `partnerMarkup` (v1.1) is a USDC amount a partner platform adds for one of its
+///      members, on top of `fee`. It is paid upfront, in full, to the partner named by
+///      `partnerId`; the rate, deposit and settlement amounts do not include it.
 struct Quote {
     address customer;
     address receiver;
@@ -29,6 +32,7 @@ struct Quote {
     uint256 receiveAmount;
     uint256 rate;
     uint256 fee;
+    uint256 partnerMarkup;
     uint256 deposit;
     uint64 maturity;
     uint64 expiry;

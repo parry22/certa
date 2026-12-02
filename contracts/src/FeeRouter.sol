@@ -12,6 +12,8 @@ import {Roles} from "./libraries/Roles.sol";
 /// @notice Splits each lock's USDC fee: `poolShareBps` to the pool (raising its share price),
 ///         the rest to the protocol treasury, with the partner's revenue share carved out of
 ///         the protocol part. v1 default: 50% pool / 50% protocol.
+///         v1.1: a lock may also carry a partner markup, which is paid in full to the
+///         partner's payout address and never split.
 contract FeeRouter is IFeeRouter, AccessControl, PullPayer {
     using SafeERC20 for IERC20;
 
@@ -37,12 +39,19 @@ contract FeeRouter is IFeeRouter, AccessControl, PullPayer {
         uint256 toProtocol,
         uint256 toPartner
     );
+    /// @notice The whole partner markup of a lock went to (or is owed to) `payout`.
+    event MarkupPaid(
+        uint256 indexed lockId, bytes32 indexed partnerId, address payout, uint256 amount
+    );
     event PartnerSet(bytes32 indexed partnerId, address payout, uint16 shareBps, bool active);
     event TreasurySet(address treasury);
     event PoolShareSet(uint16 poolShareBps);
 
     error InvalidConfig();
+    /// @notice Fewer unowed USDC are held than `fee` (fee plus markup) to distribute.
     error FeeNotFunded(uint256 fee, uint256 balance);
+    /// @notice A markup can only be paid to an active partner.
+    error InactivePartner(bytes32 partnerId);
 
     constructor(
         IERC20 usdc_,
@@ -59,19 +68,25 @@ contract FeeRouter is IFeeRouter, AccessControl, PullPayer {
         _setPoolShare(poolShareBps_);
     }
 
-    /// @notice Split a fee the operator has just transferred in.
-    function distribute(uint256 lockId, uint256 fee, bytes32 partnerId)
+    /// @notice Split a fee, and pay a partner markup, that the operator has just transferred
+    ///         in. The fee split does not depend on the markup. The markup goes in full to the
+    ///         partner's payout address (owed to it if the transfer fails).
+    function distribute(uint256 lockId, uint256 fee, bytes32 partnerId, uint256 markup)
         external
         onlyRole(Roles.OPERATOR)
     {
+        uint256 total = fee + markup;
         uint256 balance = usdc.balanceOf(address(this)) - totalClaimable[address(usdc)];
-        if (balance < fee) revert FeeNotFunded(fee, balance);
+        if (balance < total) revert FeeNotFunded(total, balance);
+
+        Partner memory p = partners[partnerId];
+        // setPartner never stores bytes32(0), so `active` implies a real partner.
+        if (markup != 0 && !p.active) revert InactivePartner(partnerId);
 
         uint256 toPool = (fee * poolShareBps) / BPS;
         uint256 toProtocol = fee - toPool;
         uint256 toPartner;
-        Partner memory p = partners[partnerId];
-        if (partnerId != bytes32(0) && p.active) {
+        if (p.active) {
             toPartner = (toProtocol * p.shareBps) / BPS;
             toProtocol -= toPartner;
         }
@@ -79,6 +94,15 @@ contract FeeRouter is IFeeRouter, AccessControl, PullPayer {
         _pay(usdc, treasury, toProtocol);
         _pay(usdc, p.payout, toPartner);
         emit FeeDistributed(lockId, partnerId, fee, toPool, toProtocol, toPartner);
+        if (markup != 0) {
+            _pay(usdc, p.payout, markup);
+            emit MarkupPaid(lockId, partnerId, p.payout, markup);
+        }
+    }
+
+    /// @notice Whether `partnerId` can receive a markup (and a fee share) right now.
+    function isActivePartner(bytes32 partnerId) external view returns (bool) {
+        return partners[partnerId].active;
     }
 
     function setPartner(bytes32 partnerId, address payout, uint16 shareBps, bool active)

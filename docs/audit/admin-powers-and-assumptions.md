@@ -1,7 +1,8 @@
 # Certa contracts: admin powers and assumptions
 
 Written for the smart contract audit (Phase 11). Covers every contract in `contracts/src` as
-of Phase 1. Every power below is enforced on-chain by OpenZeppelin `AccessControl`.
+of v1.1 (2026-12-02: partner markup, intraday and weekend locks). Every power below is
+enforced on-chain by OpenZeppelin `AccessControl`.
 
 ## Roles
 
@@ -24,22 +25,70 @@ FeeRouter. Settlement holds it on CollateralEscrow and LockManager.
 
 ### LockManager
 
-| Function            | Role                  | Power                                                        | Bound on-chain                                                                       |
-| ------------------- | --------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| `setParams`         | ADMIN                 | Min/max tenor, deposit band, reserve %, max fee, oracle band | minTenor > 0; deposit ≤ 100%; reserve 0 < r ≤ 100%; max fee ≤ 10%; oracle band ≤ 20% |
-| `setPair`           | ADMIN                 | Enable/disable a pair, set its quote token                   | Base is always USDC; quote ≠ USDC, ≠ 0                                               |
-| `setKyb`            | COMPLIANCE            | Allow or remove an address from creating locks               | None. Removing an address does not affect its existing locks                         |
-| `grantRole(PRICER)` | ADMIN                 | Who can sign quotes                                          | None. **A compromised PRICER key can sign any quote that passes the bounds below**   |
-| `close`             | OPERATOR (Settlement) | Close an active lock as Settled or Defaulted                 | Only from Active; only those two statuses                                            |
+| Function            | Role                  | Power                                                                            | Bound on-chain                                                                                                                               |
+| ------------------- | --------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `setParams`         | ADMIN                 | Min/max tenor, deposit band, reserve %, max fee, oracle band, max partner markup | minTenor > 0; deposit ≤ 100%; reserve 0 < r ≤ 100%; max fee ≤ 10%; oracle band ≤ 20%; max markup (`maxMarkupBps`) ≤ 5% (500 bps, hard-coded) |
+| `setPair`           | ADMIN                 | Enable/disable a pair, set its quote token                                       | Base is always USDC; quote ≠ USDC, ≠ 0                                                                                                       |
+| `setKyb`            | COMPLIANCE            | Allow or remove an address from creating locks                                   | None. Removing an address does not affect its existing locks                                                                                 |
+| `grantRole(PRICER)` | ADMIN                 | Who can sign quotes                                                              | None. **A compromised PRICER key can sign any quote that passes the bounds below**                                                           |
+| `close`             | OPERATOR (Settlement) | Close an active lock as Settled or Defaulted                                     | Only from Active; only those two statuses                                                                                                    |
 
 What limits a compromised PRICER key on a new lock: KYB allowlist (the caller must be the
-KYB-approved customer); the deposit band, fee cap and oracle band as configured by ADMIN
-(deployed: deposit 5–10%, fee ≤ 1%, rate within 3% of the oracle mid; ADMIN can widen them
-to the hard bounds in the table above: fee ≤ 10%, band ≤ 20%, deposit up to 100%); amounts
-must match the signed rate to within 1 minor unit; a reserve of at least 1 minor unit; all
-RiskManager limits. On a
+KYB-approved customer); the deposit band, fee cap, markup cap and oracle band as configured
+by ADMIN (deployed: deposit 5–10%, fee ≤ 1%, partner markup ≤ 5%, rate within 3% of the
+oracle mid; ADMIN can widen them to the hard bounds in the table above: fee ≤ 10%, band
+≤ 20%, deposit up to 100%; the markup cap cannot go above 5%); a markup is paid only to a
+partner that ADMIN has made active in FeeRouter; amounts must match the signed rate to
+within 1 minor unit; a reserve of at least 1 minor unit; all RiskManager limits. On a
 cancel, the PRICER sets `cost` freely: a malicious cancel quote can only charge the
 customer who chooses to submit it.
+
+#### Partner markup (v1.1)
+
+A partner platform may add a markup to a quote it requests for one of its members. The
+pricing engine signs it into the quote as `partnerMarkup`, a USDC amount (minor units).
+
+- **Bounds, checked in `createLock`:** `partnerMarkup ≤ usdcNotional × maxMarkupBps / 10,000`,
+  else `MarkupTooHigh(markup, max)`. `maxMarkupBps` is a `Params` field (deployed 500 = 5%;
+  `setParams` rejects anything above 500; 0 disables markups). A non-zero markup needs a
+  non-zero `partnerId` that is active in FeeRouter (`isActivePartner`), else
+  `MarkupWithoutPartner()`.
+- **Flow:** in the same transaction as the lock, LockManager pulls `fee + partnerMarkup` from
+  the customer into FeeRouter (plus the deposit into escrow, as before) and calls
+  `distribute(lockId, fee, partnerId, partnerMarkup)`. The fee split is unchanged. The whole
+  markup goes to the partner's payout address through the pull-payment path: if the transfer
+  fails (for example, a blocked address) it is owed to that address in FeeRouter, claimable
+  by it only. FeeRouter emits `MarkupPaid(lockId, partnerId, payout, amount)`.
+- **What it does not change:** the locked rate, the deposit, the reserve, risk exposure and
+  the settlement amounts. The markup is paid once, at creation, and never refunded on
+  cancel or default (like the fee). It is not stored in the `Lock` struct.
+- **Customer approval:** customers approve LockManager for `deposit + fee + partnerMarkup`.
+
+#### Quote struct and EIP-712 typehash (v1.1)
+
+`partnerMarkup` sits directly after `fee`. The signed type string is:
+
+```
+Quote(address customer,address receiver,bytes32 pairId,uint8 side,uint256 deliverAmount,uint256 receiveAmount,uint256 rate,uint256 fee,uint256 partnerMarkup,uint256 deposit,uint64 maturity,uint64 expiry,uint256 nonce,bytes32 partnerId)
+```
+
+`hashQuote` encodes the struct in two halves to stay under the stack limit; a fuzz test
+proves it equals the canonical `keccak256(abi.encode(QUOTE_TYPEHASH, q))` struct hash under
+the `Certa LockManager` / version `1` domain. Quotes signed under the v1 typehash do not
+verify against a v1.1 LockManager (and vice versa).
+
+`LockCreated` gains a flat `uint256 partnerMarkup` argument between `fee` and `quoteNonce`:
+`LockCreated(uint256 indexed lockId, address indexed customer, bytes32 indexed pairId, Lock lock, uint256 fee, uint256 partnerMarkup, uint256 quoteNonce)`.
+The `Lock` tuple is unchanged.
+
+#### Tenors (v1.1)
+
+`minTenor` is a `Params` field, so intraday and weekend locks need no code change. Testnet
+and local deploy with 10 minutes (`MIN_TENOR`); mainnet will use 1 hour (decision 2026-12-02,
+replacing the earlier 7-day mainnet minimum). Nothing else assumes a tenor of a day or more:
+the 48-hour default grace runs from maturity whatever the tenor, Settlement never reads the
+oracle, and the oracle's staleness check applies only when a lock is created. Unit tests
+cover 1-hour and 72-hour locks through settle, cancel and default.
 
 ### Settlement
 
@@ -86,11 +135,17 @@ into the pool.
 
 ### FeeRouter
 
-| Function       | Role  | Power                            | Bound                       |
-| -------------- | ----- | -------------------------------- | --------------------------- |
-| `setPoolShare` | ADMIN | Pool vs protocol split           | ≤ 100%                      |
-| `setTreasury`  | ADMIN | Protocol fee recipient           | ≠ 0                         |
-| `setPartner`   | ADMIN | Partner payout and revenue share | ≤ 100% of the protocol part |
+| Function          | Role                   | Power                                                   | Bound                                                                                                                       |
+| ----------------- | ---------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `setPoolShare`    | ADMIN                  | Pool vs protocol split                                  | ≤ 100%                                                                                                                      |
+| `setTreasury`     | ADMIN                  | Protocol fee recipient                                  | ≠ 0                                                                                                                         |
+| `setPartner`      | ADMIN                  | Partner payout, revenue share, and whether it is active | ≤ 100% of the protocol part; payout ≠ 0 when active. Deactivating a partner stops new markup quotes for it at `createLock`  |
+| `distribute`      | OPERATOR (LockManager) | Split a funded fee; pay a funded markup to the partner  | `fee + markup` must be held and not owed; a non-zero markup needs an active partner (`InactivePartner`), checked again here |
+| `isActivePartner` | View                   | Whether a partner can receive a markup now              | Used by LockManager when it checks a quote                                                                                  |
+
+FeeRouter never keeps USDC: every fee and markup is paid out in the same call, and the only
+USDC it holds is what it owes to recipients whose transfer failed (an invariant test checks
+`balance == totalClaimable`).
 
 ## Not upgradeable
 
@@ -116,15 +171,15 @@ change contract code.
    seized deposits go to the pool. Hedge P&L and venue margin are off-chain (Phase 3).
 7. **Early cancellation cost is never negative.** A customer exiting early at a favourable
    rate gets at most their deposit back.
-8. **Fees are paid up front and not refunded** on cancel or default.
+8. **Fees and partner markups are paid up front and not refunded** on cancel or default.
 9. **Late settlement is allowed** until a keeper declares a default, after maturity plus the
    lock's grace. A defaulted lock cannot be settled.
 10. **Deferred payments.** If a payout or refund transfer fails (for example, a blocked
     address), the amount becomes claimable by that same address only. It is not redirectable,
     so a blocked address cannot use Certa to route funds elsewhere.
 11. **Time.** Maturity, quote expiry, oracle staleness and withdrawal notice use
-    `block.timestamp`. Arc's deterministic finality and these durations (seconds to months)
-    make validator timestamp leeway irrelevant.
+    `block.timestamp`. Arc's deterministic finality and these durations (seconds to months;
+    the shortest lock is 1 hour on mainnet) make validator timestamp leeway irrelevant.
 12. **Oracle sources on testnet are not independent.** Both are PushedPriceFeeds controlled by
     one key. No EUR/USD feed from Chainlink, Pyth (Core) or RedStone was confirmed on Arc
     testnet on 2026-12-01. **An independent on-chain source is required before mainnet.**
@@ -139,6 +194,10 @@ change contract code.
 15. **Deployments are a fixed set.** A new LockManager must come with a new pool and escrow:
     lock IDs restart at 1 and would collide on `reserveOf` and `depositOf`.
 16. **Every lock reserves pool capital.** A lock whose reserve would round to zero is rejected.
+17. **Partner markups are the partner's business with its member.** Certa bounds the
+    markup (≤ 5% of the USDC notional) and pays it to the partner's registered payout
+    address; it does not check how the partner discloses it. The markup is in the signed
+    quote, so the customer sees it before submitting the lock.
 
 ## Known limitations to resolve before mainnet
 
