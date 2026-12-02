@@ -8,3 +8,4 @@ contracts/broadcast/
 **/generated/
 # Written by forge scripts
 contracts/deployments/
+.taste-skill/
