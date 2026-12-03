@@ -17,8 +17,8 @@ export function SiteFooter({ name }: { name: string }) {
             </Link>
 
             <p className="mt-5 max-w-sm text-[15px] leading-relaxed text-[#8c8c8c]">
-              The forward FX layer for stablecoin payments. Rate locks, segregated escrow, and
-              24/7 settlement in one deterministic protocol.
+              The forward FX layer for stablecoin payments. Rate locks, segregated escrow, and 24/7
+              settlement in one deterministic protocol.
             </p>
 
             <div className="mt-6">

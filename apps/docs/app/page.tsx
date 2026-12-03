@@ -190,10 +190,7 @@ export default function DocsHome() {
           ))}
         </section>
 
-        <section
-          id="spread"
-          className="mt-16 grid gap-6 md:grid-cols-2"
-        >
+        <section id="spread" className="mt-16 grid gap-6 md:grid-cols-2">
           <div className="rounded-2xl border border-white/[0.09] bg-[#131313] p-7">
             <h2 className="text-xl font-medium text-white">Client Spread (0–5% Markup)</h2>
             <p className="mt-3 text-sm leading-relaxed text-[#8c8c8c]">

@@ -19,7 +19,7 @@
 /* Chart line-draw animations */
 @keyframes fynDrawLine {
   from {
-    stroke-dashoffset: 420;
+    stroke-dashoffset: 1;
   }
   to {
     stroke-dashoffset: 0;
@@ -48,8 +48,8 @@
 }
 
 .fyn-chart-line {
-  stroke-dasharray: 420;
-  stroke-dashoffset: 420;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
   animation: fynDrawLine 1000ms var(--ease-expo) 220ms forwards;
 }
 

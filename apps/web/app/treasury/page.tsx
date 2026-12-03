@@ -14,8 +14,18 @@ export const metadata: Metadata = {
 };
 
 const TRANCHES = [
-  { item: "Engineering Payroll (EU)", maturity: "15 Jan 2027", amount: "€45,900.00", state: "Locked" },
-  { item: "Cloud & Infrastructure", maturity: "30 Jan 2027", amount: "€18,360.00", state: "Locked" },
+  {
+    item: "Engineering Payroll (EU)",
+    maturity: "15 Jan 2027",
+    amount: "€45,900.00",
+    state: "Locked",
+  },
+  {
+    item: "Cloud & Infrastructure",
+    maturity: "30 Jan 2027",
+    amount: "€18,360.00",
+    state: "Locked",
+  },
   { item: "Q1 Reserve Allocation", maturity: "31 Mar 2027", amount: "€91,800.00", state: "Locked" },
 ];
 
@@ -70,14 +80,19 @@ export default function TreasuryPage() {
                 </div>
                 <div className="mt-4 divide-y divide-white/[0.06] text-[14px]">
                   {TRANCHES.map((t) => (
-                    <div key={t.item} className="flex flex-wrap items-center justify-between gap-4 py-3.5">
+                    <div
+                      key={t.item}
+                      className="flex flex-wrap items-center justify-between gap-4 py-3.5"
+                    >
                       <div>
                         <p className="font-medium text-white">{t.item}</p>
                         <p className="font-mono-ui text-xs text-[#737373]">Matures {t.maturity}</p>
                       </div>
                       <div className="text-right">
                         <p className="font-mono-ui text-white">{t.amount}</p>
-                        <p className="font-mono-ui text-[11px] text-[#8c8c8c] uppercase">{t.state}</p>
+                        <p className="font-mono-ui text-[11px] text-[#8c8c8c] uppercase">
+                          {t.state}
+                        </p>
                       </div>
                     </div>
                   ))}
@@ -109,7 +124,9 @@ export default function TreasuryPage() {
 
             <div className="grid gap-4 sm:grid-cols-2 lg:col-span-7">
               <div className="fyn-card rounded-2xl p-6">
-                <span className="font-mono-ui text-xs text-[#737373] uppercase">01 · Isolation</span>
+                <span className="font-mono-ui text-xs text-[#737373] uppercase">
+                  01 · Isolation
+                </span>
                 <h3 className="mt-3 text-lg font-medium text-white">1:1 Reserve Backing</h3>
                 <p className="mt-2 text-[14px] text-[#8c8c8c]">
                   Pool capital is reserved per lock inside RiskManager before any quote executes.

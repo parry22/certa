@@ -3,8 +3,8 @@ import Link from "next/link";
 import heroMetal from "../public/images/metal-flutes-2.jpg";
 
 const CHART_POINTS =
-  "M 0 68 C 30 66, 55 58, 82 54 C 110 50, 130 57, 158 46 C 185 36, 210 42, 240 31 C 270 21, 295 25, 326 16";
-const CHART_AREA = `${CHART_POINTS} L 326 92 L 0 92 Z`;
+  "M 0 68 C 55 66, 100 58, 150 54 C 202 50, 240 57, 290 46 C 340 36, 386 42, 442 31 C 498 21, 544 25, 600 16";
+const CHART_AREA = `${CHART_POINTS} L 600 92 L 0 92 Z`;
 
 const RECENT_LOCKS = [
   { label: "Payroll lock · 30d", pair: "USDC → EURC", amount: "€45,900.00", status: "Active" },
@@ -91,10 +91,11 @@ export function HeroSection() {
                 </div>
               </div>
 
-              <div className="mt-6">
+              <div className="relative mt-6 h-24 w-full">
                 <svg
-                  viewBox="0 0 326 92"
-                  className="h-24 w-full overflow-visible"
+                  viewBox="0 0 600 92"
+                  preserveAspectRatio="none"
+                  className="h-full w-full overflow-visible"
                   role="img"
                   aria-label="Locked forward payout trajectory"
                 >
@@ -107,14 +108,21 @@ export function HeroSection() {
                   <path d={CHART_AREA} fill="url(#fynArea)" className="fyn-chart-area" />
                   <path
                     d={CHART_POINTS}
+                    pathLength={1}
                     fill="none"
                     stroke="#ffffff"
-                    strokeWidth="1.6"
+                    strokeWidth="1.75"
+                    vectorEffect="non-scaling-stroke"
                     className="fyn-chart-line"
                   />
-                  <circle cx="326" cy="16" r="6" fill="rgba(255,255,255,0.25)" className="fyn-live-pulse" />
-                  <circle cx="326" cy="16" r="2.75" fill="#ffffff" />
                 </svg>
+                <span
+                  className="pointer-events-none absolute top-[17.4%] right-0 flex h-3 w-3 translate-x-1/2 -translate-y-1/2 items-center justify-center"
+                  aria-hidden="true"
+                >
+                  <span className="fyn-live-pulse absolute inline-flex h-full w-full rounded-full bg-white/60" />
+                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+                </span>
               </div>
 
               <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06] pt-2 text-[13px]">

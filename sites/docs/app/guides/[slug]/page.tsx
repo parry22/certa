@@ -294,7 +294,7 @@ export default async function Guide({ params }: { params: Promise<{ slug: string
       <p className="text-sm">
         <Link href="/guides">Guides</Link>
       </p>
-      <h1 className="text-3xl font-semibold tracking-tight">{g.title}</h1>
+      <h1 className="text-4xl font-normal tracking-[-0.035em]">{g.title}</h1>
       {BODY[g.slug]()}
     </article>
   );

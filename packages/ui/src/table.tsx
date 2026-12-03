@@ -25,7 +25,7 @@ export function Table<T>({
   empty = "Nothing here yet.",
 }: TableProps<T>) {
   return (
-    <div className="overflow-x-auto rounded-control border border-line bg-surface">
+    <div className="overflow-x-auto rounded-card border border-line bg-surface">
       <table className="w-full border-collapse text-sm">
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>
@@ -35,7 +35,7 @@ export function Table<T>({
                 key={c.key}
                 scope="col"
                 className={cn(
-                  "px-4 py-3 font-medium text-ink-muted",
+                  "eyebrow px-4 py-3 font-normal",
                   c.numeric ? "text-right" : "text-left",
                 )}
               >

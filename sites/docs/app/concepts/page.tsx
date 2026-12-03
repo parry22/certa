@@ -20,7 +20,7 @@ const SECTIONS = [
 export default function Concepts() {
   return (
     <article className="prose-docs max-w-3xl">
-      <h1 className="text-3xl font-semibold tracking-tight">Concepts</h1>
+      <h1 className="text-4xl font-normal tracking-[-0.035em]">Concepts</h1>
       <nav aria-label="On this page">
         <ul className="!list-none !p-0 flex flex-wrap gap-x-4 text-sm">
           {SECTIONS.map(([id, label]) => (

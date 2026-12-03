@@ -1,14 +1,10 @@
 @import "tailwindcss";
 @import "@certa/ui/styles.css";
 
-body {
-  background: var(--paper);
-  color: var(--ink);
-}
-
 .prose-docs h2 {
-  font-size: 1.25rem;
-  font-weight: 650;
+  font-size: 1.5rem;
+  font-weight: 400;
+  letter-spacing: -0.025em;
   margin: 2.25rem 0 0.75rem;
 }
 .prose-docs h3 {
@@ -35,9 +31,13 @@ body {
   list-style: decimal;
 }
 .prose-docs a {
-  color: var(--color-accent-600);
+  color: var(--ink);
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration-color: rgb(255 255 255 / 0.35);
+  text-underline-offset: 3px;
+}
+.prose-docs a:hover {
+  text-decoration-color: #ffffff;
 }
 .prose-docs code {
   font-family: var(--font-mono);
@@ -70,9 +70,4 @@ pre.code {
   overflow-x: auto;
   font-size: 0.8125rem;
   line-height: 1.55;
-}
-@media (prefers-color-scheme: dark) {
-  .prose-docs a {
-    color: var(--color-accent-500);
-  }
 }

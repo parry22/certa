@@ -20,6 +20,13 @@ describe("docs content", () => {
     expect(s.python).toContain("from certa import");
   });
 
+  it("tells readers to run the TypeScript sample as an ES module (it uses top-level await)", () => {
+    // tsx refuses top-level await in a .ts file outside a "type": "module" package.
+    const s = quickstartSamples();
+    expect(s.typescript).toContain("npx tsx quickstart.mts");
+    expect(s.typescript).not.toMatch(/tsx quickstart\.ts\b/);
+  });
+
   it("parses the changelog", () => {
     expect(changelog()[0]).toMatchObject({ version: "0.1.0", date: "2026-12-03" });
   });

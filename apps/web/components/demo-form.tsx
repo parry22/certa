@@ -3,7 +3,12 @@
 import { useState, type FormEvent } from "react";
 import { LINKS } from "../lib/links";
 
-const PRODUCTS = ["Treasury Hedging", "Weekend Liquidity", "Partner API", "Liquidity Pool"] as const;
+const PRODUCTS = [
+  "Treasury Hedging",
+  "Weekend Liquidity",
+  "Partner API",
+  "Liquidity Pool",
+] as const;
 
 export function DemoForm() {
   const [email, setEmail] = useState("");
@@ -25,11 +30,7 @@ export function DemoForm() {
   }
 
   return (
-    <form
-      onSubmit={submit}
-      className="fyn-card rounded-2xl p-7 sm:p-9"
-      aria-label="Book a demo"
-    >
+    <form onSubmit={submit} className="fyn-card rounded-2xl p-7 sm:p-9" aria-label="Book a demo">
       <h2 className="text-xl font-medium text-white">Request institutional onboarding</h2>
       <p className="mt-1.5 text-[14px] text-[#8c8c8c]">
         {sent

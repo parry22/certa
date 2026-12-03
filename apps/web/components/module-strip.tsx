@@ -220,7 +220,10 @@ const MODULES = [
 
 export function ModuleStrip() {
   return (
-    <section className="border-t border-white/[0.08] bg-[#0a0a0a] py-24" aria-labelledby="mod-title">
+    <section
+      className="border-t border-white/[0.08] bg-[#0a0a0a] py-24"
+      aria-labelledby="mod-title"
+    >
       <div className="fyn-wrap">
         <div className="fyn-reveal max-w-xl">
           <h2 id="mod-title" className="fyn-h2 text-white">

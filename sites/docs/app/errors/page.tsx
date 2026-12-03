@@ -16,7 +16,7 @@ export default function Errors() {
   const errors = errorDocs();
   return (
     <article className="prose-docs max-w-3xl">
-      <h1 className="text-3xl font-semibold tracking-tight">Errors</h1>
+      <h1 className="text-4xl font-normal tracking-[-0.035em]">Errors</h1>
       <p>
         Every error has the same shape: <code>code</code>, <code>message</code>, <code>field</code>{" "}
         (the request field at fault, or null), <code>docsUrl</code> (a link to its entry here),{" "}
@@ -33,8 +33,8 @@ export default function Errors() {
 }`}</code>
       </pre>
       <p>
-        Retry 429 and 5xx with backoff (the SDKs do), reusing the same <code>Idempotency-Key</code>.
-        Do not retry other 4xx unchanged.
+        Retry 429, 5xx and 409 <code>IDEMPOTENCY_KEY_IN_USE</code> with backoff (the SDKs do),
+        reusing the same <code>Idempotency-Key</code>. Do not retry other 4xx unchanged.
       </p>
       <table>
         <thead>

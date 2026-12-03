@@ -48,7 +48,7 @@ export function SignupForm({ apiUrl }: { apiUrl: string }) {
   if (state.kind === "done") {
     return (
       <div className="mt-6 rounded-lg border border-line bg-surface p-5" role="status">
-        <h2 className="font-semibold">Your sandbox key</h2>
+        <h2 className="text-[17px] font-medium">Your sandbox key</h2>
         <p className="mt-1 text-sm text-ink-muted">
           Copy it now: it is shown once. It works only in the sandbox.
         </p>
@@ -106,7 +106,7 @@ export function SignupForm({ apiUrl }: { apiUrl: string }) {
       <button
         type="submit"
         disabled={state.kind === "busy"}
-        className="rounded-control bg-accent-600 px-4 py-2 font-medium text-white hover:bg-accent-700 disabled:opacity-60"
+        className="fyn-pill-light disabled:opacity-60"
       >
         {state.kind === "busy" ? "Creating…" : "Create sandbox key"}
       </button>

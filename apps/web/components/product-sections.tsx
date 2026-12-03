@@ -149,8 +149,9 @@ export function ProductSections({
                 <span className="block text-[#8c8c8c]">on exact maturity dates</span>
               </h2>
               <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[#8c8c8c]">
-                Over the past year, a single $100,000 payment swung by {annualSwing} on spot markets.
-                Price an indicative forward lock below for payroll, supplier bills, or receivables.
+                Over the past year, a single $100,000 payment swung by {annualSwing} on spot
+                markets. Price an indicative forward lock below for payroll, supplier bills, or
+                receivables.
               </p>
             </div>
           </div>
@@ -281,7 +282,10 @@ export function ProductSections({
 
               {/* Conversion CTAs */}
               <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <Link href="/demo" className="fyn-pill-light h-11 w-full justify-center sm:w-auto sm:px-6">
+                <Link
+                  href="/demo"
+                  className="fyn-pill-light h-11 w-full justify-center sm:w-auto sm:px-6"
+                >
                   <span>Lock this rate</span>
                   <span className="fyn-chevron" aria-hidden="true">
                     ›

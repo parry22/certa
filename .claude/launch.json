@@ -12,6 +12,36 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "@certa/docs-site", "dev"],
       "port": 3010
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@certa/web", "dev"],
+      "port": 3000
+    },
+    {
+      "name": "runway",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@certa/runway", "dev"],
+      "port": 3001
+    },
+    {
+      "name": "pool",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@certa/pool", "dev"],
+      "port": 3002
+    },
+    {
+      "name": "partners",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@certa/partners", "dev"],
+      "port": 3003
+    },
+    {
+      "name": "admin",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@certa/admin", "dev"],
+      "port": 3004
     }
   ]
 }

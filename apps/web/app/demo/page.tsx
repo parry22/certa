@@ -6,14 +6,23 @@ import { SiteHeader } from "../../components/site-header";
 
 export const metadata: Metadata = {
   title: "Book a Demo",
-  description: "Schedule onboarding, request API keys, or configure custom institutional lock limits.",
+  description:
+    "Schedule onboarding, request API keys, or configure custom institutional lock limits.",
 };
 
 const STEPS = [
   { code: "01", title: "Onboard", text: "Streamlined KYB verification and on-chain allowlisting." },
-  { code: "02", title: "Configure", text: "Choose dashboard access, Runway schedules, or API keys." },
+  {
+    code: "02",
+    title: "Configure",
+    text: "Choose dashboard access, Runway schedules, or API keys.",
+  },
   { code: "03", title: "Lock", text: "Sign EIP-712 quotes and deposit 5–10% segregated escrow." },
-  { code: "04", title: "Settle", text: "Receive exact EURC payouts 24/7 with zero settlement fees." },
+  {
+    code: "04",
+    title: "Settle",
+    text: "Receive exact EURC payouts 24/7 with zero settlement fees.",
+  },
 ];
 
 export default function DemoPage() {
@@ -33,8 +42,7 @@ export default function DemoPage() {
               <span className="block text-[#8c8c8c]">first rate with {name}</span>
             </h1>
             <p className="mt-5 text-[15px] leading-relaxed text-[#8c8c8c]">
-              Walk through your currency exposure, settlement calendar, and API setup with our
-              team.
+              Walk through your currency exposure, settlement calendar, and API setup with our team.
             </p>
 
             <div className="mt-10 space-y-5 border-t border-white/[0.08] pt-8">
