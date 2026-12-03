@@ -365,7 +365,9 @@ export interface paths {
     put?: never;
     /**
      * Email a sign-in link (Certa's own apps)
-     * @description Always answers 202, whether or not the address has an account.
+     * @description Always answers 202, whether or not the address has an account. Google sign-in
+     *     (`POST /v1/auth/google`) replaced it: this route and `POST /v1/auth/session` answer
+     *     `503 UNAVAILABLE` unless the API runs with `CERTA_MAGIC_LINK=1`.
      */
     post: operations["requestMagicLink"];
     delete?: never;
@@ -383,7 +385,11 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Exchange a sign-in link token for a session cookie */
+    /**
+     * Exchange a sign-in link token for a session cookie
+     * @description `503 UNAVAILABLE` unless magic-link sign-in is switched on (`CERTA_MAGIC_LINK=1`); use
+     *     `POST /v1/auth/google`.
+     */
     post: operations["createSession"];
     /** Sign out */
     delete: operations["deleteSession"];
@@ -2109,6 +2115,7 @@ export interface operations {
       409: components["responses"]["Conflict"];
       422: components["responses"]["Unprocessable"];
       429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
     };
   };
   createSession: {
@@ -2143,6 +2150,7 @@ export interface operations {
       409: components["responses"]["Conflict"];
       422: components["responses"]["Unprocessable"];
       429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
     };
   };
   deleteSession: {

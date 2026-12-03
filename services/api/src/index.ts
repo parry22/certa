@@ -1,3 +1,4 @@
+import { Queue } from "bullmq";
 import { loadConfig } from "@certa/config";
 import { createAdapters } from "@certa/adapters";
 import { createDb, pingDb, requireAppRole } from "@certa/db";
@@ -30,6 +31,9 @@ const adapters = createAdapters(
 const quoting = quotingFromEnv(config, adapters, db, limits);
 // Google sign-in for the apps: the OAuth client ids whose ID tokens are accepted.
 const googleIds = googleClientIds(process.env.GOOGLE_CLIENT_IDS);
+// On-demand reconciliation runs go to the risk worker (it forwards to the hedger while venues
+// are mocks).
+const riskQueue = new Queue("risk", { connection: { url: config.redisUrl } });
 const app = buildApi({
   config,
   adapters,
@@ -38,6 +42,10 @@ const app = buildApi({
   // Behind Coolify's proxy, so rate limits and sign-up limits count the client, not the proxy.
   trustProxy: trustProxyFrom(process.env.API_TRUST_PROXY),
   reviews: new PrismaReconciliationStore(db),
+  requestReconciliation: async () => {
+    const job = await riskQueue.add("reconcile", {}, { removeOnComplete: 100, removeOnFail: 100 });
+    return job.id ?? "";
+  },
   ...(process.env.ADMIN_API_TOKEN ? { adminToken: process.env.ADMIN_API_TOKEN } : {}),
   v1: {
     db,
@@ -45,6 +53,8 @@ const app = buildApi({
     docsBase: process.env.CERTA_DOCS_URL || "https://docs.certa.example",
     appUrl: process.env.CERTA_APP_URL || "http://localhost:3000",
     google: googleIds.length > 0 ? new GoogleIdTokens({ clientIds: googleIds }) : null,
+    // Off unless asked for: Google sign-in replaced it, and nothing sends its email.
+    magicLink: process.env.CERTA_MAGIC_LINK === "1",
     quoting,
     chain: lockChainFromConfig(config),
     sandbox: sandboxChainFromConfig(config),
@@ -65,6 +75,7 @@ if (!quoting) {
 
 onShutdown(app.log, async () => {
   await app.close();
+  await riskQueue.close();
   await db.$disconnect();
   redis.disconnect();
   limits.disconnect();

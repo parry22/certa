@@ -4,8 +4,8 @@
  *
  *   pnpm --filter @certa/api dev:key [email]
  *
- * Sandbox and staging keys come from the real flow: POST /v1/auth/magic-link, then
- * POST /v1/organisations and POST /v1/api-keys with the session.
+ * Sandbox and staging keys come from the real flow: Google sign-in (POST /v1/auth/google), or
+ * POST /v1/sandbox/signup, then POST /v1/organisations and POST /v1/api-keys with the session.
  */
 import { randomBytes } from "node:crypto";
 import { loadConfig } from "@certa/config";

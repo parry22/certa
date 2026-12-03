@@ -56,6 +56,19 @@ export class AuthError extends Error {
   }
 }
 
+/**
+ * A web origin in its one canonical spelling (`new URL(x).origin`: lower-case scheme and host,
+ * default port dropped, no path), or null when `raw` is not an http(s) URL.
+ */
+export function normaliseOrigin(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export const SESSION_COOKIE = "certa_session";
 const SESSION_TTL_MS = 7 * 24 * 3_600_000;
 const SESSION_IDLE_MS = 12 * 3_600_000;
@@ -127,11 +140,24 @@ export class Auth {
         "That customer token has expired. Ask your server for a new one.",
       );
     }
-    if (origin !== t.origin) {
+    // Both sides normalised: browsers send `https://app.example.com`, a partner may have
+    // written `https://App.example.com:443/`; they are the same origin.
+    const want = normaliseOrigin(t.origin) ?? t.origin;
+    if (origin === undefined || normaliseOrigin(origin) !== want) {
       throw new AuthError(
         "UNAUTHORIZED",
-        `That customer token works only from ${t.origin}, not from this origin.`,
+        `That customer token works only from ${want}, not from this origin.`,
       );
+    }
+    // A token lives no longer than the API key that made it: revoking a leaked key also stops
+    // the tokens it handed out. Tokens made in a signed-in session name a user, not a key, and
+    // have no key to check.
+    const maker = await this.d.db.apiKey.findUnique({
+      where: { id: t.createdBy },
+      select: { revokedAt: true },
+    });
+    if (maker && maker.revokedAt !== null) {
+      throw new AuthError("UNAUTHORIZED", "That customer token is not valid.");
     }
     return {
       organisationId: t.organisationId,

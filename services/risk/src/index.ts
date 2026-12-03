@@ -14,6 +14,7 @@
 import { systemClock } from "@certa/adapters";
 import { loadConfig } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
+import { Queue } from "bullmq";
 import { dailyReconciliation, wireEngine } from "@certa/hedging";
 import { pingRedis, runHealthChecks, startWorker, workerRunning } from "@certa/runtime";
 import { serveHealth } from "./health.js";
@@ -24,16 +25,25 @@ await requireAppRole(db, config.env);
 const engine = wireEngine(config, db, systemClock);
 
 let reconcile: (() => Promise<unknown>) | null = null;
+// While venues are mocks the hedger process reconciles: an on-demand run is forwarded there.
+const hedgerQueue = engine.mockVenues
+  ? new Queue("hedger", { connection: { url: config.redisUrl } })
+  : null;
 const { log, onClose, health, healthRedis, worker } = await startWorker({
   name: "risk",
   healthPort: Number(process.env.HEALTH_PORT ?? 4011),
   processor: async (job) => {
     if (job.name !== "reconcile") return { ignored: job.name };
-    if (!reconcile)
-      throw new Error(
-        "Reconciliation runs here with real venues; with mock venues it runs daily in the hedger",
+    if (reconcile) return reconcile();
+    if (hedgerQueue) {
+      const fwd = await hedgerQueue.add(
+        "reconcile",
+        {},
+        { removeOnComplete: 100, removeOnFail: 100 },
       );
-    return reconcile();
+      return { forwardedToHedger: fwd.id };
+    }
+    throw new Error("Reconciliation is not wired: no deployed contracts in the config");
   },
 });
 
@@ -61,10 +71,15 @@ if (engine.mockVenues) {
   risk.loop.start();
   onClose(() => risk.loop.stop());
   if (risk.reconciler) {
-    const daily = dailyReconciliation(risk.reconciler, log);
+    const daily = dailyReconciliation(risk.reconciler, log, {
+      lastRunAt: risk.lastReconciliationAt,
+    });
     reconcile = daily.run;
     onClose(() => daily.stop());
   }
 }
 
-onClose(() => db.$disconnect());
+onClose(async () => {
+  await hedgerQueue?.close();
+  await db.$disconnect();
+});

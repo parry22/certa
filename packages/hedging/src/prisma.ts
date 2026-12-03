@@ -273,6 +273,14 @@ const runOf = (r: RunRow): ReviewedRun => ({
 export class PrismaReconciliationStore implements ReconciliationStore, ReconciliationReviews {
   constructor(private readonly db: Db) {}
 
+  async lastStartedAt() {
+    const row = await this.db.reconciliationRun.findFirst({
+      orderBy: { startedAt: "desc" },
+      select: { startedAt: true },
+    });
+    return row?.startedAt ?? null;
+  }
+
   async unreviewed() {
     const rows = await this.db.reconciliationRun.findMany({
       where: { ok: false, reviewedAt: null },
@@ -349,6 +357,10 @@ type LockRow = {
   receiveAmount: { toFixed(): string };
   fee: { toFixed(): string };
   reserve: { toFixed(): string };
+  deposit: { toFixed(): string };
+  rate: { toFixed(): string };
+  customer: string;
+  receiver: string;
   openedAt: Date;
   maturity: Date;
   closedAt: Date | null;
@@ -365,6 +377,10 @@ export function lockViewOf(r: LockRow): LockView {
     eurcAmount: side === "sell_base" ? big(r.receiveAmount) : big(r.deliverAmount),
     fee: big(r.fee),
     reserve: big(r.reserve),
+    deposit: big(r.deposit),
+    rate: big(r.rate),
+    customer: r.customer,
+    receiver: r.receiver,
     openedAt: r.openedAt,
     maturity: r.maturity,
     closedAt: r.closedAt,

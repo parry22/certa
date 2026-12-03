@@ -5,6 +5,7 @@
  * until the admin console (Phase 10).
  */
 import type { PrismaClient } from "@certa/db";
+import { addressKey } from "@certa/platform";
 import { ApiError } from "./errors.js";
 import type { V1Router } from "./router.js";
 
@@ -55,7 +56,8 @@ interface InterestBody {
 
 export function registerSite(r: V1Router, d: { interests: IpLimiter }): void {
   r.op<InterestBody>("createSiteInterest", { kind: "public" }, async (c) => {
-    const taken = d.interests.take(c.req.ip, c.now.getTime());
+    // By /64 for IPv6: see addressKey.
+    const taken = d.interests.take(addressKey(c.req.ip), c.now.getTime());
     if (!taken.ok) {
       throw new ApiError(
         429,

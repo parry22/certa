@@ -56,7 +56,7 @@ export const en = {
   form: {
     title: "Request institutional onboarding",
     intro: "Share your currency flows and target volume to receive dashboard and API access.",
-    sent: "Request received—our desk will reply within one business day.",
+    sent: "Request received. We'll get back to you.",
     email: "Work email",
     company: "Company",
     useCase: "Primary use case",

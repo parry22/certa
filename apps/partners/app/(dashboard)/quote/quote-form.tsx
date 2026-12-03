@@ -67,10 +67,12 @@ function LockForm({
   quoteId,
   lockKey,
   expired,
+  name,
 }: {
   quoteId: string;
   lockKey: string;
   expired: boolean;
+  name: string;
 }) {
   const [state, action] = useActionState<LockState, FormData>(lockQuote, { error: null });
   const [reference, setReference] = useState("");
@@ -88,7 +90,7 @@ function LockForm({
         value={reference}
         onChange={(e) => setReference(e.target.value)}
         error={checked.ok ? serverRefError : checked.error}
-        hint="Your own label for the lock, up to 100 characters. Stored by Certa only, never on-chain; filter locks by it."
+        hint={`Your own label for the lock, up to 100 characters. Stored by ${name} only, never on-chain; filter locks by it.`}
       />
       {state.error && state.error.field !== "reference" ? <ErrorNote error={state.error} /> : null}
       <div className="flex flex-wrap items-center gap-3">
@@ -356,6 +358,7 @@ export function QuoteForm({
               quoteId={q.id}
               lockKey={state.lockKey ?? ""}
               expired={left === 0}
+              name={name}
             />
           </>
         ) : (

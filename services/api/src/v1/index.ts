@@ -36,6 +36,8 @@ export interface V1Deps {
   appUrl: string;
   /** Checks Google ID tokens for sign-in (GOOGLE_CLIENT_IDS). Unset: that route answers 503. */
   google?: GoogleIdTokens | null;
+  /** Magic-link sign-in (CERTA_MAGIC_LINK=1). Default off: its two routes answer 503. */
+  magicLink?: boolean;
   now?: () => Date;
   /** The quote engine. Null: quote and rate routes answer 503 (no signer or LockManager). */
   quoting: QuotingDeps | null;
@@ -120,6 +122,7 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     appUrl: d.appUrl,
     secureCookies,
     google: d.google ?? null,
+    magicLink: d.magicLink ?? false,
   });
 
   registerQuotes(router, d.quoting);

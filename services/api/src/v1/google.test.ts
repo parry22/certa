@@ -17,7 +17,7 @@ describe.skipIf(!url)("/v1 Google sign-in", { timeout: 30_000 }, () => {
   let off: Harness;
   beforeAll(() => {
     h = harness({ quoting: false });
-    off = harness({ quoting: false, google: false });
+    off = harness({ quoting: false, google: false, magicLink: false });
   });
   afterAll(async () => {
     await h.close();
@@ -100,6 +100,20 @@ describe.skipIf(!url)("/v1 Google sign-in", { timeout: 30_000 }, () => {
     const res = await off.post("/v1/auth/google", { idToken: await h.googleIdToken() });
     expect(res.statusCode).toBe(503);
     expect(conforms("createGoogleSession", res).code).toBe("UNAVAILABLE");
+  });
+
+  it("answers 503 UNAVAILABLE for the magic-link routes unless CERTA_MAGIC_LINK is on", async () => {
+    const before = off.sent.length;
+    const email = `nobody+${randomUUID()}@example.com`;
+    const link = await off.post("/v1/auth/magic-link", { email });
+    expect(link.statusCode).toBe(503);
+    expect(conforms("requestMagicLink", link).code).toBe("UNAVAILABLE");
+    const session = await off.post("/v1/auth/session", { token: "x".repeat(43) });
+    expect(session.statusCode).toBe(503);
+    expect(conforms("createSession", session).code).toBe("UNAVAILABLE");
+    // Nothing queued, nothing stored.
+    expect(off.sent.length).toBe(before);
+    expect(await off.db.magicLink.count({ where: { email } })).toBe(0);
   });
 
   it("is rate limited per address, like the magic link", async () => {

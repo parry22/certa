@@ -1,7 +1,7 @@
 name: Release
 
 # Publishes @certa/sdk and @certa/widget to npm and `certa` to PyPI (Phase 5, decision X13;
-# approved 2026-12-03). Runs only on a version tag pushed by a person, e.g. `v0.1.0`, and only
+# approved 2026-12-03). Runs only on a version tag pushed by a person, e.g. `v0.2.0`, and only
 # when the tag matches every package's version. Nothing publishes from a pull request.
 #
 # Before the first tag, the owner sets up:
@@ -32,8 +32,9 @@ jobs:
           sdk=$(node -p "require('./packages/sdk/package.json').version")
           widget=$(node -p "require('./packages/widget/package.json').version")
           py=$(sed -n 's/^version = "\(.*\)"/\1/p' sdks/python/pyproject.toml)
-          echo "tag=$tag sdk=$sdk widget=$widget python=$py"
-          test "$tag" = "$sdk" && test "$tag" = "$widget" && test "$tag" = "$py"
+          pyinit=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sdks/python/certa/__init__.py)
+          echo "tag=$tag sdk=$sdk widget=$widget python=$py certa.__version__=$pyinit"
+          test "$tag" = "$sdk" && test "$tag" = "$widget" && test "$tag" = "$py" && test "$tag" = "$pyinit"
 
   npm:
     needs: versions

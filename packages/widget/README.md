@@ -19,7 +19,7 @@ const { token } = await certa.customerTokens.create({
 ## Script tag
 
 ```html
-<script src="https://unpkg.com/@certa/widget@0.1.0/dist/certa-widget.js"></script>
+<script src="https://unpkg.com/@certa/widget@0.2.0/dist/certa-widget.js"></script>
 <certa-lock-button
   api-url="https://sandbox-api.example.com"
   token="ct_test_…"

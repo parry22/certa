@@ -88,12 +88,32 @@ export async function expireQuotes(
   chain: Pick<KeeperChain, "quoteNonceUsed">,
   now: Date,
   organisationId?: string,
+  opts: PageOptions = {},
 ): Promise<number> {
-  const pending = await db.apiLock.findMany({
-    where: { status: "pending", organisationId },
-    orderBy: { createdAt: "asc" },
-    take: 200,
-  });
+  // Every pending lock, page by page: rows that stay pending (a lock the indexer has not linked
+  // yet) must not hide the ones behind them.
+  const pendingPages = pages(
+    (after, take) =>
+      db.apiLock.findMany({
+        where: { status: "pending", organisationId, id: after ? { gt: after } : undefined },
+        orderBy: { id: "asc" },
+        take,
+      }),
+    opts.pageSize,
+  );
+  let expired = 0;
+  for await (const pending of pendingPages) {
+    expired += await expirePage(db, chain, now, pending);
+  }
+  return expired;
+}
+
+async function expirePage(
+  db: PrismaClient,
+  chain: Pick<KeeperChain, "quoteNonceUsed">,
+  now: Date,
+  pending: Array<{ id: string; quoteId: string; organisationId: string; mode: string }>,
+): Promise<number> {
   if (pending.length === 0) return 0;
   const quotes = new Map(
     (await db.quote.findMany({ where: { id: { in: pending.map((a) => a.quoteId) } } })).map((q) => [

@@ -6,7 +6,7 @@ import { CodeBlock } from "../../../components/code-block";
 import { ErrorNote } from "../../../components/error-note";
 import { SecretOnce } from "../../../components/secret-once";
 import { SubmitButton } from "../../../components/submit-button";
-import { formatUtc } from "../../../lib/format";
+import { formatUtc, WIDGET_UNPUBLISHED_NOTE } from "../../../lib/format";
 import {
   createCustomer,
   createToken,
@@ -173,12 +173,16 @@ export function TokenForm({ customerId }: { customerId: string }) {
           </SubmitButton>
         </div>
       </form>
-      {state.token && state.snippet ? (
+      {state.token ? (
         <div className="flex flex-col gap-4">
           <SecretOnce label="Customer token" value={state.token}>
             <p className="mt-2 text-[12px] text-ink-dim">Expires {formatUtc(state.expiresAt)}.</p>
           </SecretOnce>
-          <CodeBlock label="Lock button (script tag)" code={state.snippet} />
+          {state.snippet ? (
+            <CodeBlock label="Lock button (script tag)" code={state.snippet} />
+          ) : (
+            <p className="text-[13px] text-ink-muted">{WIDGET_UNPUBLISHED_NOTE}</p>
+          )}
           <p className="text-[13px] text-ink-muted">
             In production, create the token on your server for each page view and pass it to the
             page; never put an API key in the browser. Set{" "}

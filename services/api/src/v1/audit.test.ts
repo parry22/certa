@@ -68,6 +68,57 @@ describe.skipIf(!url)("/v1 audit of on-behalf-of access", { timeout: 60_000 }, (
     expect(await reads(`organisation:${p.orgId}/v1/customers/${c.id}`)).toHaveLength(0);
   });
 
+  it("audits every write on behalf of another organisation once, refusals included", async () => {
+    const writes = (target: string) =>
+      h.db.auditLog.findMany({ where: { action: "on_behalf_of.write", target } });
+    const actor = `user:${admin.email} on behalf of organisation:${p.orgId}`;
+
+    // A handler that audits its own change: that row only, not a second one from the router.
+    const made = await h.post(
+      "/v1/customers",
+      { name: "Acme", country: "DE", wallets: [WALLET] },
+      admin.headers,
+    );
+    expect(made.statusCode, made.body).toBe(201);
+    const c = made.json() as { id: string };
+    const [created] = await h.db.auditLog.findMany({
+      where: { action: "customer.created", target: `customer:${c.id}` },
+    });
+    expect(created!.actor).toBe(actor);
+    expect(await writes(`organisation:${p.orgId}/v1/customers`)).toHaveLength(0);
+
+    // Handlers that do not audit (a quote, a sandbox expiry): the router writes the row.
+    await h.db.customer.update({ where: { id: c.id }, data: { kybStatus: "approved" } });
+    const body = {
+      pair: "USDC/EURC",
+      side: "sell_base",
+      usdcNotional: "10000000",
+      tenorSeconds: 7 * 86_400,
+      customerId: c.id,
+    };
+    const q = await h.post("/v1/quotes", body, admin.headers);
+    expect(q.statusCode, q.body).toBe(201);
+    const [quoted] = await writes(`organisation:${p.orgId}/v1/quotes`);
+    expect(quoted!.actor).toBe(actor);
+    expect(quoted!.after).toMatchObject({ operationId: "createQuote", status: 201 });
+    const quoteId = q.json().id as string;
+    const expired = await h.post(`/v1/sandbox/quotes/${quoteId}/expire`, undefined, admin.headers);
+    expect(expired.statusCode, expired.body).toBe(200);
+    const path = `organisation:${p.orgId}/v1/sandbox/quotes/${quoteId}/expire`;
+    expect(await writes(path)).toHaveLength(1);
+
+    // A refused write: audited, though its transaction rolled back.
+    const missing = randomUUID();
+    const refused = await h.post("/v1/quotes", { ...body, customerId: missing }, admin.headers);
+    expect(refused.statusCode).toBe(404);
+    const rows = await writes(`organisation:${p.orgId}/v1/quotes`);
+    expect(rows.map((r) => (r.after as { status: number }).status).sort()).toEqual([201, 404]);
+
+    // The organisation's own writes are not on_behalf_of rows.
+    expect((await h.post("/v1/quotes", body, p.auth)).statusCode).toBe(201);
+    expect(await writes(`organisation:${p.orgId}/v1/quotes`)).toHaveLength(2);
+  });
+
   it("records who started KYB: the acting principal, not only the customer", async () => {
     const own = await customer();
     expect(

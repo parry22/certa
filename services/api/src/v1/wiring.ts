@@ -88,6 +88,8 @@ export function quotingFromEnv(
 }
 
 /** The contracts the lock routes use, or null until they are deployed. */
+const NONCE_ABI = parseAbi(["function quoteNonceUsed(uint256 nonce) view returns (bool)"]);
+
 export function lockChainFromConfig(config: CertaConfig): LockChain | null {
   const c = config.contracts;
   const lockManager = c.LockManager as Address | undefined;
@@ -118,6 +120,13 @@ export function lockChainFromConfig(config: CertaConfig): LockChain | null {
       for (const call of calls) hashes.push(await sendRaw(signer, call.to, call.data));
       return hashes;
     },
+    quoteNonceUsed: (nonce) =>
+      client.readContract({
+        address: lockManager,
+        abi: NONCE_ABI,
+        functionName: "quoteNonceUsed",
+        args: [nonce],
+      }),
   };
 }
 

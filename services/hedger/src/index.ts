@@ -20,10 +20,17 @@ const redis = createRedis(config.redisUrl);
 const engine = wireEngine(config, db, systemClock);
 
 const hedge = engine.hedgeLoop(new RedisPairLock(redis), createLogger("hedger", config));
+/** Set while this process runs the daily reconciliation (mock venues). */
+let reconcile: (() => Promise<unknown>) | null = null;
 const { log, onClose } = await startWorker({
   name: "hedger",
   healthPort: Number(process.env.HEALTH_PORT ?? 4010),
   processor: async (job) => {
+    // An on-demand run, forwarded by the risk worker while venues are mocks.
+    if (job.name === "reconcile") {
+      if (!reconcile) throw new Error("Reconciliation does not run in this hedger process");
+      return reconcile();
+    }
     const pair = (job.data as { pair: Pair }).pair;
     const r = await hedge.onLockEvent(pair);
     return r
@@ -43,7 +50,10 @@ if (inProcessRisk) {
   log.info("risk loop running in the hedger process (mock venues)");
   onClose(() => risk.loop.stop());
   if (risk.reconciler) {
-    const daily = dailyReconciliation(risk.reconciler, log);
+    const daily = dailyReconciliation(risk.reconciler, log, {
+      lastRunAt: risk.lastReconciliationAt,
+    });
+    reconcile = daily.run;
     onClose(() => daily.stop());
     log.info("daily reconciliation scheduled (venue check off: mock venues)");
   }

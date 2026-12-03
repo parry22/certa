@@ -5,6 +5,8 @@ import { productName } from "@certa/config";
 import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
 import { LINKS, SIGNUP_URL } from "../../lib/links";
+import { feeCopy } from "../../lib/site-copy";
+import { siteTerms } from "../../lib/terms";
 import ribbedImg from "../../public/images/hero-ribbed-metal.jpg";
 
 export const metadata: Metadata = {
@@ -44,12 +46,12 @@ const INSTRUMENTS = [
   },
 ];
 
-const COMPARISON = [
+const comparison = (fee: string) => [
   { dim: "Time to lock", certa: "Under 30 seconds", bank: "2 to 5 business days" },
   { dim: "Maturity dates", certa: "Any exact date or hour", bank: "Fixed month-end / IMM" },
   {
     dim: "Upfront fee",
-    certa: "From 0.30%, zero settlement spread",
+    certa: fee,
     bank: "Opaque desk spread + wire",
   },
   { dim: "Settlement window", certa: "24/7 on-chain", bank: "T+2 business days only" },
@@ -174,7 +176,7 @@ export default function CryptoCompaniesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
-                  {COMPARISON.map((row) => (
+                  {comparison(feeCopy(siteTerms()).comparison).map((row) => (
                     <tr key={row.dim}>
                       <td className="px-6 py-4 text-[#8c8c8c]">{row.dim}</td>
                       <td className="px-6 py-4 font-medium text-white">{row.certa}</td>

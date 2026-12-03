@@ -253,6 +253,16 @@ export function wireEngine(
       utilisationBps: () => Promise.reject(new Error("no pool")),
       totalAssets: () => Promise.reject(new Error("no pool")),
     };
+    /** The LockManager indexer's cursor: the last block the lock mirror is complete up to. */
+    const mirrorBlock = async (): Promise<bigint | null> => {
+      const id = Indexer.cursorOf(
+        config.chain.id,
+        "LockManager",
+        chainAddresses(config.contracts).LockManager,
+      );
+      const c = await db.indexerCursor.findUnique({ where: { id } });
+      return c ? c.blockNumber : null;
+    };
     const loop = new RiskLoop({
       snapshot: {
         clock,
@@ -268,6 +278,16 @@ export function wireEngine(
         },
         pool,
         locks,
+        ...(onchain
+          ? {
+              indexerLag: async () => {
+                const cursor = await mirrorBlock();
+                if (cursor === null) return null;
+                const head = await client.getBlockNumber();
+                return head > cursor ? head - cursor : 0n;
+              },
+            }
+          : {}),
         // The day's start is stored, so a restart keeps the daily-loss figure. Mock venues
         // lose their totals on a restart; their figures continue from the last checkpoint.
         pnl: new PnlTracker(venues, {
@@ -285,6 +305,7 @@ export function wireEngine(
       log,
       intervalMs: config.riskMonitor.intervalMs,
     });
+    const reconciliationRuns = new PrismaReconciliationStore(db);
     const reconciler = onchain
       ? new Reconciler({
           chain: onchain,
@@ -295,22 +316,22 @@ export function wireEngine(
           venues: mockVenues ? [] : venues,
           hedges: hedgeStore,
           events,
-          runs: new PrismaReconciliationStore(db),
+          runs: reconciliationRuns,
           actions,
           clock,
           pairs,
-          mirrorBlock: async () => {
-            const id = Indexer.cursorOf(
-              config.chain.id,
-              "LockManager",
-              chainAddresses(config.contracts).LockManager,
-            );
-            const c = await db.indexerCursor.findUnique({ where: { id } });
-            return c ? c.blockNumber : null;
-          },
+          mirrorBlock,
         })
       : null;
-    return { loop, monitor, reconciler, buffers, actions };
+    return {
+      loop,
+      monitor,
+      reconciler,
+      buffers,
+      actions,
+      /** When the newest reconciliation run started, for the daily scheduler's catch-up. */
+      lastReconciliationAt: () => reconciliationRuns.lastStartedAt(),
+    };
   }
 
   /**

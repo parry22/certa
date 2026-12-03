@@ -171,6 +171,16 @@ export async function reviewRun(
   });
 }
 
+/** POST /admin/reconciliation/run: queue an on-demand run. Answers with the queued job id. */
+export async function requestReconciliationRun(
+  token: string,
+): Promise<ApiResult<{ queued: boolean; job: string }>> {
+  return call<{ queued: boolean; job: string }>(token, "/admin/reconciliation/run", {
+    method: "POST",
+    body: {},
+  });
+}
+
 export const MAX_INTEREST_LIMIT = 200;
 
 /** GET /admin/site-interest: waitlist sign-ups and demo requests, newest first. */

@@ -602,7 +602,10 @@ paths:
       tags: [Account]
       operationId: requestMagicLink
       summary: Email a sign-in link (Certa's own apps)
-      description: Always answers 202, whether or not the address has an account.
+      description: |
+        Always answers 202, whether or not the address has an account. Google sign-in
+        (`POST /v1/auth/google`) replaced it: this route and `POST /v1/auth/session` answer
+        `503 UNAVAILABLE` unless the API runs with `CERTA_MAGIC_LINK=1`.
       security: []
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -630,11 +633,15 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/auth/session:
     post:
       tags: [Account]
       operationId: createSession
       summary: Exchange a sign-in link token for a session cookie
+      description: |
+        `503 UNAVAILABLE` unless magic-link sign-in is switched on (`CERTA_MAGIC_LINK=1`); use
+        `POST /v1/auth/google`.
       security: []
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -659,6 +666,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     delete:
       tags: [Account]
       operationId: deleteSession

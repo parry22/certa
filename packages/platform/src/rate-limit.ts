@@ -2,7 +2,28 @@
  * Per-key request limits (decision P11): a token bucket of 200 that refills at 100 a second,
  * so a key can burst to 200 and sustain 100 requests per second.
  */
+import { isIP } from "node:net";
 import type { Redis } from "ioredis";
+import { embeddedIpv4, ipv6Words } from "./webhooks.js";
+
+/**
+ * What per-address limits count by. An IPv6 client usually holds a whole /64 (one subnet per
+ * home or server) and can pick a fresh address from it for every request, so counting full
+ * addresses would let one client past any per-IP limit. IPv6 is therefore keyed by its /64,
+ * and an IPv4-mapped address (`::ffff:1.2.3.4`, as a dual-stack socket reports IPv4 clients)
+ * by the IPv4 address it carries. IPv4 and anything unparseable are kept as given.
+ */
+export function addressKey(ip: string): string {
+  if (isIP(ip) !== 6) return ip;
+  const words = ipv6Words(ip);
+  if (!words) return ip;
+  const v4 = embeddedIpv4(words);
+  if (v4) return v4;
+  return `${words
+    .slice(0, 4)
+    .map((w) => w.toString(16))
+    .join(":")}::/64`;
+}
 
 export interface BucketOptions {
   /** Tokens added per second. */

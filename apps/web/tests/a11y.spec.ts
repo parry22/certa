@@ -71,6 +71,30 @@ test("internal links and anchors resolve", async ({ page, request }) => {
   expect(seen.size).toBeGreaterThan(5);
 });
 
+// The app and docs URLs are inlined at build time. When this run's environment carries them
+// (CI sets them for the build and this run alike), no rendered link may fall back to a
+// development address.
+const PUBLIC_URL_VARS = [
+  "NEXT_PUBLIC_CERTA_RUNWAY_URL",
+  "NEXT_PUBLIC_CERTA_POOL_URL",
+  "NEXT_PUBLIC_CERTA_PARTNERS_URL",
+  "NEXT_PUBLIC_CERTA_DOCS_URL",
+] as const;
+
+test("no rendered link points at a local address when the app URLs are set", async ({ page }) => {
+  test.skip(
+    PUBLIC_URL_VARS.some((k) => !process.env[k]),
+    `set ${PUBLIC_URL_VARS.join(", ")} for the build and this run`,
+  );
+  for (const path of PAGES) {
+    await page.goto(path);
+    const hrefs = await page.$$eval("a[href]", (as) => as.map((a) => a.getAttribute("href")!));
+    for (const href of hrefs) {
+      expect(href, `${path}: ${href}`).not.toMatch(/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/);
+    }
+  }
+});
+
 test("old paths redirect permanently to the moved pages", async ({ request }) => {
   for (const [from, to] of [
     ["/hedging", "/crypto-companies"],

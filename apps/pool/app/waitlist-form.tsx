@@ -1,21 +1,44 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useRef } from "react";
 import { Button, Input } from "@certa/ui";
 import { joinWaitlist, type WaitlistState } from "./actions";
 
 const VOLUMES = ["Under $250K", "$250K–$1M", "$1M–$10M", "Over $10M"];
 const initial: WaitlistState = { status: "idle" };
 
+/** A random key; crypto.randomUUID needs a secure context, getRandomValues does not. */
+function newIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === "function" && window.isSecureContext) {
+    return crypto.randomUUID();
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export function WaitlistForm() {
   const [state, action, pending] = useActionState(joinWaitlist, initial);
+  // One Idempotency-Key per submission: a retry of the same details reuses it, so the API
+  // never records the request twice; changed details make a new submission with a new key.
+  const submission = useRef<{ details: string; key: string } | null>(null);
+
+  function submit(form: FormData) {
+    const details = JSON.stringify(
+      ["email", "company", "volume"].map((name) => String(form.get(name) ?? "").trim()),
+    );
+    if (submission.current?.details !== details) {
+      submission.current = { details, key: newIdempotencyKey() };
+    }
+    form.set("idempotencyKey", submission.current.key);
+    action(form);
+  }
 
   if (state.status === "ok") {
     return (
       <div role="status" className="fyn-card rounded-card p-6">
         <p className="text-[15px] text-ink">You are on the list.</p>
         <p className="mt-2 text-[14px] text-ink-muted">
-          {state.message ?? "We will email you when the pool opens on mainnet."}
+          {state.message ?? "Your request is saved for when the pool opens on mainnet."}
         </p>
       </div>
     );
@@ -23,7 +46,7 @@ export function WaitlistForm() {
 
   return (
     <form
-      action={action}
+      action={submit}
       className="fyn-card rounded-card flex flex-col gap-5 p-6 sm:p-7"
       noValidate
     >
@@ -76,9 +99,7 @@ export function WaitlistForm() {
         <Button type="submit" disabled={pending}>
           {pending ? "Sending…" : "Join the mainnet waitlist"}
         </Button>
-        <p className="text-[12px] text-ink-dim">
-          We use your email only to tell you when the pool opens.
-        </p>
+        <p className="text-[12px] text-ink-dim">We use your email only for the pool waitlist.</p>
       </div>
     </form>
   );

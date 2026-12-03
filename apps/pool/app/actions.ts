@@ -16,6 +16,11 @@ const COMPANY_MAX = 200;
 const VOLUME_MAX = 100;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Idempotency-Key header: 8–255 printable ASCII characters (required by the API). */
+function isIdempotencyKey(v: unknown): v is string {
+  return typeof v === "string" && /^[\x21-\x7e]{8,255}$/.test(v);
+}
+
 function apiUrl(): string {
   return (process.env.CERTA_API_URL || "http://localhost:4000").replace(/\/+$/, "");
 }
@@ -53,6 +58,7 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
   // The API rate-limits by address (10 an hour): count the visitor, not this server. It believes
   // the header only when this server's address is in its API_TRUST_PROXY.
   const ip = visitorIp(await headers());
+  const sentKey = form.get("idempotencyKey");
 
   let res: Response;
   try {
@@ -61,8 +67,9 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
       headers: {
         "content-type": "application/json",
         accept: "application/json",
-        // The API requires one per call; a fresh key per submission.
-        "idempotency-key": crypto.randomUUID(),
+        // One per submission, sent by the form and reused on a retry, so a retry is never
+        // recorded twice. Generated here only if the form did not send one.
+        "idempotency-key": isIdempotencyKey(sentKey) ? sentKey : crypto.randomUUID(),
         ...(ip ? { "x-forwarded-for": ip } : {}),
       },
       body: JSON.stringify(body),
@@ -79,7 +86,7 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
   if (res.status === 202 || res.ok) {
     return {
       status: "ok",
-      message: "We will email you when the pool opens on mainnet.",
+      message: "Your request is saved for when the pool opens on mainnet.",
     };
   }
   if (res.status === 429) {

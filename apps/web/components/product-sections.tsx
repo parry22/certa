@@ -302,11 +302,11 @@ export function ProductSections({
                 </div>
               </div>
 
-              {/* Guaranteed output highlight */}
+              {/* Indicative payout highlight: calculator output, not a quote */}
               <div className="mt-5 rounded-xl border border-white/[0.08] bg-[#0d0d0d] p-5">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="font-mono-ui text-[10px] tracking-[0.14em] text-[#808080] uppercase">
-                    Guaranteed Payout
+                    Indicative payout
                   </span>
                   <span className="text-[12px] text-[#8c8c8c]">{tenor.label}</span>
                 </div>

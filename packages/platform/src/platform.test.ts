@@ -9,6 +9,7 @@ import {
   Idempotency,
   MemoryRequestLimiter,
   SecretBox,
+  addressKey,
   backoffMs,
   canonicalJson,
   checkUrlShape,
@@ -18,6 +19,7 @@ import {
   modeOf,
   newApiKey,
   newCustomerToken,
+  normaliseOrigin,
   randomToken,
   requestHash,
   requireScope,
@@ -203,6 +205,45 @@ describe("webhook signatures", () => {
     expect(got[1]).toEqual({ sig: "t=1,v1=x", body: '{"a":1}' });
     server.close();
   });
+
+  it("gives up on a slow-drip receiver at the deadline, and stops reading a huge answer", async () => {
+    const drips: NodeJS.Timeout[] = [];
+    const server = createServer((req, res) => {
+      req.resume();
+      if (req.url === "/drip") {
+        // Never idle long enough for a socket timeout, never finished.
+        res.writeHead(200);
+        drips.push(setInterval(() => res.write("."), 50));
+      } else {
+        // An endless answer: the status is enough, the body is not read past the cap.
+        res.writeHead(202);
+        const chunk = Buffer.alloc(16 * 1024, 120);
+        const pump = () => {
+          while (res.write(chunk));
+        };
+        res.on("drain", pump);
+        pump();
+      }
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const local = { allowLocal: true };
+    const started = Date.now();
+    expect(await send(`${base}/drip`, "{}", "t=1,v1=x", local, undefined, 300)).toEqual({
+      ok: false,
+      status: null,
+      error: "no answer in 0.3 s",
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(await send(`${base}/flood`, "{}", "t=1,v1=x", local, undefined, 5_000)).toEqual({
+      ok: true,
+      status: 202,
+      error: null,
+    });
+    drips.forEach(clearInterval);
+    server.closeAllConnections();
+    server.close();
+  });
 });
 
 describe("idempotency request hashing", () => {
@@ -308,6 +349,51 @@ describe.skipIf(!url)("with Postgres", { timeout: 30_000 }, () => {
       await expect(
         auth.customerToken("ct_test_" + "x".repeat(40), "https://app.example.com"),
       ).rejects.toBeInstanceOf(AuthError);
+    });
+  });
+
+  it("matches a customer token's origin in any spelling, and refuses it once its key is revoked", async () => {
+    await inTx(async (tx) => {
+      const o = await org(tx);
+      const k = newApiKey("test");
+      const key = await tx.apiKey.create({
+        data: {
+          organisationId: o.id,
+          name: "server",
+          prefix: k.prefix,
+          hash: k.hash,
+          mode: "test",
+          scopes: ["lock"],
+        },
+      });
+      const t = newCustomerToken("test");
+      await tx.customerToken.create({
+        data: {
+          organisationId: o.id,
+          mode: "test",
+          customerId: "6f1d4c62-31f6-4d55-9f50-2a1f3b9a1c01",
+          hash: t.hash,
+          // As stored before origins were normalised at creation.
+          origin: "https://App.Example.com:443/",
+          createdBy: key.id,
+          expiresAt: new Date(T0.getTime() + 900_000),
+        },
+      });
+      const auth = new Auth({ db: tx, env: "sandbox", now: () => T0 });
+      expect(normaliseOrigin("HTTPS://App.Example.com:443/x?y")).toBe("https://app.example.com");
+      expect(normaliseOrigin("app.example.com")).toBeNull();
+      expect(normaliseOrigin("null")).toBeNull();
+      await expect(auth.customerToken(t.secret, "https://app.example.com")).resolves.toMatchObject({
+        organisationId: o.id,
+      });
+      await expect(auth.customerToken(t.secret, "https://app.example.com:8443")).rejects.toThrow(
+        /origin/,
+      );
+      await expect(auth.customerToken(t.secret, "null")).rejects.toThrow(/origin/);
+      await tx.apiKey.update({ where: { id: key.id }, data: { revokedAt: T0 } });
+      await expect(auth.customerToken(t.secret, "https://app.example.com")).rejects.toThrow(
+        /not valid/,
+      );
     });
   });
 
@@ -422,6 +508,17 @@ describe("request limits", () => {
     for (let i = 0; i < 150; i++) if ((await l.take("k", 1_000)).ok) later++;
     expect(later).toBe(100);
     expect((await l.take("other", 1_000)).ok).toBe(true);
+  });
+
+  it("counts an IPv6 client by its /64, and an IPv4-mapped address as the IPv4", () => {
+    expect(addressKey("203.0.113.7")).toBe("203.0.113.7");
+    expect(addressKey("2001:db8:1:2:aaaa::1")).toBe("2001:db8:1:2::/64");
+    expect(addressKey("2001:DB8:1:2:ffff:ffff:ffff:ffff")).toBe("2001:db8:1:2::/64");
+    expect(addressKey("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+    expect(addressKey("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(addressKey("::ffff:cb00:7107")).toBe("203.0.113.7");
+    expect(addressKey("::1")).toBe("0:0:0:0::/64");
+    expect(addressKey("not an address")).toBe("not an address");
   });
 });
 

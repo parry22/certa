@@ -5,7 +5,7 @@
 
 /** One difference a reconciliation run found (packages/hedging/src/reconcile.ts). */
 export interface Mismatch {
-  kind: "chain_vs_db" | "exposure" | "pool_reserve" | "venue_vs_fills" | (string & {});
+  kind: "chain_vs_db" | "exposure" | "escrow" | "pool_reserve" | "venue_vs_fills" | (string & {});
   subject: string;
   field: string;
   expected: string;

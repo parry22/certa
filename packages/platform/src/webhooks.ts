@@ -7,7 +7,8 @@
  *
  * Outbound calls only go to public addresses: the URL's host is resolved and every address is
  * checked, and the request goes to the checked address (no second lookup an attacker could
- * change), with a 10-second timeout and no redirects.
+ * change), with a 10-second deadline over the whole exchange, a 64 KB cap on the response read,
+ * and no redirects.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -18,7 +19,10 @@ import { randomToken } from "./secrets.js";
 
 export const SIGNATURE_HEADER = "Certa-Signature";
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
+/** Hard deadline over one whole send; `deliverDue` keeps its lease longer than this. */
 export const DELIVERY_TIMEOUT_MS = 10_000;
+/** Most response-body bytes read from a receiver before the connection is dropped. */
+export const MAX_RESPONSE_BYTES = 64 * 1024;
 /** Retries back off from 1 minute and stop 24 hours after the first attempt. */
 export const RETRY_WINDOW_MS = 24 * 3_600_000;
 
@@ -92,7 +96,7 @@ for (const [net, bits] of [
 }
 
 /** The eight 16-bit words of an IPv6 address, or null if it does not parse. */
-function ipv6Words(ip: string): number[] | null {
+export function ipv6Words(ip: string): number[] | null {
   let host: string;
   try {
     // The URL parser normalises every spelling (dotted tails, case, zeros) to compressed hex.
@@ -113,7 +117,7 @@ function ipv6Words(ip: string): number[] | null {
  * The IPv4 address an IPv4-mapped (::ffff:a.b.c.d) or IPv4-translated (::ffff:0:a.b.c.d)
  * address carries, in either the dotted or the hex spelling; null for any other address.
  */
-function embeddedIpv4(w: number[]): string | null {
+export function embeddedIpv4(w: number[]): string | null {
   const zero = (n: number) => w.slice(0, n).every((x) => x === 0);
   const mapped = zero(5) && w[5] === 0xffff;
   const translated = zero(4) && w[4] === 0xffff && w[5] === 0;
@@ -173,18 +177,34 @@ export type Resolver = (host: string) => Promise<string[]>;
 const dnsResolve: Resolver = async (host) =>
   (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
 
-/** POST `body` to `url`, signed. Never throws: failures come back as a result. */
+/**
+ * POST `body` to `url`, signed. Never throws: failures come back as a result.
+ *
+ * `timeoutMs` is a hard deadline over the whole send (DNS, connect, request and response), not
+ * Node's socket idle timeout: a receiver that drips one byte every few seconds never goes idle,
+ * and one slow receiver would otherwise hold the worker's batch, and every organisation's
+ * deliveries with it, past the lease (another worker then sends it again). The response body is
+ * not used, so at most MAX_RESPONSE_BYTES of it is read before the socket is dropped.
+ */
 export async function send(
   url: string,
   body: string,
   signature: string,
   policy: UrlPolicy,
   resolve: Resolver = dnsResolve,
+  timeoutMs: number = DELIVERY_TIMEOUT_MS,
 ): Promise<SendResult> {
+  const tooSlow = () => new Error(`no answer in ${timeoutMs / 1000} s`);
+  let timer: NodeJS.Timeout | undefined;
+  // Fires once; whatever is in flight when it does (lookup or request) gives up.
+  const deadline = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(tooSlow()), timeoutMs);
+  });
+  deadline.catch(() => {}); // handled by whichever race is running; never unhandled
   try {
     const u = checkUrlShape(url, policy);
     const host = u.hostname.replace(/^\[|\]$/g, "");
-    const addresses = isIP(host) ? [host] : await resolve(host);
+    const addresses = isIP(host) ? [host] : await Promise.race([resolve(host), deadline]);
     if (addresses.length === 0) throw new UnsafeUrl(`${host} does not resolve.`);
     if (!policy.allowLocal && !addresses.every(isPublicAddress)) {
       throw new UnsafeUrl(`${host} resolves to a private address.`);
@@ -205,17 +225,27 @@ export async function send(
             "User-Agent": "Certa-Webhooks/1",
             [SIGNATURE_HEADER]: signature,
           },
-          timeout: DELIVERY_TIMEOUT_MS,
         },
         (res) => {
-          res.resume(); // the body is not used; drain it
-          res.on("end", () => done(res.statusCode ?? 0));
+          const status = res.statusCode ?? 0;
+          let read = 0;
+          // The body is not used: drain it so the connection ends cleanly, up to a cap.
+          res.on("data", (chunk: Buffer) => {
+            read += chunk.length;
+            if (read > MAX_RESPONSE_BYTES) {
+              // The status is already known; the rest of a huge body is not worth reading.
+              done(status);
+              req.destroy();
+            }
+          });
+          res.on("end", () => done(status));
           res.on("error", fail);
         },
       );
-      req.on("timeout", () =>
-        req.destroy(new Error(`no answer in ${DELIVERY_TIMEOUT_MS / 1000} s`)),
-      );
+      deadline.catch((e: Error) => {
+        req.destroy(e);
+        fail(e);
+      });
       req.on("error", fail);
       req.end(body);
     });
@@ -223,5 +253,7 @@ export async function send(
     return { ok: status >= 200 && status < 300, status, error: null };
   } catch (e) {
     return { ok: false, status: null, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    clearTimeout(timer);
   }
 }

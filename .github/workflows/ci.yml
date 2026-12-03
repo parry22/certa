@@ -137,6 +137,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Lint and format
         run: uvx ruff check . && uvx ruff format --check .
+      - name: Docs guide snippets compile (Python)
+        run: uv run --python ${{ matrix.python }} --no-project python -m py_compile ../../sites/docs/samples/guides/*.py
       - name: Test
         run: uv run --python ${{ matrix.python }} --with pytest --with httpx --no-project pytest -q
 
@@ -165,6 +167,12 @@ jobs:
     # Pinned like widget-a11y: Playwright 1.57 has no Chromium build for ubuntu-latest yet.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Placeholder app URLs, so the build has no localhost link and the link check runs.
+    env:
+      NEXT_PUBLIC_CERTA_RUNWAY_URL: https://runway.example.test
+      NEXT_PUBLIC_CERTA_POOL_URL: https://pool.example.test
+      NEXT_PUBLIC_CERTA_PARTNERS_URL: https://partners.example.test
+      NEXT_PUBLIC_CERTA_DOCS_URL: https://docs.example.test
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4

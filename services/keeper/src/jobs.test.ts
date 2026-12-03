@@ -192,6 +192,21 @@ describe.skipIf(!url)("keeper jobs", { timeout: 60_000 }, () => {
     });
   });
 
+  describe("quote.expired paging", () => {
+    it("reaches expired quotes behind pending locks that stay pending", async () => {
+      // Two locks the chain has (nonce used, not linked yet) sit in front; a third expired.
+      const stuck = [await quote(), await quote()];
+      for (const q of stuck) await apiLock(q, "pending");
+      const q = await quote();
+      const a = await apiLock(q, "pending");
+      const used = new Set(stuck.map((s) => BigInt(s.nonce.toFixed())));
+      const chain = { quoteNonceUsed: async (n: bigint) => used.has(n) };
+      const late = new Date(q.expiry.getTime() + DAY_MS);
+      await expireQuotes(db, chain, late, orgId, { pageSize: 1 });
+      expect((await db.apiLock.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("expired");
+    });
+  });
+
   describe("lock.maturing", () => {
     it("sends 3 days and 1 day before maturity, each once", async () => {
       const maturity = new Date(T0.getTime() + 10 * DAY_MS);

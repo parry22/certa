@@ -6,7 +6,11 @@ import type { Mismatch } from "./types";
  * `expected` and `actual`; which system each side comes from depends on the check:
  *
  *   chain_vs_db     expected = the chain,                  actual = the database
- *   exposure        expected = RiskManager on-chain,       actual = the database's active locks
+ *   exposure        per pair:     expected = RiskManager on-chain, actual = the database's active locks
+ *                   per customer: expected = the active locks on-chain,
+ *                                 actual = RiskManager.customerExposure (field customerExposure)
+ *                                 or the database's active locks (customer active notional)
+ *   escrow          expected = active locks' deposits on-chain, actual = CollateralEscrow.totalHeld
  *   pool_reserve    CertaPool: expected = active locks on-chain, actual = CertaPool.reservedAssets
  *                   mirror:    expected = the chain,       actual = the database
  *   venue_vs_fills  expected = our recorded fills,         actual = the venue's position
@@ -27,6 +31,10 @@ const USDC_FIELDS = new Set([
   "reservedAssets",
   "active reserves",
   "position",
+  "deposit",
+  "customerExposure",
+  "customer active notional",
+  "totalHeld",
 ]);
 
 function unitOf(field: string): AssetCode | null {
@@ -65,11 +73,39 @@ export function describeMismatch(m: Mismatch): MismatchView {
         unit,
       };
     case "exposure":
+      if (m.field === "customerExposure") {
+        return {
+          check: "Customer exposure",
+          explain:
+            "RiskManager's exposure for this customer vs the sum of their active locks on-chain.",
+          expectedFrom: "Chain (active locks)",
+          actualFrom: "Chain (RiskManager)",
+          unit,
+        };
+      }
+      if (m.field === "customer active notional") {
+        return {
+          check: "Customer exposure",
+          explain: "This customer's active locks in the database vs on-chain.",
+          expectedFrom: "Chain",
+          actualFrom: "Database",
+          unit,
+        };
+      }
       return {
         check: "Net exposure",
         explain: "RiskManager's net exposure on-chain vs the net of active locks in the database.",
         expectedFrom: "Chain (RiskManager)",
         actualFrom: "Database (active locks)",
+        unit,
+      };
+    case "escrow":
+      return {
+        check: "Escrow deposits",
+        explain:
+          "CollateralEscrow's total held vs the sum of active locks' deposits, both on-chain.",
+        expectedFrom: "Chain (active locks)",
+        actualFrom: "Chain (CollateralEscrow)",
         unit,
       };
     case "pool_reserve":

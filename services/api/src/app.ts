@@ -20,6 +20,11 @@ export interface ApiDeps {
   reviews?: ReconciliationReviews;
   /** Bearer token for /admin (ADMIN_API_TOKEN). Unset: every /admin call answers 503. */
   adminToken?: string;
+  /**
+   * Queues an on-demand reconciliation (the risk worker's "reconcile" job; with mock venues it
+   * forwards to the hedger) and returns the job id. Unset: POST /admin/reconciliation/run 503s.
+   */
+  requestReconciliation?: () => Promise<string>;
   now?: () => Date;
   /**
    * Which proxies may set X-Forwarded-For (Fastify's `trustProxy`): a comma list of proxy
@@ -102,6 +107,8 @@ export function trustProxyFrom(raw: string | undefined): string | false {
   return entries.join(",");
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const UNPAUSE_NOTE =
   "Reviewed. The risk event is closed. New locks stay paused until ADMIN unpauses RiskManager on-chain.";
 
@@ -116,6 +123,7 @@ export function buildApi({
   logger = false,
   reviews,
   adminToken,
+  requestReconciliation,
   now = () => new Date(),
   trustProxy = false,
   v1,
@@ -168,6 +176,15 @@ export function buildApi({
     return { runs: runs.map(runJson) };
   });
 
+  // An on-demand run (Phase 3: daily and on demand). Answers once queued; the result shows up
+  // in /admin/reconciliation/unreviewed if it finds a mismatch.
+  app.post("/admin/reconciliation/run", async (req, reply) => {
+    if (!admitted(req, reply, !!requestReconciliation)) return reply;
+    const job = await requestReconciliation!();
+    req.log.info({ job }, "reconciliation requested");
+    return reply.code(202).send({ queued: true, job });
+  });
+
   app.post<{ Params: { id: string } }>("/admin/reconciliation/:id/review", async (req, reply) => {
     if (!admitted(req, reply)) return reply;
     const body = reviewBody.safeParse(req.body);
@@ -177,6 +194,10 @@ export function buildApi({
         message: "Send an actor and a reason of at least 10 characters.",
         issues: body.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
       });
+    }
+    // Run ids are UUIDs: anything else is no run (Postgres would refuse it as a uuid, a 500).
+    if (!UUID.test(req.params.id)) {
+      return reply.code(404).send({ error: "NOT_FOUND", message: "No such run." });
     }
     const res = await reviews!.review(req.params.id, { ...body.data, at: now() });
     switch (res.status) {

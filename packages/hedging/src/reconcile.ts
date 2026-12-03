@@ -1,9 +1,13 @@
 /**
  * Reconciliation: compare the chain, our database mirror and the venues.
  *
- *   chain vs database: every lock's status, side, pair, amounts and reserve, and locks missing
- *                      on either side (a missed or invented event)
- *   exposure:          RiskManager.netExposure per pair vs the net of the mirror's active locks
+ *   chain vs database: every lock's status, side, pair, amounts, reserve, deposit, rate,
+ *                      maturity, customer and receiver, and locks missing on either side (a
+ *                      missed or invented event)
+ *   exposure:          RiskManager.netExposure per pair vs the net of the mirror's active locks;
+ *                      RiskManager.customerExposure per customer vs the customer's active locks,
+ *                      on-chain and in the mirror
+ *   escrow:            CollateralEscrow.totalHeld vs the deposits of the active locks
  *   pool reserves:     CertaPool.reservedAssets vs the reserves of the active locks, on-chain
  *                      and in the mirror
  *   venue vs fills:    each venue's position vs the signed sum of our recorded fills
@@ -36,6 +40,13 @@ export interface ChainLock {
   usdcNotional: bigint;
   eurcAmount: bigint;
   reserve: bigint;
+  /** Compared with the mirror when both sides have them. */
+  customer?: string;
+  receiver?: string;
+  maturity?: Date;
+  /** The USDC deposit held in CollateralEscrow while the lock is active. */
+  deposit?: bigint;
+  rate?: bigint;
 }
 
 /**
@@ -49,6 +60,10 @@ export interface ChainState {
   netExposure(pair: Pair, at?: bigint): Promise<bigint>;
   /** CertaPool.reservedAssets. */
   reservedAssets(at?: bigint): Promise<bigint>;
+  /** CollateralEscrow.totalHeld. Without it the escrow check is skipped. */
+  escrowHeld?(at?: bigint): Promise<bigint>;
+  /** RiskManager.customerExposure. Without it the per-customer check is skipped. */
+  customerExposure?(customer: string, at?: bigint): Promise<bigint>;
 }
 
 /** The database's copy of every lock (all statuses). */
@@ -79,6 +94,27 @@ const MIRROR_READ_ATTEMPTS = 5;
 
 const FIELDS = ["pair", "side", "status", "usdcNotional", "eurcAmount"] as const;
 
+/** Fields compared only when the chain read and the mirror row both carry them. */
+const OPTIONAL_FIELDS = ["reserve", "deposit", "rate", "maturity", "customer", "receiver"] as const;
+
+function show(v: bigint | string | Date): string {
+  if (v instanceof Date) return v.toISOString();
+  return typeof v === "string" ? v.toLowerCase() : v.toString();
+}
+
+/** Sum of active locks' USDC notional per customer (lower-cased address). */
+function exposureByCustomer(
+  locks: ReadonlyArray<{ status: LockStatus; customer?: string; usdcNotional: bigint }>,
+): Map<string, bigint> {
+  const out = new Map<string, bigint>();
+  for (const l of locks) {
+    if (l.customer === undefined) continue;
+    const c = l.customer.toLowerCase();
+    out.set(c, (out.get(c) ?? 0n) + (l.status === "active" ? l.usdcNotional : 0n));
+  }
+  return out;
+}
+
 export function compareLocks(chain: readonly ChainLock[], db: readonly LockView[]): Mismatch[] {
   const out: Mismatch[] = [];
   const byKey = new Map(db.map((l) => [l.key, l]));
@@ -106,14 +142,19 @@ export function compareLocks(chain: readonly ChainLock[], db: readonly LockView[
         });
       }
     }
-    if (d.reserve !== undefined && d.reserve !== c.reserve) {
-      out.push({
-        kind: "chain_vs_db",
-        subject: c.key,
-        field: "reserve",
-        expected: c.reserve.toString(),
-        actual: d.reserve.toString(),
-      });
+    for (const f of OPTIONAL_FIELDS) {
+      const cv = c[f];
+      const dv = d[f];
+      if (cv === undefined || dv === undefined) continue;
+      if (show(cv) !== show(dv)) {
+        out.push({
+          kind: "chain_vs_db",
+          subject: c.key,
+          field: f,
+          expected: show(cv),
+          actual: show(dv),
+        });
+      }
     }
   }
   for (const key of byKey.keys()) {
@@ -129,7 +170,23 @@ export function compareLocks(chain: readonly ChainLock[], db: readonly LockView[
 }
 
 export class Reconciler {
+  /**
+   * The pause a run asked for that did not go through. Retried by `retryPause` (the daily
+   * scheduler calls it every check) until it does. The risk monitor leaves reconciliation
+   * events alone, so nothing else would. Kept in memory: after a restart a person has the page.
+   */
+  #pendingPause: string | null = null;
+
   constructor(private readonly d: ReconcilerDeps) {}
+
+  /** Retry a failed pause. True when one was pending and went through now. */
+  async retryPause(): Promise<boolean> {
+    const reason = this.#pendingPause;
+    if (reason === null) return false;
+    await this.d.actions.pause(reason);
+    if (this.#pendingPause === reason) this.#pendingPause = null;
+    return true;
+  }
 
   /**
    * The mirror and the block it is complete up to. The indexer commits each range with its
@@ -163,6 +220,54 @@ export class Reconciler {
           field: "netExposure",
           expected: onchain.toString(),
           actual: mirrored.toString(),
+        });
+      }
+    }
+
+    // Each customer's exposure on-chain must be exactly their active locks, on-chain and
+    // mirrored. Customers whose locks have all closed must be back at zero.
+    const customerExposure = this.d.chain.customerExposure?.bind(this.d.chain);
+    if (customerExposure) {
+      const fromChainLocks = exposureByCustomer(chainLocks);
+      const fromMirror = exposureByCustomer(dbLocks);
+      for (const [customer, expected] of fromChainLocks) {
+        const onchain = await customerExposure(customer, at);
+        if (onchain !== expected) {
+          mismatches.push({
+            kind: "exposure",
+            subject: customer,
+            field: "customerExposure",
+            expected: expected.toString(),
+            actual: onchain.toString(),
+          });
+        }
+        const mirrored = fromMirror.get(customer);
+        if (mirrored !== undefined && mirrored !== expected) {
+          mismatches.push({
+            kind: "exposure",
+            subject: customer,
+            field: "customer active notional",
+            expected: expected.toString(),
+            actual: mirrored.toString(),
+          });
+        }
+      }
+    }
+
+    // Every active lock's deposit, and nothing else, sits in CollateralEscrow.
+    const escrowHeld = this.d.chain.escrowHeld?.bind(this.d.chain);
+    if (escrowHeld && chainLocks.every((l) => l.status !== "active" || l.deposit !== undefined)) {
+      const held = await escrowHeld(at);
+      const deposits = chainLocks
+        .filter((l) => l.status === "active")
+        .reduce((sum, l) => sum + (l.deposit ?? 0n), 0n);
+      if (held !== deposits) {
+        mismatches.push({
+          kind: "escrow",
+          subject: "CollateralEscrow",
+          field: "totalHeld",
+          expected: deposits.toString(),
+          actual: held.toString(),
         });
       }
     }
@@ -226,10 +331,12 @@ export class Reconciler {
       });
       riskEventId = event.id;
       let pauseError: unknown = null;
+      const reason = `reconciliation run ${id}: ${event.value}`;
       try {
-        await this.d.actions.pause(`reconciliation run ${id}: ${event.value}`);
+        await this.d.actions.pause(reason);
       } catch (err) {
         pauseError = err;
+        this.#pendingPause = reason;
       }
       await this.d.actions.alert(event, { page: true });
       if (pauseError !== null) {
@@ -270,30 +377,57 @@ export interface ReconcileSummary {
 
 /**
  * Run reconciliation once per UTC day (D8): the first run after each UTC midnight, checked
- * every `checkEveryMs`. `run` also serves an on-demand run (the risk queue's "reconcile" job).
- * A failed run is logged; the next day's run is tried as usual.
+ * every `checkEveryMs`. `run` also serves an on-demand run (the "reconcile" job).
+ *
+ * With `lastRunAt` (the newest stored run), a process that starts on a day with no run yet
+ * (it was down, or restarted, across midnight) runs at its first check instead of waiting for
+ * the next midnight. Each check also retries a pause that a run asked for and did not get.
+ * A failed run is logged; the next day's run is tried as usual. Runs never overlap.
  */
 export function dailyReconciliation(
-  reconciler: Pick<Reconciler, "run">,
+  reconciler: Pick<Reconciler, "run"> & Partial<Pick<Reconciler, "retryPause">>,
   log: LoopLog,
-  opts: { now?: () => Date; checkEveryMs?: number } = {},
+  opts: {
+    now?: () => Date;
+    checkEveryMs?: number;
+    lastRunAt?: () => Promise<Date | null>;
+  } = {},
 ): { run: () => Promise<ReconcileSummary>; stop: () => void } {
   const now = opts.now ?? (() => new Date());
   const day = () => now().toISOString().slice(0, 10);
-  const run = async (): Promise<ReconcileSummary> => {
-    const r = await reconciler.run();
-    log[r.ok ? "info" : "error"](
-      { run: r.id, mismatches: r.mismatches.length, checked: r.checked },
-      "reconciliation",
-    );
-    return { id: r.id, ok: r.ok, mismatches: r.mismatches.length };
+  let inFlight: Promise<ReconcileSummary> | null = null;
+  const run = (): Promise<ReconcileSummary> => {
+    inFlight ??= (async () => {
+      try {
+        const r = await reconciler.run();
+        log[r.ok ? "info" : "error"](
+          { run: r.id, mismatches: r.mismatches.length, checked: r.checked },
+          "reconciliation",
+        );
+        return { id: r.id, ok: r.ok, mismatches: r.mismatches.length };
+      } finally {
+        inFlight = null;
+      }
+    })();
+    return inFlight;
   };
-  let lastDay = day();
-  const timer = setInterval(() => {
+  // Null until the first check has asked the store (when it can).
+  let lastDay: string | null = opts.lastRunAt ? null : day();
+  const check = async () => {
+    if (reconciler.retryPause && (await reconciler.retryPause())) {
+      log.error({}, "reconciliation pause sent on retry");
+    }
     const today = day();
+    if (lastDay === null) {
+      const last = await opts.lastRunAt!();
+      lastDay = last !== null && last.toISOString().slice(0, 10) === today ? today : "";
+    }
     if (today === lastDay) return;
     lastDay = today;
-    run().catch((err: unknown) => log.error({ err }, "reconciliation failed"));
+    await run();
+  };
+  const timer = setInterval(() => {
+    check().catch((err: unknown) => log.error({ err }, "reconciliation failed"));
   }, opts.checkEveryMs ?? 60_000);
   timer.unref?.();
   return { run, stop: () => clearInterval(timer) };

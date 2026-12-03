@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { productName } from "@certa/config";
 import { Money } from "@certa/ui";
 import { AutoRefresh } from "../../../components/auto-refresh";
 import { PageHead } from "../../../components/app-shell";
@@ -86,8 +87,9 @@ export default async function AccountPage() {
             {company.managedWallet ? (
               <>
                 <p className="mt-4 text-[14px] text-ink-muted">
-                  Locks deliver from and pay out to this Certa-held sandbox wallet. It pays the
-                  deposit and fee in USDC when a lock is created, and the delivery at settlement.
+                  Locks deliver from and pay out to this {productName()}-held sandbox wallet. It
+                  pays the deposit and fee in USDC when a lock is created, and the delivery at
+                  settlement.
                 </p>
                 <p className="font-mono-ui mt-4 text-[13px] break-all text-ink">
                   {explorer ? (
@@ -130,7 +132,8 @@ export default async function AccountPage() {
               </>
             ) : (
               <p className="mt-4 text-[14px] text-ink-muted">
-                This company has no Certa-held sandbox wallet, so the app cannot sign for it.
+                This company has no {productName()}-held sandbox wallet, so the app cannot sign for
+                it.
               </p>
             )}
           </section>

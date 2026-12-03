@@ -105,15 +105,20 @@ export class PrismaBufferControl implements BufferControl {
     if (this.#widenedK === null) return null;
     const { params } = await this.#current(this.db);
     const widened = this.#widenedK;
-    this.#widenedK = null;
-    if (params.model.bufferK !== widened) return null; // changed by someone else: leave it
+    if (params.model.bufferK !== widened) {
+      this.#widenedK = null; // changed by someone else: their value stands
+      return null;
+    }
     const back = fromScaled((toScaled(widened) * SCALE) / toScaled(this.multiplier));
     const after: ParamsJson = { ...params, model: { ...params.model, bufferK: back } };
-    return this.#write(
+    // Forget the widening only once the restore is written: a failed write is retried.
+    const version = await this.#write(
       params,
       after,
       `restore buffer k ${widened} → ${back}: no risk event open for the cool-down`,
     );
+    this.#widenedK = null;
+    return version;
   }
 
   async #resumeOnce(): Promise<void> {

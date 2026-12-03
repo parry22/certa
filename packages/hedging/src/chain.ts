@@ -110,6 +110,7 @@ export const LOCK_MANAGER_ABI = parseAbi([
   "struct Lock { address customer; address receiver; bytes32 pairId; uint8 side; uint8 status; uint64 createdAt; uint64 maturity; address deliverToken; address receiveToken; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 usdcNotional; uint256 deposit; uint256 reserve; bytes32 partnerId; }",
   "function getLock(uint256 lockId) view returns (Lock)",
   "function nextLockId() view returns (uint256)",
+  "function escrow() view returns (address)",
   "function params() view returns (uint64 minTenor, uint64 maxTenor, uint16 minDepositBps, uint16 maxDepositBps, uint16 reserveBps, uint16 maxFeeBps, uint16 maxQuoteDeviationBps, uint16 maxMarkupBps)",
 ]);
 
@@ -122,6 +123,7 @@ export const ORACLE_ADAPTER_ABI = parseAbi([
 export const RISK_MANAGER_ABI = parseAbi([
   "function limits() view returns (uint256 maxPerLock, uint256 maxPerCustomer, uint256 maxNetPerPair, uint16 maxUtilisationBps)",
   "function netExposure(bytes32 pairId) view returns (int256)",
+  "function customerExposure(address customer) view returns (uint256)",
   "function paused() view returns (bool)",
   "function pause()",
 ]);
@@ -133,6 +135,8 @@ export const HEDGE_VAULT_ABI = parseAbi([
   "function outstanding() view returns (uint256)",
   "function isVenue(address venue) view returns (bool)",
 ]);
+
+export const ESCROW_ABI = parseAbi(["function totalHeld() view returns (uint256)"]);
 
 export const ERC20_ABI = parseAbi([
   "function allowance(address owner, address spender) view returns (uint256)",
@@ -270,6 +274,11 @@ export class OnchainState implements ChainState, PoolReader {
           usdcNotional: l.usdcNotional,
           eurcAmount: eurcLeg(l),
           reserve: l.reserve,
+          deposit: l.deposit,
+          rate: l.rate,
+          maturity: new Date(Number(l.maturity) * 1000),
+          customer: l.customer,
+          receiver: l.receiver,
         });
       });
     }
@@ -282,6 +291,38 @@ export class OnchainState implements ChainState, PoolReader {
       abi: RISK_MANAGER_ABI,
       functionName: "netExposure",
       args: [pairIdOf(pair)],
+      ...atBlock(at),
+    });
+  }
+
+  #escrow: Promise<Address> | undefined;
+
+  /** CollateralEscrow, as LockManager names it (immutable, read once). */
+  #escrowAddress(): Promise<Address> {
+    this.#escrow ??= this.client
+      .readContract({ address: this.a.LockManager, abi: LOCK_MANAGER_ABI, functionName: "escrow" })
+      .catch((err: unknown) => {
+        this.#escrow = undefined;
+        throw err;
+      });
+    return this.#escrow;
+  }
+
+  async escrowHeld(at?: bigint): Promise<bigint> {
+    return this.client.readContract({
+      address: await this.#escrowAddress(),
+      abi: ESCROW_ABI,
+      functionName: "totalHeld",
+      ...atBlock(at),
+    });
+  }
+
+  async customerExposure(customer: string, at?: bigint): Promise<bigint> {
+    return this.client.readContract({
+      address: this.a.RiskManager,
+      abi: RISK_MANAGER_ABI,
+      functionName: "customerExposure",
+      args: [customer as Address],
       ...atBlock(at),
     });
   }

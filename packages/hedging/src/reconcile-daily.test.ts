@@ -33,6 +33,47 @@ describe("dailyReconciliation", () => {
     daily.stop();
   });
 
+  it("catches up at the first check when today has no run yet (down across midnight)", async () => {
+    vi.setSystemTime(new Date("2026-12-04T09:00:00Z"));
+    const run = vi.fn(async () => record(true));
+    const log = { info: vi.fn(), error: vi.fn() };
+    const daily = dailyReconciliation({ run }, log, {
+      lastRunAt: async () => new Date("2026-12-03T00:01:00Z"),
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    daily.stop();
+  });
+
+  it("does not run again on a restart when today already has a run", async () => {
+    vi.setSystemTime(new Date("2026-12-04T09:00:00Z"));
+    const run = vi.fn(async () => record(true));
+    const log = { info: vi.fn(), error: vi.fn() };
+    const daily = dailyReconciliation({ run }, log, {
+      lastRunAt: async () => new Date("2026-12-04T00:01:00Z"),
+    });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(run).not.toHaveBeenCalled();
+    daily.stop();
+  });
+
+  it("retries a pause a run could not send, every check, until it goes through", async () => {
+    vi.setSystemTime(new Date("2026-12-04T09:00:00Z"));
+    const retryPause = vi
+      .fn<() => Promise<boolean>>()
+      .mockRejectedValueOnce(new Error("rpc down"))
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+    const log = { info: vi.fn(), error: vi.fn() };
+    const daily = dailyReconciliation({ run: vi.fn(async () => record(true)), retryPause }, log);
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(retryPause).toHaveBeenCalledTimes(3);
+    expect(log.error).toHaveBeenCalledWith({}, "reconciliation pause sent on retry");
+    daily.stop();
+  });
+
   it("logs a failed run and still runs on demand", async () => {
     vi.setSystemTime(new Date("2026-12-03T23:59:30Z"));
     const run = vi

@@ -9,6 +9,7 @@ import { describeMismatch } from "../../../lib/mismatch";
 import { EXPIRED_PATH, requireSession } from "../../../lib/session";
 import type { Mismatch, ReconciliationRun } from "../../../lib/types";
 import { ReviewForm } from "./review-form";
+import { RunNowForm } from "./run-now-form";
 
 export const metadata: Metadata = { title: "Reconciliation" };
 
@@ -158,6 +159,9 @@ export default async function ReconciliationPage({
           opened a hard risk event and paused new locks. Find the cause, then mark the run reviewed
           with a note.
         </p>
+        <div className="mt-5">
+          <RunNowForm />
+        </div>
       </section>
 
       <Notice tone="caution" title="Reviewing never unpauses.">

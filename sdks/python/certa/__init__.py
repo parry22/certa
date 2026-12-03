@@ -13,4 +13,4 @@ __all__ = [
     "construct_event",
     "verify_webhook",
 ]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

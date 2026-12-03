@@ -259,6 +259,30 @@ describe("risk monitor", () => {
     expect(t.actions.pauseAttempts).toBe(3);
     expect(t.events.events).toHaveLength(opened);
   });
+  it("restores a widening left by an earlier run once the cool-down passes after a restart", async () => {
+    const t = setup();
+    // The earlier run widened, its event cleared, and the process restarted mid cool-down.
+    t.actions.widened = true;
+    const again = new RiskMonitor({ events: t.events, actions: t.actions, options: OPTIONS });
+    await again.tick(snap(0));
+    expect(t.actions.widened).toBe(true);
+    await again.tick(snap(OPTIONS.bufferCoolDownMs / 1000));
+    expect(t.actions.widened).toBe(false);
+    expect(t.actions.kinds()).toEqual(["restore"]);
+  });
+
+  it("goes soft when the lock mirror falls behind the chain head", async () => {
+    const t = setup();
+    const behind = { indexerLagBlocks: 10_000n };
+    await t.run(0, 110, behind);
+    expect(t.events.events).toEqual([]); // under the 2 minutes
+    await t.run(120, 120, behind);
+    expect(t.events.events.map((e) => `${e.severity} ${e.rule}`)).toEqual(["soft indexer_lag"]);
+    expect(t.actions.paused).toBe(false);
+    await t.run(130, 130, { indexerLagBlocks: 2n });
+    expect(await t.events.openEvents()).toEqual([]);
+  });
+
   it("leaves config-vs-chain events to their own check after a restart", async () => {
     const t = setup();
     const drift = await t.events.open({

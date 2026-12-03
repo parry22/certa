@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { reviewRun } from "../../../lib/admin-api";
+import { requestReconciliationRun, reviewRun } from "../../../lib/admin-api";
 import { clearSession, readSession } from "../../../lib/session";
 
 export interface ReviewState {
@@ -43,4 +43,24 @@ export async function markReviewed(_prev: ReviewState, form: FormData): Promise<
   revalidatePath("/reconciliation");
   revalidatePath("/");
   redirect(`/reconciliation?reviewed=${encodeURIComponent(runId)}`);
+}
+
+export interface RunNowState {
+  error: string | null;
+  job: string | null;
+}
+
+/** Queue an on-demand reconciliation run; a mismatch shows up in the list when it finishes. */
+export async function runNow(_prev: RunNowState, _form: FormData): Promise<RunNowState> {
+  const session = await readSession();
+  if (!session) redirect("/sign-in?next=/reconciliation");
+  const res = await requestReconciliationRun(session.token);
+  if (!res.ok) {
+    if (res.error.reason === "unauthorized") {
+      await clearSession();
+      redirect("/sign-in?reason=expired");
+    }
+    return { error: res.error.message, job: null };
+  }
+  return { error: null, job: res.data.job };
 }

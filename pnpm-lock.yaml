@@ -852,6 +852,9 @@ importers:
       '@certa/types':
         specifier: workspace:*
         version: link:../../packages/types
+      bullmq:
+        specifier: 6.7.10
+        version: 6.7.10(ioredis@6.1.0(supports-color@10.2.2))(pg@8.23.1)
       fastify:
         specifier: 5.12.8
         version: 5.12.8
@@ -1034,6 +1037,9 @@ importers:
       '@certa/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      bullmq:
+        specifier: 6.7.10
+        version: 6.7.10(ioredis@6.1.0(supports-color@10.2.2))(pg@8.23.1)
     devDependencies:
       '@certa/tsconfig':
         specifier: workspace:*

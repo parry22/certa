@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { productName } from "@certa/config";
 import { PageHead } from "../../../components/app-shell";
 import { ErrorNote } from "../../../components/error-note";
 import { walletBalances } from "../../../lib/chain";
@@ -71,6 +72,7 @@ export default async function NewLockPage({
         presets={tenorPresets(new Date())}
         initial={initial}
         balanceUsdc={balances?.usdc ?? null}
+        name={productName()}
       />
     </>
   );

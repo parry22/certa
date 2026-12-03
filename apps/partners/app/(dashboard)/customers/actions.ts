@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { apiUrl, call, requireSession } from "../../../lib/certa";
 import { formError, type UiError } from "../../../lib/errors";
 import { FACTS } from "../../../lib/facts";
-import { widgetSnippet } from "../../../lib/format";
+import { widgetScript, widgetSnippet } from "../../../lib/format";
 import { isAddress, isUuid, parseCountry, parseOrigin, parseTtl } from "../../../lib/validate";
 
 export interface FormState {
@@ -110,6 +110,7 @@ export async function createToken(_prev: TokenState, form: FormData): Promise<To
     token: r.data.token,
     expiresAt: r.data.expiresAt,
     snippet: widgetSnippet({
+      script: widgetScript(),
       apiUrl: apiUrl(),
       token: r.data.token,
       customerId: id,

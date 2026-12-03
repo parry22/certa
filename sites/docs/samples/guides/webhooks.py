@@ -1,5 +1,5 @@
 # Handle webhooks safely, in Python (Flask). The guide shows the region of this file;
-# sites/docs/test/python-samples.test.ts checks that every name it takes from `certa` exists
+# sites/docs/test/samples.test.ts checks that every name it takes from `certa` exists
 # in sdks/python, with the arguments it passes.
 import os
 

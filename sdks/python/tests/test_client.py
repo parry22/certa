@@ -292,3 +292,12 @@ def test_session_client_sends_the_cookie_and_organisation():
         Certa("sk_test_x", session_token="t")
     with pytest.raises(ValueError, match="api_key"):
         Certa()
+
+
+def test_on_behalf_of_header_only_when_given():
+    calls = []
+    certa = make([httpx.Response(200, json={"data": []}), httpx.Response(200, json={})], calls)
+    certa.request("GET", "/v1/customers", on_behalf_of="org_123")
+    certa.request("GET", "/v1/limits")
+    assert calls[0].headers["certa-on-behalf-of"] == "org_123"
+    assert "certa-on-behalf-of" not in calls[1].headers

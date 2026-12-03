@@ -499,9 +499,21 @@ class Certa:
         body: Mapping[str, Any] | None = None,
         query: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
+        on_behalf_of: str | None = None,
     ) -> Any:
-        """Send one request; the resource methods are thin wrappers around this."""
-        return self._send(method, path, body=body, query=query, idempotency_key=idempotency_key)[0]
+        """Send one request; the resource methods are thin wrappers around this.
+
+        ``on_behalf_of`` (platform admins only): act for this organisation, sent as the
+        ``Certa-On-Behalf-Of`` header.
+        """
+        return self._send(
+            method,
+            path,
+            body=body,
+            query=query,
+            idempotency_key=idempotency_key,
+            on_behalf_of=on_behalf_of,
+        )[0]
 
     def _send(
         self,
@@ -511,6 +523,7 @@ class Certa:
         body: Mapping[str, Any] | None = None,
         query: Mapping[str, Any] | None = None,
         idempotency_key: str | None = None,
+        on_behalf_of: str | None = None,
     ) -> tuple[Any, bool]:
         """request(), plus whether the API replayed a stored response (Idempotent-Replayed)."""
         headers = {"accept": "application/json"}
@@ -522,6 +535,8 @@ class Certa:
             headers["authorization"] = f"Bearer {self._key}"
         if method == "POST":
             headers["idempotency-key"] = idempotency_key or str(uuid.uuid4())
+        if on_behalf_of:
+            headers["certa-on-behalf-of"] = on_behalf_of
         params = {k: str(v) for k, v in (query or {}).items() if v is not None}
         attempt = 0
         while True:

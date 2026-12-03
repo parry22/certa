@@ -104,6 +104,8 @@ export async function deliverDue(db: PrismaClient, o: DeliverOptions): Promise<D
   const batch = o.batch ?? 50;
   const perEndpoint = o.concurrencyPerEndpoint ?? 2;
   const leaseMs = o.leaseMs ?? 2 * 60_000;
+  // `send` gives up at DELIVERY_TIMEOUT_MS whatever the receiver does, so the batch's sends end
+  // inside the lease and no other worker can claim (and send again) a delivery still in flight.
   if (leaseMs <= DELIVERY_TIMEOUT_MS) {
     throw new Error(`leaseMs must be longer than the ${DELIVERY_TIMEOUT_MS} ms send timeout`);
   }

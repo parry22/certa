@@ -1,6 +1,8 @@
 import Image from "next/image";
 import { productName } from "@certa/config";
 import { messages } from "../lib/i18n";
+import { depositLine, heroExample } from "../lib/site-copy";
+import { siteTerms } from "../lib/terms";
 import heroMetal from "../public/images/metal-flutes-2.jpg";
 import { TrackedLink } from "./tracked-link";
 
@@ -8,6 +10,7 @@ const CHART_POINTS =
   "M 0 68 C 55 66, 100 58, 150 54 C 202 50, 240 57, 290 46 C 340 36, 386 42, 442 31 C 498 21, 544 25, 600 16";
 const CHART_AREA = `${CHART_POINTS} L 600 92 L 0 92 Z`;
 
+// Example rows at the example rate (lock 1 on Arc testnet), not records: the card says so.
 const RECENT_LOCKS = [
   { label: "Payroll lock · 30d", pair: "USDC → EURC", amount: "€45,900.00", status: "Active" },
   { label: "Weekend bridge · 48h", pair: "USDC → EURC", amount: "€22,950.00", status: "Settled" },
@@ -17,6 +20,8 @@ const RECENT_LOCKS = [
 export function HeroSection() {
   const name = productName();
   const t = messages();
+  const terms = siteTerms();
+  const ex = heroExample(terms);
   return (
     <section className="bg-[#0a0a0a] pt-14 pb-20 sm:pt-20 sm:pb-24" aria-labelledby="hero-title">
       <div className="fyn-wrap">
@@ -61,8 +66,13 @@ export function HeroSection() {
             {/* Left: Live dashboard preview */}
             <div className="fyn-card rounded-xl p-6 transition-colors duration-200 hover:border-white/[0.16] sm:p-7 lg:col-span-7">
               <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
-                <span className="font-mono-ui text-xs tracking-[0.16em] text-white/85 uppercase">
-                  {name} · Treasury
+                <span className="flex items-center gap-2.5">
+                  <span className="font-mono-ui text-xs tracking-[0.16em] text-white/85 uppercase">
+                    {name} · Treasury
+                  </span>
+                  <span className="font-mono-ui rounded-full border border-white/[0.16] px-2 py-0.5 text-[10px] tracking-[0.14em] text-white/85 uppercase">
+                    Example
+                  </span>
                 </span>
                 <span className="font-mono-ui inline-flex items-center gap-2 text-[11px] tracking-[0.14em] text-[#808080] uppercase">
                   <span className="relative flex h-2 w-2" aria-hidden="true">
@@ -78,22 +88,42 @@ export function HeroSection() {
                   <p className="font-mono-ui text-[10px] tracking-[0.14em] text-[#808080] uppercase">
                     Locked Notional
                   </p>
-                  <p className="mt-1 text-xl font-medium text-white sm:text-2xl">$100,000</p>
+                  <p className="mt-1 text-xl font-medium text-white sm:text-2xl">{ex.notional}</p>
                   <p className="mt-0.5 text-[11px] text-[#808080]">0.00 settlement variance</p>
                 </div>
                 <div>
                   <p className="font-mono-ui text-[10px] tracking-[0.14em] text-[#808080] uppercase">
                     Guaranteed
                   </p>
-                  <p className="mt-1 text-xl font-medium text-white sm:text-2xl">€91,800</p>
+                  <p className="mt-1 text-xl font-medium text-white sm:text-2xl">{ex.receive}</p>
+                  <p className="mt-0.5 text-[11px] text-[#808080]">at {ex.rate}</p>
                 </div>
                 <div>
                   <p className="font-mono-ui text-[10px] tracking-[0.14em] text-[#808080] uppercase">
                     Upfront Fee
                   </p>
-                  <p className="mt-1 text-xl font-medium text-white sm:text-2xl">0.30%</p>
+                  <p className="mt-1 text-xl font-medium text-white sm:text-2xl">{ex.feePercent}</p>
+                  <p className="mt-0.5 text-[11px] text-[#808080]">{ex.fee} in USDC</p>
                 </div>
               </div>
+
+              {/* The brief's rule: fee, deposit, settlement date and counterparty beside the rate. */}
+              <dl className="mt-5 grid grid-cols-1 gap-x-4 gap-y-1.5 border-t border-white/[0.08] pt-4 text-[12px] sm:grid-cols-3">
+                <div className="flex justify-between gap-2 sm:block">
+                  <dt className="text-[#808080]">Deposit</dt>
+                  <dd className="text-white/90">
+                    {ex.depositPercent} · {ex.deposit}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2 sm:block">
+                  <dt className="text-[#808080]">Settles</dt>
+                  <dd className="text-white/90">{ex.settles}</dd>
+                </div>
+                <div className="flex justify-between gap-2 sm:block">
+                  <dt className="text-[#808080]">Counterparty</dt>
+                  <dd className="text-white/90">{ex.counterparty}</dd>
+                </div>
+              </dl>
 
               <div className="relative mt-6 h-24 w-full">
                 <svg
@@ -129,7 +159,10 @@ export function HeroSection() {
                 </span>
               </div>
 
-              <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06] pt-2 text-[13px]">
+              <p className="font-mono-ui mt-4 text-[10px] tracking-[0.14em] text-[#808080] uppercase">
+                Example locks
+              </p>
+              <div className="mt-2 divide-y divide-white/[0.06] border-t border-white/[0.06] pt-2 text-[13px]">
                 {RECENT_LOCKS.map((row) => (
                   <div
                     key={row.label}
@@ -150,6 +183,7 @@ export function HeroSection() {
                   </div>
                 ))}
               </div>
+              <p className="mt-3 text-[11px] leading-relaxed text-[#808080]">{ex.note}</p>
             </div>
 
             {/* Right: Floating summary panel */}
@@ -169,7 +203,7 @@ export function HeroSection() {
                 </li>
                 <li className="flex items-center gap-2.5 transition-transform duration-150 hover:translate-x-0.5">
                   <span className="text-[#8c8c8c]">✓</span>
-                  5–10% deposit held per lock in escrow
+                  {depositLine(terms)}
                 </li>
                 <li className="flex items-center gap-2.5 transition-transform duration-150 hover:translate-x-0.5">
                   <span className="text-[#8c8c8c]">✓</span>

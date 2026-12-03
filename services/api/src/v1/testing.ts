@@ -4,7 +4,7 @@
  */
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { SignJWT, createLocalJWKSet, type JWK } from "jose";
-import type { Address, Hex } from "viem";
+import { decodeFunctionData, type Address, type Hex } from "viem";
 import { expect } from "vitest";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { loadConfig, type CertaConfig } from "@certa/config";
@@ -28,7 +28,7 @@ import {
 } from "@certa/quoting";
 import { buildApi } from "../app.js";
 import type { QuotingDeps } from "./quotes.js";
-import type { LockChain, TxCall } from "./locks.js";
+import { LOCK_ABI, type LockChain, type TxCall } from "./locks.js";
 import type { SandboxChain } from "./sandbox.js";
 
 const spec = specValidator();
@@ -71,7 +71,8 @@ export interface Harness {
   partners: Set<string>;
   /** What managed execution sent, by wallet key; set `failSends` to make the chain refuse. */
   sends: Array<{ key: string; calls: TxCall[] }>;
-  chain: LockChain & { failSends: boolean };
+  /** `usedNonces`: quote nonces LockManager has seen, from createLock calls sent. */
+  chain: LockChain & { failSends: boolean; usedNonces: Set<bigint> };
   /** The sandbox chain: time travel calls and faucet sends are recorded; set the balances. */
   sandbox: SandboxChain & {
     advanced: Array<{ onchainId: bigint; maturity: bigint }>;
@@ -102,6 +103,11 @@ export function harness(
     env?: "local" | "production";
     /** false: run without Google sign-in configured (GOOGLE_CLIENT_IDS unset). */
     google?: boolean;
+    /**
+     * false: magic-link sign-in off, as deployed without CERTA_MAGIC_LINK=1. On by default:
+     * `signIn` (and so `partner`) signs in through it.
+     */
+    magicLink?: boolean;
   } = {},
 ): Harness {
   const url = process.env.DATABASE_URL!;
@@ -116,17 +122,25 @@ export function harness(
   const risk = new MemoryRiskReader(config);
   const partners = new Set<string>();
   const sends: Array<{ key: string; calls: TxCall[] }> = [];
-  const chain: LockChain & { failSends: boolean } = {
+  const chain: Harness["chain"] = {
     chainId: config.chain.id,
     lockManager: LOCK_MANAGER,
     settlement: "0x00000000000000000000000000000000005e771E",
     usdc: config.tokens.USDC.address as Address,
     eurc: config.tokens.EURC.address as Address,
     failSends: false,
+    usedNonces: new Set(),
+    async quoteNonceUsed(nonce) {
+      return chain.usedNonces.has(nonce);
+    },
     async send(key, calls) {
       if (chain.failSends)
         throw Object.assign(new Error("x"), { shortMessage: "execution reverted" });
       sends.push({ key, calls });
+      for (const call of calls) {
+        const f = decodeFunctionData({ abi: LOCK_ABI, data: call.data });
+        if (f.functionName === "createLock") chain.usedNonces.add(f.args[0].nonce);
+      }
       return calls.map(
         (_, i) =>
           `0x${String(sends.length).padStart(2, "0")}${String(i).padStart(62, "0")}` as `0x${string}`,
@@ -202,6 +216,7 @@ export function harness(
       sandbox,
       corsOrigins: ["https://docs.test"],
       signups: { take: () => signupsLeft-- > 0 },
+      magicLink: opts.magicLink ?? true,
       google:
         opts.google === false
           ? null

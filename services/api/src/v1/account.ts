@@ -28,7 +28,21 @@ export interface AccountDeps {
   secureCookies: boolean;
   /** Checks Google ID tokens. Null: GOOGLE_CLIENT_IDS is unset and Google sign-in answers 503. */
   google: GoogleIdTokens | null;
+  /** Magic-link sign-in (CERTA_MAGIC_LINK=1). Off: both magic-link routes answer 503. */
+  magicLink: boolean;
 }
+
+/**
+ * Google sign-in replaced the magic link (2026-12-03). The routes stay for tests and a future
+ * email sender, but a public route that writes rows and queues mail for any address is not
+ * left open while nobody uses it.
+ */
+const magicLinkOff = () =>
+  new ApiError(
+    503,
+    "UNAVAILABLE",
+    "Magic-link sign-in is switched off here (CERTA_MAGIC_LINK). Sign in with Google: POST /v1/auth/google.",
+  );
 
 type OrgRow = { id: string; name: string; mode: string; createdAt: Date };
 
@@ -82,6 +96,7 @@ const newPartnerId = () => `0x${randomBytes(32).toString("hex")}`;
 
 export function registerAccount(r: V1Router, d: AccountDeps): void {
   r.op<{ email: string }>("requestMagicLink", { kind: "public" }, async (c) => {
+    if (!d.magicLink) throw magicLinkOff();
     const auth = new Auth({ db: c.db, env: d.env, now: () => c.now });
     const token = await auth.magicLink(c.body.email);
     // Same answer either way, so the reply never says whether an address is known or capped.
@@ -97,6 +112,7 @@ export function registerAccount(r: V1Router, d: AccountDeps): void {
   });
 
   r.op<{ token: string }>("createSession", { kind: "public" }, async (c) => {
+    if (!d.magicLink) throw magicLinkOff();
     const auth = new Auth({ db: c.db, env: d.env, now: () => c.now });
     const { sessionToken, user } = await auth.signIn(c.body.token);
     await audit(c.db, { actor: `user:${user.email}` }, "session.created", `user:${user.id}`);

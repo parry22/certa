@@ -2,8 +2,10 @@
  * The developer sandbox (Phase 5): sign-up, faucet, time travel, scenarios, quote expiry, and
  * customer tokens for the Lock button widget.
  */
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
+import type { Hex } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import { activateLock, conforms, harness, type Harness } from "./testing.js";
 
@@ -103,6 +105,57 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
     expect(usdcOnly.statusCode).toBe(201);
     expect(usdcOnly.json()).toMatchObject({ usdc: "15000000", eurc: "0" });
     expect(usdcOnly.json().submitted).toHaveLength(1);
+  });
+
+  it("records a grant before sending, so a retry after a failed write never sends twice", async () => {
+    const { auth } = await h.partner();
+    const c = await approvedCustomer(auth);
+    const send = h.sandbox.faucetSend;
+    // The transfer goes, then the database refuses its hash (a NUL byte is not valid text in
+    // Postgres): the request fails after the send.
+    h.sandbox.faucetSend = async (...a) => `${await send(...a)}\u0000` as Hex;
+    const key = randomUUID();
+    const before = h.sandbox.sentFromFaucet.length;
+    let failed;
+    try {
+      failed = await h.post(
+        "/v1/sandbox/faucet",
+        { customerId: c.id },
+        { ...auth, "idempotency-key": key },
+      );
+    } finally {
+      h.sandbox.faucetSend = send;
+    }
+    expect(failed.statusCode).toBe(500);
+    expect(h.sandbox.sentFromFaucet.length).toBe(before + 1);
+    // The same request again: the grant counts, so the faucet refuses instead of sending.
+    const retry = await h.post(
+      "/v1/sandbox/faucet",
+      { customerId: c.id },
+      { ...auth, "idempotency-key": key },
+    );
+    expect(retry.statusCode, retry.body).toBe(429);
+    expect(h.sandbox.sentFromFaucet.length).toBe(before + 1);
+  });
+
+  it("does not count a grant whose transfer failed", async () => {
+    const { auth } = await h.partner();
+    const c = await approvedCustomer(auth);
+    const send = h.sandbox.faucetSend;
+    h.sandbox.faucetSend = async () => {
+      throw new Error("replacement transaction underpriced");
+    };
+    let failed;
+    try {
+      failed = await h.post("/v1/sandbox/faucet", { customerId: c.id }, auth);
+    } finally {
+      h.sandbox.faucetSend = send;
+    }
+    expect(failed.statusCode).toBe(422);
+    expect(conforms("sandboxFaucet", failed).code).toBe("TRANSACTION_FAILED");
+    const ok = await h.post("/v1/sandbox/faucet", { customerId: c.id }, auth);
+    expect(ok.statusCode, ok.body).toBe(201);
+    expect(ok.json().submitted).toHaveLength(1);
   });
 
   it("stops at the daily total across organisations, with Retry-After", async () => {
@@ -319,6 +372,51 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
       ).toBe(401);
       h.clock.advance(15 * 60_000);
       expect((await h.get(`/v1/quotes/${q.id}`, ct)).statusCode).toBe(401);
+    });
+
+    it("compares origins in their one spelling, and dies with the key that made it", async () => {
+      const { cookie, orgId, auth } = await h.partner();
+      const c = await approvedCustomer(auth);
+      const made = await h.post(
+        "/v1/api-keys",
+        { name: "widget server", scopes: ["read", "quote", "lock"] },
+        { cookie, "certa-organisation": orgId },
+      );
+      const key = made.json() as { id: string; secret: string };
+      const t = await h.post(
+        "/v1/customer-tokens",
+        { customerId: c.id, origin: "https://App.Partner.test:443" },
+        { authorization: `Bearer ${key.secret}` },
+      );
+      expect(t.statusCode, t.body).toBe(201);
+      expect(t.json().origin).toBe(ORIGIN);
+      const ct = { authorization: `Bearer ${t.json().token as string}` };
+      const q = await quote(auth, c.id);
+      expect((await h.get(`/v1/quotes/${q.id}`, { ...ct, origin: ORIGIN })).statusCode).toBe(200);
+      // The same origin spelt another way is the same origin.
+      expect(
+        (await h.get(`/v1/quotes/${q.id}`, { ...ct, origin: "https://APP.partner.test:443" }))
+          .statusCode,
+      ).toBe(200);
+      // Not an origin at all: refused at creation.
+      const bad = await h.post(
+        "/v1/customer-tokens",
+        { customerId: c.id, origin: "app.partner.test" },
+        auth,
+      );
+      expect(bad.statusCode).toBe(400);
+      expect(conforms("createCustomerToken", bad).field).toBe("origin");
+
+      // Revoking the key stops the tokens it handed out.
+      const revoked = await h.app.inject({
+        method: "DELETE",
+        url: `/v1/api-keys/${key.id}`,
+        headers: { cookie, "certa-organisation": orgId },
+      });
+      expect(revoked.statusCode).toBe(200);
+      const after = await h.get(`/v1/quotes/${q.id}`, { ...ct, origin: ORIGIN });
+      expect(after.statusCode).toBe(401);
+      expect(conforms("getQuote", after).code).toBe("UNAUTHORIZED");
     });
 
     it("answers browser preflights for the widget's routes and the docs site", async () => {

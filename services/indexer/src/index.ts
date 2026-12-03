@@ -12,7 +12,20 @@ import { linkLockChange } from "@certa/platform";
 import { startWorker } from "@certa/runtime";
 import type { Address } from "viem";
 
-const POLL_MS = Number(process.env.INDEXER_POLL_MS ?? 2_000);
+/**
+ * A whole number from env. Empty counts as unset (`KEY=` in `.env` must not mean 0: a batch of
+ * 0 blocks never advances the cursor, and a poll of 0 ms spins).
+ */
+function intEnv(name: string, fallback: bigint, min: bigint): bigint {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  if (!/^\d+$/.test(raw) || BigInt(raw) < min) {
+    throw new Error(`${name} must be a whole number of at least ${min}, not "${raw}"`);
+  }
+  return BigInt(raw);
+}
+
+const POLL_MS = Number(intEnv("INDEXER_POLL_MS", 2_000n, 1n));
 
 const config = loadConfig();
 const lockManager = config.contracts.LockManager as Address | undefined;
@@ -34,10 +47,10 @@ if (!lockManager) {
     source: new RpcLogSource(publicClient(config.chain.rpcUrl)),
     chainId: config.chain.id,
     lockManager,
-    startBlock: BigInt(process.env.INDEXER_START_BLOCK ?? 0),
+    startBlock: intEnv("INDEXER_START_BLOCK", 0n, 0n),
     // Arc finalises in one block; one confirmation guards against an RPC node that is behind.
-    confirmations: BigInt(process.env.INDEXER_CONFIRMATIONS ?? (config.env === "local" ? 0 : 1)),
-    batchBlocks: BigInt(process.env.INDEXER_BATCH_BLOCKS ?? 2_000),
+    confirmations: intEnv("INDEXER_CONFIRMATIONS", config.env === "local" ? 0n : 1n, 0n),
+    batchBlocks: intEnv("INDEXER_BATCH_BLOCKS", 2_000n, 1n),
     streams: eventStreams(config.contracts),
     // Public API locks follow the chain, and their lock.* webhooks are queued, in the same
     // transaction as the mirror.

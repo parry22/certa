@@ -178,6 +178,44 @@ describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
     expect(conforms("createLock", wrong).field).toBe("execution");
   });
 
+  it("never sends a managed lock twice when the database fails after the send", async () => {
+    const q = await quote({ customerId: managed.id, wallet: managed.wallet });
+    const send = h.chain.send;
+    // The chain takes the lock, then the database refuses what comes back (a NUL byte is not
+    // valid text in Postgres): the transaction rolls back after the send.
+    h.chain.send = async (key, calls) => (await send(key, calls)).map((x) => `${x}\u0000` as Hex);
+    const key = randomUUID();
+    const before = h.sends.length;
+    let failed;
+    try {
+      failed = await h.post(
+        "/v1/locks",
+        { quoteId: q.id, execution: "managed", reference: "inv-1" },
+        { ...p.auth, "idempotency-key": key },
+      );
+    } finally {
+      h.chain.send = send;
+    }
+    expect(failed.statusCode).toBe(500);
+    expect(h.sends.length).toBe(before + 1);
+    expect(await h.db.apiLock.count({ where: { quoteId: q.id } })).toBe(0);
+
+    // The retry, after the quote expired: nothing sent, the lock recorded as it was asked for,
+    // for the indexer to link by the quote's nonce.
+    h.clock.advance(60_000);
+    const retry = await h.post(
+      "/v1/locks",
+      { quoteId: q.id, execution: "managed", reference: "inv-1" },
+      { ...p.auth, "idempotency-key": key },
+    );
+    expect(retry.statusCode, retry.body).toBe(201);
+    expect(h.sends.length).toBe(before + 1);
+    const l = conforms("createLock", retry);
+    expect(l).toMatchObject({ status: "pending", reference: "inv-1", submitted: [] });
+    const row = await h.db.apiLock.findUniqueOrThrow({ where: { id: l.id } });
+    expect(row.execution).toBe("managed");
+  });
+
   it("lists with filters and reads one lock", async () => {
     const q = await quote();
     const l = (await h.post("/v1/locks", { quoteId: q.id }, p.auth)).json();

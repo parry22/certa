@@ -186,8 +186,8 @@ export class MemoryLedgerStore implements LedgerStore {
 }
 
 export interface Mismatch {
-  /** chain_vs_db: a lock differs; exposure: on-chain net vs the mirror; pool_reserve: the pool's reserves vs the active locks; venue_vs_fills: a venue position vs our fills. */
-  kind: "chain_vs_db" | "exposure" | "pool_reserve" | "venue_vs_fills";
+  /** chain_vs_db: a lock differs; exposure: on-chain net (per pair or per customer) vs the locks; escrow: CollateralEscrow's total vs the active deposits; pool_reserve: the pool's reserves vs the active locks; venue_vs_fills: a venue position vs our fills. */
+  kind: "chain_vs_db" | "exposure" | "escrow" | "pool_reserve" | "venue_vs_fills";
   subject: string;
   field: string;
   expected: string;
@@ -206,6 +206,8 @@ export interface ReconciliationRecord {
 
 export interface ReconciliationStore {
   save(r: ReconciliationRecord): Promise<void>;
+  /** When the newest stored run started, or null when there is none. */
+  lastStartedAt?(): Promise<Date | null>;
 }
 
 /** A person's sign-off on a run with mismatches. */
@@ -244,6 +246,12 @@ export class MemoryReconciliationStore implements ReconciliationStore, Reconcili
   constructor(private readonly events?: RiskEventStore) {}
   async save(r: ReconciliationRecord) {
     this.runs.push({ ...r, reviewedBy: null, reviewReason: null, reviewedAt: null });
+  }
+  async lastStartedAt() {
+    return this.runs.reduce<Date | null>(
+      (max, r) => (max === null || r.startedAt > max ? r.startedAt : max),
+      null,
+    );
   }
   async unreviewed() {
     return this.runs.filter((r) => !r.ok && r.reviewedAt === null);

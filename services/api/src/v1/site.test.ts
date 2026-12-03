@@ -133,6 +133,26 @@ describe.skipIf(!url)("/v1/site/interest", { timeout: 60_000 }, () => {
     expect(later.statusCode).toBe(202);
   });
 
+  it("counts an IPv6 client by its /64, not by each address in it", async () => {
+    freshHour();
+    const tag = randomUUID();
+    const from = (remoteAddress: string, i: number) =>
+      h.app.inject({
+        method: "POST",
+        url: "/v1/site/interest",
+        remoteAddress,
+        payload: { kind: "demo", email: `v6-${i}+${tag}@example.com` },
+        headers: { "idempotency-key": randomUUID() },
+      });
+    // Ten addresses of one /64: one client, so the eleventh request is refused.
+    for (let i = 1; i <= 10; i++) {
+      expect((await from(`2001:db8:5:6::${i.toString(16)}`, i)).statusCode).toBe(202);
+    }
+    expect((await from("2001:db8:5:6:ffff::1", 11)).statusCode).toBe(429);
+    // Another /64 is another client.
+    expect((await from("2001:db8:5:7::1", 12)).statusCode).toBe(202);
+  });
+
   it("may be called from any web origin", async () => {
     const res = await h.app.inject({
       method: "OPTIONS",

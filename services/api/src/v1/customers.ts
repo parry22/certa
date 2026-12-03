@@ -8,6 +8,7 @@ import {
   audit,
   customerView,
   newCustomerToken,
+  normaliseOrigin,
   startKyb,
   type KybChecks,
   type SecretBox,
@@ -136,6 +137,16 @@ export function registerCustomers(r: V1Router, d: CustomerDeps): void {
     { kind: "principal", scope: "lock" },
     async (c) => {
       const p = c.principal;
+      // Stored in the spelling browsers send in `Origin`, so the check is a plain comparison.
+      const origin = normaliseOrigin(c.body.origin);
+      if (!origin) {
+        throw new ApiError(
+          400,
+          "INVALID_REQUEST",
+          "origin must be an http(s) origin such as https://app.example.com.",
+          "origin",
+        );
+      }
       const customer = await customerOf(c.db, p, c.body.customerId);
       const t = newCustomerToken(p.mode);
       const expiresAt = new Date(c.now.getTime() + (c.body.ttlSeconds ?? 900) * 1000);
@@ -145,7 +156,7 @@ export function registerCustomers(r: V1Router, d: CustomerDeps): void {
           mode: p.mode,
           customerId: customer.id,
           hash: t.hash,
-          origin: c.body.origin,
+          origin,
           createdBy: p.actor.id,
           expiresAt,
           createdAt: c.now,

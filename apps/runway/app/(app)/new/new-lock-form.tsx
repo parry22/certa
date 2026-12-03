@@ -33,11 +33,14 @@ export function NewLockForm({
   presets: basePresets,
   initial,
   balanceUsdc,
+  name,
 }: {
   limits: AppLimits;
   presets: TenorPreset[];
   initial: { amount: string; side: Side; tenorSeconds: number | null };
   balanceUsdc: string | null;
+  /** The product name from config (`productName()`), read on the server. */
+  name: string;
 }) {
   const router = useRouter();
   const isClient = useIsClient();
@@ -158,7 +161,7 @@ export function NewLockForm({
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           error={labelCheck.ok ? undefined : labelCheck.message}
-          hint="Optional. Your own name for this lock, shown on the exposure map. Stored by Certa only, never on-chain."
+          hint={`Optional. Your own name for this lock, shown on the exposure map. Stored by ${name} only, never on-chain.`}
         />
 
         <fieldset className="flex flex-col gap-2">

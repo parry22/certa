@@ -18,6 +18,7 @@ import {
 } from "../lib/certa";
 import { findCompany, setUpCompany, COUNTRIES } from "../lib/company";
 import { appLimits, counterpartyLabel } from "../lib/config";
+import { safeNext } from "../lib/next-path";
 import { appError, attempt, fail, toUserError } from "../lib/errors";
 import { isAmount, movedCost } from "../lib/exit";
 import { checkReference } from "../lib/reference";
@@ -60,12 +61,6 @@ function checkKey(key: unknown): string {
     fail("INVALID_REQUEST", "Invalid request", "The idempotency key is not valid.");
   }
   return key;
-}
-
-function safeNext(next: string): string {
-  return next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/sign-in")
-    ? next
-    : "/locks";
 }
 
 function validCountry(code: string): boolean {
@@ -277,7 +272,7 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
       fail(
         "NO_MANAGED_WALLET",
         "Your company has no sandbox wallet",
-        "Runway Lock signs with the Certa-held sandbox wallet, and this company was created without one.",
+        `Runway Lock signs with the ${productName()}-held sandbox wallet, and this company was created without one.`,
       );
     }
     const q = await certa.quotes.create({

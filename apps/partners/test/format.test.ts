@@ -11,7 +11,9 @@ import {
   safeNext,
   summariseLocks,
   usdWhole,
+  widgetScript,
   widgetSnippet,
+  WIDGET_UNPUBLISHED_NOTE,
 } from "../lib/format";
 
 const KEY = `sk_test_${"a".repeat(40)}`;
@@ -42,6 +44,21 @@ describe("safeNext", () => {
     expect(safeNext("/\\evil.example")).toBe("/overview");
     expect(safeNext("https://evil.example")).toBe("/overview");
     expect(safeNext(undefined)).toBe("/overview");
+  });
+  it("refuses control characters, backslashes and paths that resolve elsewhere", () => {
+    expect(safeNext("/ok?x=1")).toBe("/ok?x=1");
+    for (const next of [
+      "/%09/evil.com",
+      "/\t/evil.com",
+      "//evil.com",
+      "/\\evil.com",
+      "https://evil.com",
+      "/.//evil.com",
+      "/%5Cevil.com",
+      "evil.com",
+    ]) {
+      expect(safeNext(next), JSON.stringify(next)).toBe("/overview");
+    }
   });
 });
 
@@ -124,6 +141,7 @@ describe("summariseLocks", () => {
 describe("widgetSnippet", () => {
   it("uses the widget's real tag and attributes", () => {
     const s = widgetSnippet({
+      script: { src: "https://cdn.example.com/certa-widget.js" },
       apiUrl: "http://localhost:4000",
       token: "ct_test_x",
       customerId: "c1",
@@ -139,5 +157,43 @@ describe("widgetSnippet", () => {
     ]) {
       expect(s).toContain(a);
     }
+  });
+  it("loads the script only from the configured URL, with SRI when a hash is set", () => {
+    const base = {
+      apiUrl: "http://localhost:4000",
+      token: "t",
+      customerId: "c1",
+      counterparty: "A",
+    };
+    expect(widgetSnippet({ ...base, script: null })).toBeNull();
+    expect(WIDGET_UNPUBLISHED_NOTE).toBe(
+      "The widget script URL is set when @certa/widget is published.",
+    );
+    expect(widgetScript({})).toBeNull();
+    expect(widgetScript({ NEXT_PUBLIC_CERTA_WIDGET_URL: "" })).toBeNull();
+    expect(
+      widgetScript({ NEXT_PUBLIC_CERTA_WIDGET_URL: "http://cdn.example.com/w.js" }),
+    ).toBeNull();
+    expect(widgetScript({ NEXT_PUBLIC_CERTA_WIDGET_URL: "javascript:alert(1)" })).toBeNull();
+    const plain = widgetScript({ NEXT_PUBLIC_CERTA_WIDGET_URL: "https://cdn.example.com/w.js" });
+    expect(plain).toEqual({ src: "https://cdn.example.com/w.js" });
+    const s1 = widgetSnippet({ ...base, script: plain })!;
+    expect(s1).toContain('<script src="https://cdn.example.com/w.js"></script>');
+    expect(s1).not.toContain("unpkg.com");
+    expect(s1).not.toContain("integrity");
+    const hash = `sha384-${"A".repeat(64)}`;
+    const sri = widgetScript({
+      NEXT_PUBLIC_CERTA_WIDGET_URL: "https://cdn.example.com/w.js",
+      NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY: hash,
+    });
+    expect(widgetSnippet({ ...base, script: sri })).toContain(
+      `<script src="https://cdn.example.com/w.js" integrity="${hash}" crossorigin="anonymous"></script>`,
+    );
+    expect(
+      widgetScript({
+        NEXT_PUBLIC_CERTA_WIDGET_URL: "https://cdn.example.com/w.js",
+        NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY: 'x" onload="alert(1)',
+      }),
+    ).toEqual({ src: "https://cdn.example.com/w.js" });
   });
 });

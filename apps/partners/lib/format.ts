@@ -15,12 +15,35 @@ export function keyInfo(key: string): { mode: Mode; prefix: string } | null {
   return { mode: m[1] as Mode, prefix: key.trim().slice(0, 12) };
 }
 
-/** Where to go after signing in: only a path on this site, never another origin. */
-export function safeNext(next: string | null | undefined, fallback = "/overview"): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) {
+const NEXT_BASE = "http://x.invalid";
+/** Control characters (C0, DEL, C1) and backslashes: browsers strip or rewrite them in URLs. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
+const NEXT_UNSAFE = /[\u0000-\u001f\u007f-\u009f\\]/;
+
+/**
+ * Where to go after signing in: only a path on this site, never another origin.
+ * Refuses control characters and backslashes, raw or percent-encoded (`/\t/evil.com` and
+ * `/%09/evil.com` resolve to evil.com in a browser), resolves the rest against a throwaway
+ * origin and keeps it only if it stays there. Returns path, query and fragment.
+ */
+export function safeNext(next: unknown, fallback = "/overview"): string {
+  if (typeof next !== "string" || !next.startsWith("/")) return fallback;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(next);
+  } catch {
     return fallback;
   }
-  return next;
+  if (NEXT_UNSAFE.test(next) || NEXT_UNSAFE.test(decoded)) return fallback;
+  let url: URL;
+  try {
+    url = new URL(next, NEXT_BASE);
+  } catch {
+    return fallback;
+  }
+  // `/.//evil.com` resolves to the path `//evil.com`, which a browser reads as another host.
+  if (url.origin !== NEXT_BASE || url.pathname.startsWith("//")) return fallback;
+  return url.pathname + url.search + url.hash;
 }
 
 export const MARKUP_MAX_BPS = 500;
@@ -166,16 +189,62 @@ export function summariseLocks(locks: ReadonlyArray<{ status: string; partnerMar
   return { total: locks.length, byStatus, markupMinor };
 }
 
-/** The script-tag install of the Lock button, filled in for one customer token. */
+export interface WidgetScript {
+  src: string;
+  /** Subresource Integrity hash ("sha384-…"), only when one is configured. */
+  integrity?: string;
+}
+
+const SRI_RE = /^sha(256|384|512)-[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Where the Lock button's script is served from: `NEXT_PUBLIC_CERTA_WIDGET_URL` (an https URL,
+ * or http on localhost), with `NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY` as its SRI hash if set.
+ * Null until @certa/widget is published somewhere we control: no snippet points at a guess.
+ */
+export function widgetScript(
+  env: Record<string, string | undefined> = {
+    NEXT_PUBLIC_CERTA_WIDGET_URL: process.env.NEXT_PUBLIC_CERTA_WIDGET_URL,
+    NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY: process.env.NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY,
+  },
+): WidgetScript | null {
+  const raw = env.NEXT_PUBLIC_CERTA_WIDGET_URL?.trim();
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+  if (/["<>\s]/.test(url.href)) return null;
+  const integrity = env.NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY?.trim();
+  return integrity && SRI_RE.test(integrity) ? { src: url.href, integrity } : { src: url.href };
+}
+
+/** Shown instead of the snippet while there is no widget script URL. */
+export const WIDGET_UNPUBLISHED_NOTE =
+  "The widget script URL is set when @certa/widget is published.";
+
+/**
+ * The script-tag install of the Lock button, filled in for one customer token. Null when no
+ * widget script URL is configured (see `widgetScript`).
+ */
 export function widgetSnippet(o: {
+  script: WidgetScript | null;
   apiUrl: string;
   token: string;
   customerId: string;
   amountMinor?: string;
   tenorSeconds?: number;
   counterparty: string;
-}): string {
-  return `<script src="https://unpkg.com/@certa/widget@0.1.0/dist/certa-widget.js"></script>
+}): string | null {
+  if (!o.script) return null;
+  const sri = o.script.integrity
+    ? ` integrity="${o.script.integrity}" crossorigin="anonymous"`
+    : "";
+  return `<script src="${o.script.src}"${sri}></script>
 <certa-lock-button
   api-url="${o.apiUrl}"
   token="${o.token}"

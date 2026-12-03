@@ -189,7 +189,7 @@ export function PricingWorkbench({
 
               <div className="mt-6">
                 <p className="font-mono-ui text-[11px] tracking-[0.14em] text-[#808080] uppercase">
-                  Guaranteed Payout
+                  Indicative payout
                 </p>
                 <p
                   key={`${amountInput}-${days}`}

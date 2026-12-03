@@ -22,6 +22,10 @@ if (existsSync(rootEnv)) {
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // A self-contained server for the Coolify container (W14, deploy/Dockerfile target `web`).
+  // `next start` still serves the build for Playwright and Lighthouse; it only logs a warning.
+  output: "standalone",
+  outputFileTracingRoot: repoRoot,
   turbopack: { root: repoRoot },
   // W6: the first redesign's pages moved; old links keep working (308).
   async redirects() {
