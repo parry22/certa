@@ -10,6 +10,7 @@ import { Terms } from "../../../components/quote-terms";
 import { skewOf, useCountdown } from "../../../components/use-countdown";
 import { useIsClient } from "../../../components/use-is-client";
 import { upfrontMinor, usdc } from "../../../lib/format";
+import { checkReference } from "../../../lib/reference";
 import { describeTenor, type TenorPreset } from "../../../lib/tenor";
 import type { AppLimits, QuoteView, Side, UserError } from "../../../lib/types";
 
@@ -56,6 +57,8 @@ export function NewLockForm({
   const [presetId, setPresetId] = useState(match?.id ?? (linked ? "link" : "30d"));
   const [date, setDate] = useState("");
   const [hour, setHour] = useState(9);
+  const [label, setLabel] = useState("");
+  const labelCheck = checkReference(label);
 
   const [quote, setQuote] = useState<QuoteView | null>(null);
   const [skew, setSkew] = useState(0);
@@ -104,11 +107,16 @@ export function NewLockForm({
   }
 
   function lock() {
-    if (!quote) return;
+    if (!quote || !labelCheck.ok) return;
     const q = quote;
+    const reference = labelCheck.reference;
     startLock(async () => {
       // One key per quote: a retried click replays the first answer and never locks twice.
-      const r = await lockQuote({ quoteId: q.id, idempotencyKey: `runway-lock-${q.id}` });
+      const r = await lockQuote({
+        quoteId: q.id,
+        idempotencyKey: `runway-lock-${q.id}`,
+        ...(reference !== undefined ? { reference } : {}),
+      });
       if (r.ok) router.push(`/locks/${r.data.id}`);
       else setError(r.error);
     });
@@ -140,6 +148,17 @@ export function NewLockForm({
           }}
           hint={`Up to ${maxUsdc.toLocaleString("en-US")} USDC per lock. For more, or many dates, use a schedule.`}
           required
+        />
+
+        <Input
+          label="Label"
+          name="reference"
+          autoComplete="off"
+          placeholder="Payroll Jan 2027"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          error={labelCheck.ok ? undefined : labelCheck.message}
+          hint="Optional. Your own name for this lock, shown on the exposure map. Stored by Certa only, never on-chain."
         />
 
         <fieldset className="flex flex-col gap-2">
@@ -317,7 +336,7 @@ export function NewLockForm({
                 </p>
               ) : null}
               <div className="mt-5 flex flex-wrap gap-3">
-                <Button size="lg" disabled={left <= 0 || locking} onClick={lock}>
+                <Button size="lg" disabled={left <= 0 || locking || !labelCheck.ok} onClick={lock}>
                   {locking ? "Locking on-chain…" : "Lock this rate"}
                 </Button>
                 {left <= 0 ? (

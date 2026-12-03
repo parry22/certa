@@ -126,12 +126,18 @@ const SANDBOX_ABI = parseAbi([
   "function graceFor(uint64 createdAt) view returns (uint64)",
   "function balanceOf(address account) view returns (uint256)",
   "function transfer(address to, uint256 amount) returns (bool)",
+  "function setPartner(bytes32 partnerId, address payout, uint16 shareBps, bool active)",
 ]);
 
 /**
  * The sandbox's chain (Phase 5): time travel on SandboxLockManager from
  * SANDBOX_TIME_TRAVEL_PRIVATE_KEY, and the faucet wallet FAUCET_PRIVATE_KEY. Both fall back to
  * anvil's public key 0 on the local chain. Null outside local and sandbox.
+ *
+ * Partner activation (FeeRouter.setPartner) needs FeeRouter's admin role, which only the
+ * deployer holds. Only a local run of the sandbox deployment has it: anvil's key 0 deployed
+ * the contracts and is the time-travel key there. The hosted sandbox's keys each hold one
+ * role, so activation stays off there (and on every main deployment).
  */
 export function sandboxChainFromConfig(
   config: CertaConfig,
@@ -161,6 +167,9 @@ export function sandboxChainFromConfig(
     minMaxFeePerGas: BigInt(config.chain.minMaxFeePerGasWei),
   });
   const faucet = signer(faucetKey);
+  const feeRouter = c.FeeRouter as Address | undefined;
+  const adminKey =
+    config.env === "local" && config.deployment === "sandbox" && feeRouter ? timeKey : undefined;
   const token = (t: "USDC" | "EURC") => config.tokens[t].address as Address;
   const balance = (t: "USDC" | "EURC") =>
     client.readContract({
@@ -198,6 +207,20 @@ export function sandboxChainFromConfig(
       const [usdc, eurc] = await Promise.all([balance("USDC"), balance("EURC")]);
       return { usdc, eurc };
     },
+    faucetAddress: faucet.account.address,
+    activatePartner:
+      adminKey && feeRouter
+        ? (partnerId, payout) =>
+            sendRaw(
+              signer(adminKey),
+              feeRouter,
+              encodeFunctionData({
+                abi: SANDBOX_ABI,
+                functionName: "setPartner",
+                args: [partnerId, payout, 0, true],
+              }),
+            )
+        : null,
     faucetSend(t, to, amount) {
       return sendRaw(
         faucet,

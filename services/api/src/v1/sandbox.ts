@@ -1,7 +1,7 @@
 /**
- * The developer sandbox (Phase 5): self-serve sign-up, the testnet faucet, time travel and
- * scenarios. Every route answers NOT_AVAILABLE_IN_MODE outside local runs and the sandbox,
- * where there is no real money.
+ * The developer sandbox (Phase 5): self-serve sign-up, the testnet faucet, time travel,
+ * scenarios and partner activation for markups. Every route answers NOT_AVAILABLE_IN_MODE
+ * outside local runs and the sandbox, where there is no real money.
  */
 import { randomBytes } from "node:crypto";
 import { getAddress, type Address, type Hex } from "viem";
@@ -9,6 +9,7 @@ import {
   audit,
   modeOf,
   newApiKey,
+  safeError,
   sandboxToolsAllowed,
   scopesOfRole,
   type Principal,
@@ -43,6 +44,14 @@ export interface SandboxChain {
   faucetBalances(): Promise<{ usdc: bigint; eurc: bigint }>;
   /** Send tokens from the faucet wallet; resolves once confirmed. */
   faucetSend(token: "USDC" | "EURC", to: Address, amount: bigint): Promise<Hex>;
+  /** The faucet wallet: where sandbox markups are paid when no payout address is given. */
+  faucetAddress: Address;
+  /**
+   * FeeRouter.setPartner(partnerId, payout, 0, true) on the sandbox's own contracts, from a
+   * key with FeeRouter's admin role; resolves once confirmed. Null where the API holds no such
+   * key: everywhere but a local run of the sandbox deployment (anvil's key 0 deployed it).
+   */
+  activatePartner: ((partnerId: Hex, payout: Address) => Promise<Hex>) | null;
 }
 
 /** Sign-ups per address; in memory, so per API process (the sandbox runs one). */
@@ -127,6 +136,18 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
       await c.db.member.create({
         data: { organisationId: org.id, userId: user.id, role: "owner" },
       });
+      // Markups work from the start where the API can activate the payout address. Best
+      // effort: a sign-up never fails over it (POST /v1/sandbox/partner/activate retries).
+      let partner: Record<string, string> | null = null;
+      if (d.chain?.activatePartner) {
+        const payout = d.chain.faucetAddress;
+        try {
+          const tx = await d.chain.activatePartner(org.partnerId as Hex, payout);
+          partner = { payout, tx };
+        } catch (e) {
+          partner = { error: safeError(e).message };
+        }
+      }
       const key = newApiKey(modeOf(d.env));
       const row = await c.db.apiKey.create({
         data: {
@@ -140,7 +161,7 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
         },
       });
       await audit(c.db, { actor: `user:${email}` }, "sandbox.signup", `organisation:${org.id}`, {
-        after: { name: org.name, apiKey: row.prefix },
+        after: { name: org.name, apiKey: row.prefix, partner },
       });
       return {
         status: 201,
@@ -228,6 +249,42 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
           submitted,
           nextAvailableAt: new Date(grant.createdAt.getTime() + FAUCET_EVERY_MS).toISOString(),
         },
+      };
+    },
+  );
+
+  r.op<{ payout?: string }>(
+    "activateSandboxPartner",
+    { kind: "principal", scope: "admin" },
+    async (c) => {
+      if (!allowed) throw notHere();
+      if (!d.chain) throw noChain();
+      if (!d.chain.activatePartner) {
+        throw new ApiError(
+          422,
+          "NOT_AVAILABLE_IN_MODE",
+          "Activating a payout address needs FeeRouter's admin key, which only a local run of the sandbox contracts (CERTA_DEPLOYMENT=sandbox) holds. Ask Certa to activate it, or quote with markupBps 0.",
+        );
+      }
+      const p = c.principal;
+      const org = await c.db.organisation.findUniqueOrThrow({ where: { id: p.organisationId } });
+      const payout = (c.body.payout ? getAddress(c.body.payout) : d.chain.faucetAddress) as Address;
+      let tx: Hex;
+      try {
+        tx = await d.chain.activatePartner(org.partnerId as Hex, payout);
+      } catch (e) {
+        throw new ApiError(
+          422,
+          "TRANSACTION_FAILED",
+          `The chain refused FeeRouter.setPartner: ${safeError(e).message}.`,
+        );
+      }
+      await audit(c.db, p, "sandbox.partner_activated", `organisation:${org.id}`, {
+        after: { partnerId: org.partnerId, payout, shareBps: 0, tx },
+      });
+      return {
+        status: 200,
+        body: { partnerId: org.partnerId, payout, active: true, submitted: [tx] },
       };
     },
   );

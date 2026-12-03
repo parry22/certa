@@ -6,12 +6,16 @@
  *
  * While venues are mocks their state lives in the hedger process, which runs this loop
  * itself; this worker then only serves /health and logs why.
+ *
+ * In both cases it compares the config with the deployed contracts at start and every hour
+ * (soft risk event per field that differs; never pauses), and reports the result in /health.
  */
 import { systemClock } from "@certa/adapters";
 import { loadConfig } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
 import { wireEngine } from "@certa/hedging";
-import { startWorker } from "@certa/runtime";
+import { pingRedis, runHealthChecks, startWorker, workerRunning } from "@certa/runtime";
+import { serveHealth } from "./health.js";
 
 const config = loadConfig();
 const db = createDb(config.databaseUrl);
@@ -19,7 +23,7 @@ await requireAppRole(db, config.env);
 const engine = wireEngine(config, db, systemClock);
 
 let reconcile: (() => Promise<unknown>) | null = null;
-const { log, onClose } = await startWorker({
+const { log, onClose, health, healthRedis, worker } = await startWorker({
   name: "risk",
   healthPort: Number(process.env.HEALTH_PORT ?? 4011),
   processor: async (job) => {
@@ -28,6 +32,23 @@ const { log, onClose } = await startWorker({
     return reconcile();
   },
 });
+
+const configCheck = engine.configCheck(log);
+if (configCheck) {
+  configCheck.start();
+  onClose(() => configCheck.stop());
+} else {
+  log.info("No deployed contracts in the config: the config-vs-chain check is off.");
+}
+serveHealth(
+  health,
+  () =>
+    runHealthChecks("risk", config, {
+      redis: () => pingRedis(healthRedis),
+      worker: workerRunning(worker),
+    }),
+  () => configCheck?.status() ?? null,
+);
 
 if (engine.mockVenues) {
   log.info("Venues are mocks: the risk loop runs inside the hedger process. Nothing to do here.");

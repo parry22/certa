@@ -54,11 +54,18 @@ export function payloadFromForm(form: FormData): InterestPayload | { error: stri
 
 /**
  * `idempotencyKey` is one per form submission, reused when the visitor retries the same
- * submission, so a retry after a timeout never records the request twice.
+ * submission, so a retry after a timeout never records the request twice. `forwardedFor` is
+ * the visitor's IP (see visitor-ip.ts), sent as X-Forwarded-For so the API's 10-an-hour limit
+ * counts each visitor rather than this server.
  */
 export async function submitInterest(
   payload: InterestPayload,
-  opts: { apiUrl: string; idempotencyKey: string; fetchImpl?: typeof fetch },
+  opts: {
+    apiUrl: string;
+    idempotencyKey: string;
+    forwardedFor?: string | null;
+    fetchImpl?: typeof fetch;
+  },
 ): Promise<InterestState> {
   const doFetch = opts.fetchImpl ?? fetch;
   let res: Response;
@@ -69,6 +76,7 @@ export async function submitInterest(
         "content-type": "application/json",
         accept: "application/json",
         "idempotency-key": opts.idempotencyKey,
+        ...(opts.forwardedFor ? { "x-forwarded-for": opts.forwardedFor } : {}),
       },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(TIMEOUT_MS),

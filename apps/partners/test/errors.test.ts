@@ -2,7 +2,7 @@ import { CertaError } from "@certa/sdk";
 import { describe, expect, it } from "vitest";
 import { explainError } from "../lib/errors";
 import { ALL_EVENT_TYPES_LISTED, EVENT_TYPES, isEventType } from "../lib/events";
-import { isAddress, parseCountry, parseOrigin, parseTtl } from "../lib/validate";
+import { isAddress, parseCountry, parseOrigin, parseReference, parseTtl } from "../lib/validate";
 
 describe("explainError", () => {
   it("keeps the API's code and message and adds what to do", () => {
@@ -29,6 +29,26 @@ describe("explainError", () => {
     const e = explainError(new CertaError({ status: 0, code: "NETWORK_ERROR", message: "down" }));
     expect(e.title).toBe("Cannot reach the API");
     expect(e.docsUrl).toBeNull();
+  });
+  it("explains PRICE_MOVED and the new PARTNER_NOT_ACTIVE", () => {
+    const moved = explainError(
+      new CertaError({
+        status: 422,
+        code: "PRICE_MOVED",
+        message: "The early exit now costs more.",
+        field: "maxCost",
+        detail: { cost: "1250000", maxCost: "1200000" },
+      }),
+    );
+    expect(moved).toMatchObject({ title: "Exit price moved", field: "maxCost" });
+    expect(moved.hint).toMatch(/nothing was signed/);
+    expect(moved.docsUrl).toMatch(/\/errors#price_moved$/);
+    const partner = explainError(
+      new CertaError({ status: 422, code: "PARTNER_NOT_ACTIVE", message: "Not active." }),
+    );
+    expect(partner.hint).toMatch(/FeeRouter/);
+    expect(partner.hint).toMatch(/in any mode/);
+    expect(partner.hint).not.toMatch(/live mode/);
   });
   it("handles unknown codes and plain errors", () => {
     expect(
@@ -70,5 +90,25 @@ describe("validate", () => {
   it("checks addresses", () => {
     expect(isAddress(`0x${"a".repeat(40)}`)).toBe(true);
     expect(isAddress("0x123")).toBe(false);
+  });
+});
+
+describe("parseReference", () => {
+  it("trims, and treats empty as no reference", () => {
+    expect(parseReference("  Payroll Jan 2027 ")).toEqual({
+      ok: true,
+      reference: "Payroll Jan 2027",
+    });
+    expect(parseReference(" ")).toEqual({ ok: true, reference: null });
+  });
+  it("counts characters, not UTF-16 units", () => {
+    expect(parseReference("€".repeat(100)).ok).toBe(true);
+    expect(parseReference("💶".repeat(100)).ok).toBe(true);
+    expect(parseReference("x".repeat(101)).ok).toBe(false);
+  });
+  it("refuses control characters", () => {
+    expect(parseReference("a\u0007b").ok).toBe(false);
+    expect(parseReference("two\nlines").ok).toBe(false);
+    expect(parseReference("tab\tinside").ok).toBe(false);
   });
 });

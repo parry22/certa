@@ -8,7 +8,8 @@ import { PageHead } from "../../../components/page-head";
 import { LockStatusBadge, lockStatusLabel, LOCK_STATUSES } from "../../../components/status";
 import { call, collect, requireSession } from "../../../lib/certa";
 import { formatUtc, legs, rateLabel } from "../../../lib/format";
-import { isUuid } from "../../../lib/validate";
+import { formError } from "../../../lib/errors";
+import { isUuid, parseReference } from "../../../lib/validate";
 
 export const metadata: Metadata = { title: "Locks" };
 
@@ -18,29 +19,38 @@ const selectCls =
 export default async function Locks({
   searchParams,
 }: {
-  searchParams: Promise<{ customer?: string; status?: string; after?: string }>;
+  searchParams: Promise<{ customer?: string; status?: string; reference?: string; after?: string }>;
 }) {
   const sp = await searchParams;
   const customerId = sp.customer && isUuid(sp.customer) ? sp.customer : undefined;
+  // An exact match on the lock's reference, trimmed the way it was stored.
+  const refInput = typeof sp.reference === "string" ? sp.reference : "";
+  const ref = parseReference(refInput);
+  const reference = ref.ok ? (ref.reference ?? undefined) : undefined;
   const status = LOCK_STATUSES.find((s) => s === sp.status);
   const after = sp.after && isUuid(sp.after) ? sp.after : undefined;
   const { certa } = await requireSession();
   const [page, customers] = await Promise.all([
-    call(() =>
-      certa.locks.list({
-        limit: 25,
-        ...(customerId ? { customerId } : {}),
-        ...(status ? { status } : {}),
-        ...(after ? { startingAfter: after } : {}),
-      }),
-    ),
+    ref.ok
+      ? call(() =>
+          certa.locks.list({
+            limit: 25,
+            ...(customerId ? { customerId } : {}),
+            ...(status ? { status } : {}),
+            ...(reference ? { reference } : {}),
+            ...(after ? { startingAfter: after } : {}),
+          }),
+        )
+      : Promise.resolve({ ok: false as const, error: formError(ref.error, "reference") }),
     call(() => collect((p) => certa.customers.list(p), 500)),
   ]);
   const names = new Map(customers.ok ? customers.data.items.map((c) => [c.id, c.name]) : []);
   const filters = new URLSearchParams({
     ...(customerId ? { customer: customerId } : {}),
     ...(status ? { status } : {}),
+    ...(reference ? { reference } : {}),
   });
+  const filtered = Boolean(customerId || status || reference);
   const pageHref = (cursor?: string) => {
     const q = new URLSearchParams(filters);
     if (cursor) q.set("after", cursor);
@@ -62,7 +72,10 @@ export default async function Locks({
         <p>Every lock your customers have made, newest first.</p>
       </PageHead>
 
-      <form method="get" className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+      <form
+        method="get"
+        className="grid gap-3 sm:grid-cols-2 sm:items-end lg:grid-cols-[1fr_1fr_1fr_auto]"
+      >
         <div className="flex flex-col gap-1.5">
           <label htmlFor="f-customer" className="eyebrow">
             Customer
@@ -96,11 +109,24 @@ export default async function Locks({
             ))}
           </select>
         </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="f-reference" className="eyebrow">
+            Reference
+          </label>
+          <input
+            id="f-reference"
+            name="reference"
+            defaultValue={refInput.trim()}
+            placeholder="Exact match, e.g. Payroll Jan 2027"
+            autoComplete="off"
+            className={selectCls}
+          />
+        </div>
         <div className="flex gap-3">
           <button type="submit" className="fyn-pill-dark h-10">
             Filter
           </button>
-          {customerId || status ? (
+          {filtered || !ref.ok ? (
             <Link href="/locks" className="fyn-pill-dark h-10">
               Clear
             </Link>
@@ -114,7 +140,7 @@ export default async function Locks({
             caption="Locks"
             rows={page.data.data}
             rowKey={(l) => l.id}
-            empty={customerId || status ? "No locks match these filters." : "No locks yet."}
+            empty={filtered ? "No locks match these filters." : "No locks yet."}
             columns={[
               {
                 key: "created",
@@ -136,6 +162,18 @@ export default async function Locks({
                     {names.get(l.customerId) ?? l.customerId.slice(0, 8)}
                   </Link>
                 ),
+              },
+              {
+                key: "reference",
+                header: "Reference",
+                cell: (l) =>
+                  l.reference ? (
+                    <span className="block max-w-56 truncate" title={l.reference}>
+                      {l.reference}
+                    </span>
+                  ) : (
+                    <span className="text-ink-dim">—</span>
+                  ),
               },
               {
                 key: "status",

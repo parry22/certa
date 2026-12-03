@@ -274,3 +274,124 @@ describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
     expect(terms.cost).toBe(BigInt(res.cost));
   });
 });
+
+describe.skipIf(!url)(
+  "/v1 locks: reference and early-exit price bound",
+  { timeout: 60_000 },
+  () => {
+    let h: Harness;
+    beforeAll(() => {
+      h = harness();
+    });
+    afterAll(() => h.close());
+
+    /** A partner of its own (a rate move applies to the whole organisation) and a customer. */
+    async function setup() {
+      const p = await h.partner();
+      const c = (
+        await h.post("/v1/customers", { name: "Acme", country: "DE", wallets: [WALLET] }, p.auth)
+      ).json();
+      await h.db.customer.update({ where: { id: c.id }, data: { kybStatus: "approved" } });
+      const lock = async (extra: object = {}) => {
+        const q = await h.post(
+          "/v1/quotes",
+          {
+            pair: "USDC/EURC",
+            side: "sell_base",
+            usdcNotional: "1000000000",
+            tenorSeconds: 7 * 86400,
+            customerId: c.id,
+          },
+          p.auth,
+        );
+        expect(q.statusCode, q.body).toBe(201);
+        const res = await h.post("/v1/locks", { quoteId: q.json().id, ...extra }, p.auth);
+        expect(res.statusCode, res.body).toBe(201);
+        return conforms("createLock", res);
+      };
+      return { p, customerId: c.id as string, lock };
+    }
+
+    it("stores the partner's reference, returns it (null when unset) and filters by it", async () => {
+      const { p, lock } = await setup();
+      const labelled = await lock({ reference: "Payroll Jan 2027" });
+      expect(labelled.reference).toBe("Payroll Jan 2027");
+      const plain = await lock();
+      expect(plain.reference).toBeNull();
+      expect(conforms("getLock", await h.get(`/v1/locks/${labelled.id}`, p.auth)).reference).toBe(
+        "Payroll Jan 2027",
+      );
+      expect(
+        conforms("getLock", await h.get(`/v1/locks/${plain.id}`, p.auth)).reference,
+      ).toBeNull();
+      const list = conforms(
+        "listLocks",
+        await h.get(`/v1/locks?reference=${encodeURIComponent("Payroll Jan 2027")}`, p.auth),
+      );
+      expect(list.data.map((x: { id: string }) => x.id)).toEqual([labelled.id]);
+      // Off-chain only: nothing the wallet signs carries it.
+      for (const t of labelled.transactions) {
+        expect(t.data).not.toContain(Buffer.from("Payroll").toString("hex"));
+      }
+      const tooLong = await h.post(
+        "/v1/locks",
+        { quoteId: plain.quoteId, reference: "x".repeat(101) },
+        p.auth,
+      );
+      expect(tooLong.statusCode).toBe(400);
+      expect(conforms("createLock", tooLong).field).toBe("reference");
+    });
+
+    it("refuses to cancel above maxCost (PRICE_MOVED) and changes nothing", async () => {
+      const { p, lock } = await setup();
+      const l = await lock();
+      await activateLock(h, l.id);
+      const preview = conforms(
+        "cancelLock",
+        await h.post(`/v1/locks/${l.id}/cancel`, { previewOnly: true }, p.auth),
+      );
+      // At the same moment and market, maxCost = the previewed cost goes through.
+      const same = await h.post(`/v1/locks/${l.id}/cancel`, { maxCost: preview.cost }, p.auth);
+      expect(same.statusCode, same.body).toBe(200);
+      expect(conforms("cancelLock", same).cost).toBe(preview.cost);
+
+      // The market moves against the customer before they confirm.
+      const move = await h.post("/v1/sandbox/scenarios", { type: "rate_move", bps: -300 }, p.auth);
+      expect(move.statusCode, move.body).toBe(201);
+      const moved = conforms(
+        "cancelLock",
+        await h.post(`/v1/locks/${l.id}/cancel`, { previewOnly: true }, p.auth),
+      );
+      expect(BigInt(moved.cost)).toBeGreaterThan(BigInt(preview.cost));
+
+      const audits = () =>
+        h.db.auditLog.count({
+          where: { target: `api_lock:${l.id}`, action: "lock.cancel_requested" },
+        });
+      const before = { audits: await audits(), sends: h.sends.length };
+      const refused = await h.post(`/v1/locks/${l.id}/cancel`, { maxCost: preview.cost }, p.auth);
+      expect(refused.statusCode).toBe(422);
+      const err = conforms("cancelLock", refused);
+      expect(err).toMatchObject({
+        code: "PRICE_MOVED",
+        field: "maxCost",
+        detail: { cost: moved.cost, maxCost: preview.cost },
+      });
+      expect(await audits()).toBe(before.audits);
+      expect(h.sends.length).toBe(before.sends);
+      expect((await h.db.apiLock.findUniqueOrThrow({ where: { id: l.id } })).status).toBe("active");
+
+      // A bound at or above the new cost goes through, at that cost.
+      const ok = await h.post(`/v1/locks/${l.id}/cancel`, { maxCost: moved.cost }, p.auth);
+      expect(ok.statusCode, ok.body).toBe(200);
+      const body = conforms("cancelLock", ok);
+      expect(body.cost).toBe(moved.cost);
+      const call = body.transactions.at(-1);
+      const [, terms] = decodeFunctionData({ abi: LOCK_ABI, data: call.data }).args as unknown as [
+        bigint,
+        { cost: bigint },
+      ];
+      expect(terms.cost).toBe(BigInt(moved.cost));
+    });
+  },
+);

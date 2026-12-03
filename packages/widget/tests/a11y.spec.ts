@@ -88,3 +88,49 @@ test("keyboard: Tab reaches the button and Enter locks", async ({ page }) => {
   await expect(page.locator("certa-lock-button")).toContainText("Rate locked");
   expect(locked).toBe(true);
 });
+
+test("keyboard: focus stays on Lock rate through a re-quote", async ({ page }) => {
+  // A fake clock makes the 30-second quote run out at once instead of after 28 s of waiting.
+  const start = Date.parse("2026-12-03T10:00:00.000Z");
+  await page.clock.install({ time: start });
+  let served = 0;
+  await page.route("https://api.test/v1/quotes", (route) => {
+    served += 1;
+    return route.fulfill({
+      status: 201,
+      json: {
+        ...quote,
+        id: `q${served}`,
+        receiveAmount: String(9_180_000 + (served - 1) * 10_000),
+        expiresAt: new Date(start + served * 30_000).toISOString(),
+      },
+    });
+  });
+  await page.setContent(`<!doctype html><html lang="en"><body><certa-lock-button api-url="https://api.test"
+    token="ct_test_abc" customer-id="c1" amount="10000000"></certa-lock-button></body></html>`);
+  await page.addScriptTag({ content: bundle });
+  const host = page.locator("certa-lock-button");
+  await expect(host.locator("button")).toHaveText("Lock rate");
+  await page.keyboard.press("Tab");
+  const focusedPart = () =>
+    page.evaluate(() => {
+      const el = document.querySelector("certa-lock-button")!;
+      const inner = el.shadowRoot!.activeElement;
+      const w = window as unknown as { __lockButton?: Element };
+      return {
+        host: document.activeElement === el,
+        text: inner?.textContent ?? null,
+        same: w.__lockButton === undefined || w.__lockButton === inner,
+      };
+    });
+  expect(await focusedPart()).toEqual({ host: true, text: "Lock rate", same: true });
+  await page.evaluate(() => {
+    const w = window as unknown as { __lockButton?: Element | null };
+    w.__lockButton = document.querySelector("certa-lock-button")!.shadowRoot!.activeElement;
+  });
+
+  await page.clock.fastForward(29_000);
+  await expect(host.locator(".amount")).toHaveText("9.19 EURC");
+  expect(served).toBe(2);
+  expect(await focusedPart()).toEqual({ host: true, text: "Lock rate", same: true });
+});

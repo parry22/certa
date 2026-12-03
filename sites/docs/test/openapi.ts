@@ -39,6 +39,30 @@ export function deref<T = Schema>(spec: Spec, s: Schema): T {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
+/**
+ * A spec `pattern` as a RegExp. JSON Schema patterns are ECMA-262 with Unicode semantics (as
+ * ajv compiles them), so they need the `u` flag: `\p{Cc}` means nothing without it.
+ */
+export const patternRegExp = (pattern: string) => new RegExp(pattern, "u");
+
+/** Every `pattern` in the spec, with where it is. */
+export function specPatterns(spec: Spec): Array<{ at: string; pattern: string }> {
+  const out: Array<{ at: string; pattern: string }> = [];
+  const walk = (node: unknown, at: string) => {
+    if (Array.isArray(node)) return node.forEach((n, i) => walk(n, `${at}[${i}]`));
+    if (!node || typeof node !== "object") return;
+    for (const [k, v] of Object.entries(node as Schema)) {
+      if (k === "pattern" && typeof v === "string") out.push({ at, pattern: v });
+      else walk(v, `${at}/${k}`);
+    }
+  };
+  walk(spec, "#");
+  return out;
+}
+
+/** String length as JSON Schema counts it: characters (code points), not UTF-16 units. */
+const charLength = (v: string) => [...v].length;
+
 function typeOf(v: unknown): string {
   if (v === null) return "null";
   if (Array.isArray(v)) return "array";
@@ -82,15 +106,16 @@ export function validate(spec: Spec, schema: Schema, value: unknown, at = "$"): 
   if ("const" in s && s.const !== value) errs.push(`${at}: must be ${JSON.stringify(s.const)}`);
 
   if (typeof value === "string") {
-    if (s.pattern && !new RegExp(s.pattern as string).test(value)) {
+    if (s.pattern && !patternRegExp(s.pattern as string).test(value)) {
       errs.push(`${at}: "${value.slice(0, 40)}" does not match ${String(s.pattern)}`);
     }
     if (s.format === "uuid" && !UUID.test(value)) errs.push(`${at}: not a uuid`);
     if (s.format === "date-time" && !(DATE_TIME.test(value) && !isNaN(Date.parse(value)))) {
       errs.push(`${at}: not a date-time`);
     }
-    if (typeof s.minLength === "number" && value.length < s.minLength) errs.push(`${at}: short`);
-    if (typeof s.maxLength === "number" && value.length > s.maxLength) errs.push(`${at}: long`);
+    const len = charLength(value);
+    if (typeof s.minLength === "number" && len < s.minLength) errs.push(`${at}: short`);
+    if (typeof s.maxLength === "number" && len > s.maxLength) errs.push(`${at}: long`);
   }
   if (typeof value === "number") {
     if (typeof s.minimum === "number" && value < s.minimum) errs.push(`${at}: below minimum`);

@@ -202,4 +202,27 @@ describe.skipIf(!url)("KYB", { timeout: 30_000 }, () => {
       "approved",
     );
   });
+
+  it("records who started the check: the acting principal, or the customer by default", async () => {
+    const p = provider();
+    const c = await customer([A]);
+    await startKyb(db, p.checks, c, { company: "Acme GmbH", country: "DE" }, T0, {
+      organisationId: orgId,
+      mode: "test",
+      scopes: new Set(["admin"]),
+      actor: { kind: "user", id: "u1", email: "ops@certa.test" },
+      onBehalfOf: true,
+    });
+    const [log] = await db.auditLog.findMany({
+      where: { action: "kyb.started", target: `customer:${c.id}` },
+    });
+    expect(log!.actor).toBe(`user:ops@certa.test on behalf of organisation:${orgId}`);
+
+    const plain = await customer([A]);
+    await startKyb(db, p.checks, plain, { company: "Acme GmbH", country: "DE" }, T0);
+    const [byDefault] = await db.auditLog.findMany({
+      where: { action: "kyb.started", target: `customer:${plain.id}` },
+    });
+    expect(byDefault!.actor).toBe(`customer:${plain.id}`);
+  });
 });

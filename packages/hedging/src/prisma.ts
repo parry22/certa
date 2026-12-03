@@ -7,6 +7,7 @@
 import type { Prisma, PrismaClient } from "@certa/db";
 import type { Pair } from "@certa/types";
 import type { LockSide, LockSource, LockStatus, LockView } from "./exposure.js";
+import type { VenueTotals } from "./pnl.js";
 import type { LockMirror } from "./reconcile.js";
 import type {
   FundingRecord,
@@ -17,6 +18,11 @@ import type {
   MarginTransferRecord,
   Mismatch,
   OrderRecord,
+  PnlBasis,
+  PnlDayClose,
+  PnlDayRecord,
+  PnlDayStart,
+  PnlDayStore,
   PositionSnapshot,
   ReconciliationRecord,
   ReconciliationReviews,
@@ -392,5 +398,125 @@ export class PrismaLockSource implements LockSource, LockMirror {
       },
     });
     return rows.map(lockViewOf);
+  }
+}
+
+type PnlDayRow = {
+  day: Date;
+  basis: string;
+  startMarks: Prisma.JsonValue;
+  startVenueTrading: { toFixed(): string };
+  startVenueFees: { toFixed(): string };
+  startVenueFunding: { toFixed(): string };
+  recordedAt: Date;
+  closeAt: Date | null;
+  closeMarks: Prisma.JsonValue;
+  closeVenueTrading: { toFixed(): string } | null;
+  closeVenueFees: { toFixed(): string } | null;
+  closeVenueFunding: { toFixed(): string } | null;
+  closeFees: { toFixed(): string } | null;
+  closeFeeLocks: Prisma.JsonValue;
+};
+
+const marksJson = (m: ReadonlyMap<string, bigint | null>) =>
+  Object.fromEntries([...m].map(([k, v]) => [k, v === null ? null : v.toString()]));
+const marksOf = (j: Prisma.JsonValue) =>
+  new Map(
+    Object.entries(j as Record<string, string | null>).map(([k, v]) => [
+      k,
+      v === null ? null : BigInt(v),
+    ]),
+  );
+
+function pnlDayOf(r: PnlDayRow): PnlDayRecord {
+  const closeVenues: VenueTotals | null =
+    r.closeVenueTrading && r.closeVenueFees && r.closeVenueFunding
+      ? {
+          trading: big(r.closeVenueTrading),
+          fees: big(r.closeVenueFees),
+          funding: big(r.closeVenueFunding),
+        }
+      : null;
+  const close: PnlDayClose | null =
+    r.closeAt && closeVenues && r.closeFees && r.closeMarks
+      ? {
+          at: r.closeAt,
+          marks: marksOf(r.closeMarks) as Map<string, bigint>,
+          venues: closeVenues,
+          feesToday: big(r.closeFees),
+          feeLocks: (r.closeFeeLocks ?? []) as string[],
+        }
+      : null;
+  return {
+    day: r.day.toISOString().slice(0, 10),
+    basis: r.basis as PnlBasis,
+    recordedAt: r.recordedAt,
+    startMarks: marksOf(r.startMarks),
+    startVenues: {
+      trading: big(r.startVenueTrading),
+      fees: big(r.startVenueFees),
+      funding: big(r.startVenueFunding),
+    },
+    close,
+  };
+}
+
+/**
+ * The P&L day baseline in Postgres. The unique (chain, day) key means one start per day: a
+ * second process's insert is skipped and it adopts the stored start. certa_app may update only
+ * the close columns.
+ */
+export class PrismaPnlDayStore implements PnlDayStore {
+  constructor(
+    private readonly db: Db,
+    private readonly chainId: number,
+  ) {}
+
+  async start(s: PnlDayStart) {
+    let sum = 0n;
+    for (const m of s.startMarks.values()) sum += m ?? 0n;
+    const { count } = await this.db.pnlDay.createMany({
+      data: [
+        {
+          chainId: this.chainId,
+          day: dayDate(s.day),
+          basis: s.basis,
+          startLocksValue: sum.toString(),
+          startMarks: marksJson(s.startMarks),
+          startVenueTrading: s.startVenues.trading.toString(),
+          startVenueFees: s.startVenues.fees.toString(),
+          startVenueFunding: s.startVenues.funding.toString(),
+          recordedAt: s.recordedAt,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    const row = await this.db.pnlDay.findUniqueOrThrow({
+      where: { chainId_day: { chainId: this.chainId, day: dayDate(s.day) } },
+    });
+    return { day: pnlDayOf(row), created: count === 1 };
+  }
+
+  async latest(day: string) {
+    const row = await this.db.pnlDay.findFirst({
+      where: { chainId: this.chainId, day: { lte: dayDate(day) } },
+      orderBy: { day: "desc" },
+    });
+    return row ? pnlDayOf(row) : null;
+  }
+
+  async checkpoint(day: string, c: PnlDayClose) {
+    await this.db.pnlDay.updateMany({
+      where: { chainId: this.chainId, day: dayDate(day) },
+      data: {
+        closeAt: c.at,
+        closeMarks: marksJson(c.marks),
+        closeVenueTrading: c.venues.trading.toString(),
+        closeVenueFees: c.venues.fees.toString(),
+        closeVenueFunding: c.venues.funding.toString(),
+        closeFees: c.feesToday.toString(),
+        closeFeeLocks: c.feeLocks,
+      },
+    });
   }
 }

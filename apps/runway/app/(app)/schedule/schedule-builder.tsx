@@ -14,6 +14,7 @@ import {
   generateMonthly,
   isUnknownOutcomeCode,
   retryPlan,
+  rowReference,
   scheduleTotals,
   validateRows,
   type RowState,
@@ -185,9 +186,11 @@ export function ScheduleBuilder({
         },
       };
     }
+    const reference = rowReference(rows[i]?.label ?? "");
     const r = await lockQuote({
       quoteId: run.quote.id,
       idempotencyKey: deriveLockKey(batchId, i, run.generation),
+      ...(reference !== undefined ? { reference } : {}),
     });
     if (r.ok) return { ...run, state: { kind: "locked", lockId: r.data.id }, error: undefined };
     return {
@@ -424,7 +427,9 @@ export function ScheduleBuilder({
               Dates and hours are in your time zone. Each row must be{" "}
               {limits.minTenorSeconds / 3600} hour to {limits.maxTenorSeconds / 86_400} days ahead
               and at most{" "}
-              {(BigInt(limits.maxPerLockUsdcMinor) / 1_000_000n).toLocaleString("en-US")} USDC.
+              {(BigInt(limits.maxPerLockUsdcMinor) / 1_000_000n).toLocaleString("en-US")} USDC. A
+              row&apos;s label becomes its lock&apos;s reference (up to 100 characters), shown on
+              the exposure map.
             </p>
           </div>
         ) : (
@@ -616,7 +621,7 @@ function QuotedRows({ rows, runs }: { rows: ScheduleRow[]; runs: Run[] }) {
               return (
                 <tr key={r.key} className="border-b border-line last:border-0">
                   <td className={`${cell} text-ink-dim`}>{i + 1}</td>
-                  <td className={`${cell} text-ink`}>{r.label || "—"}</td>
+                  <td className={`${cell} text-ink`}>{rowReference(r.label) ?? "—"}</td>
                   <td className={cell}>
                     {q ? (
                       <LocalTime iso={q.maturity} withZone={false} />
@@ -659,7 +664,7 @@ function QuotedRows({ rows, runs }: { rows: ScheduleRow[]; runs: Run[] }) {
             <li key={r.key} className="rounded-control border border-line p-4">
               <div className="flex items-start justify-between gap-3">
                 <p className="min-w-0 text-[14px] text-ink">
-                  {i + 1}. {r.label || "Row"}
+                  {i + 1}. {rowReference(r.label) ?? "Row"}
                 </p>
                 {run ? <RowStatus run={run} /> : null}
               </div>

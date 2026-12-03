@@ -127,15 +127,16 @@ button {
   font-weight: 600;
   cursor: pointer;
 }
-button:disabled { opacity: 0.6; cursor: not-allowed; }
-button:focus-visible, a:focus-visible { outline: 3px solid var(--certa-accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
+button:focus-visible, a:focus-visible, .headline:focus-visible { outline: 3px solid var(--certa-accent); outline-offset: 2px; }
 .fine { margin: 12px 0 0; font-size: 0.75rem; color: var(--certa-muted); }
 a { color: inherit; }
 .error { color: #b3261e; }
 :host([theme="dark"]) .error { color: #ff8a80; }
 @media (prefers-color-scheme: dark) { :host([theme="auto"]) .error { color: #ff8a80; } }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-@media (prefers-reduced-motion: no-preference) { button { transition: filter 120ms ease-out; } button:hover:not(:disabled) { filter: brightness(1.08); } }
+@media (prefers-reduced-motion: no-preference) { button { transition: filter 120ms ease-out; } button:hover:not([aria-disabled="true"]) { filter: brightness(1.08); } }
 `;
 
 /** Minor units (6 decimals) as a localised amount: "9,180.00". */
@@ -153,7 +154,46 @@ export function shortRate(rate: string): string {
   return frac ? `${whole}.${frac.slice(0, 4).padEnd(4, "0")}` : rate;
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/**
+ * Built once per element; #render only changes text, attributes and `hidden`. The headline takes
+ * the focus (tabindex -1) when the control that had it goes away, as when the lock completes.
+ */
+const TEMPLATE = `<style>${STYLE}</style>
+<section class="card" aria-label="Guaranteed rate">
+  <p class="headline" id="h" tabindex="-1" data-part="headline"></p>
+  <p class="amount" aria-describedby="h" data-part="amount" hidden></p>
+  <dl data-part="details" hidden>
+    <dt>You deliver</dt><dd data-part="deliver"></dd>
+    <dt>Rate</dt><dd data-part="rate"></dd>
+    <dt>Fee</dt><dd data-part="fee"></dd>
+    <dt>Deposit</dt><dd data-part="deposit"></dd>
+    <dt>Settles</dt><dd data-part="settles"></dd>
+  </dl>
+  <p class="fine" data-part="lock-info" hidden></p>
+  <p class="error" role="alert" data-part="error" hidden></p>
+  <button type="button" data-part="action" hidden>Lock rate</button>
+  <p class="fine" data-part="fine">Locked with <span data-part="counterparty"></span><span data-part="terms" hidden>. <a data-part="terms-link" target="_blank" rel="noopener">Terms</a></span>.</p>
+  <p class="sr" role="status" aria-live="polite" data-part="status"></p>
+</section>`;
+
+interface Ui {
+  headline: HTMLElement;
+  amount: HTMLElement;
+  details: HTMLElement;
+  deliver: HTMLElement;
+  rate: HTMLElement;
+  fee: HTMLElement;
+  deposit: HTMLElement;
+  settles: HTMLElement;
+  lockInfo: HTMLElement;
+  error: HTMLElement;
+  action: HTMLButtonElement;
+  fine: HTMLElement;
+  counterparty: HTMLElement;
+  terms: HTMLElement;
+  termsLink: HTMLAnchorElement;
+  status: HTMLElement;
+}
 
 /**
  * A v4 UUID for Idempotency-Key. crypto.randomUUID exists only in secure contexts (HTTPS,
@@ -180,10 +220,37 @@ export class CertaLockButton extends HTMLElement {
   #root: ShadowRoot;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #refreshQueued = false;
+  #ui: Ui;
+  #view: "loading" | "quote" | "locked" | "error" = "loading";
 
   constructor() {
     super();
     this.#root = this.attachShadow({ mode: "open" });
+    this.#root.innerHTML = TEMPLATE;
+    const part = <T extends HTMLElement = HTMLElement>(name: string) =>
+      this.#root.querySelector<T>(`[data-part="${name}"]`)!;
+    this.#ui = {
+      headline: part("headline"),
+      amount: part("amount"),
+      details: part("details"),
+      deliver: part("deliver"),
+      rate: part("rate"),
+      fee: part("fee"),
+      deposit: part("deposit"),
+      settles: part("settles"),
+      lockInfo: part("lock-info"),
+      error: part("error"),
+      action: part<HTMLButtonElement>("action"),
+      fine: part("fine"),
+      counterparty: part("counterparty"),
+      terms: part("terms"),
+      termsLink: part<HTMLAnchorElement>("terms-link"),
+      status: part("status"),
+    };
+    this.#ui.action.addEventListener("click", () =>
+      this.#state.kind === "error" ? void this.#quote() : void this.#lock(),
+    );
+    this.#render();
   }
 
   connectedCallback() {
@@ -311,60 +378,105 @@ export class CertaLockButton extends HTMLElement {
     this.#render();
   }
 
+  /**
+   * Shows the state by updating the nodes built once in the constructor (text, attributes,
+   * `hidden`), never by replacing them, so keyboard focus and the live region survive every
+   * re-quote. Busy states use aria-disabled, not `disabled`, which would drop the focus.
+   */
   #render() {
+    const ui = this.#ui;
     const s = this.#state;
+    const focused = this.#root.activeElement;
     const locale = this.#attr("locale") || undefined;
-    const counterparty = esc(this.#attr("counterparty") || "Certa");
     const terms = this.#attr("terms-url");
-    const fine = `<p class="fine">Locked with ${counterparty}${
-      terms ? `. <a href="${esc(terms)}" target="_blank" rel="noopener">Terms</a>` : ""
-    }.</p>`;
-    let body: string;
-    let status = "";
+    setText(ui.counterparty, this.#attr("counterparty") || "Certa");
+    show(ui.terms, Boolean(terms));
+    if (terms && ui.termsLink.getAttribute("href") !== terms)
+      ui.termsLink.setAttribute("href", terms);
+
+    // While a new quote loads, the last quote (or error) stays on show with its button inert.
+    const refreshing = s.kind === "loading";
+    const view =
+      s.kind === "ready" || s.kind === "locking"
+        ? "quote"
+        : s.kind === "locked" || s.kind === "error"
+          ? s.kind
+          : this.#view === "quote" || this.#view === "error"
+            ? this.#view
+            : "loading";
+    this.#view = view;
+    const date = (iso: string) =>
+      new Date(iso).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+
     if (s.kind === "ready" || s.kind === "locking") {
       const q = s.quote;
       const get = q.side === "sell_base" ? "EURC" : "USDC";
       const give = q.side === "sell_base" ? "USDC" : "EURC";
-      const date = new Date(q.maturity).toLocaleString(locale, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      });
-      const busy = s.kind === "locking";
-      body = `
-        <p class="headline" id="h">Guaranteed amount</p>
-        <p class="amount" aria-describedby="h">${formatMinor(q.receiveAmount, locale)} ${get}</p>
-        <dl>
-          <dt>You deliver</dt><dd>${formatMinor(q.deliverAmount, locale)} ${give}</dd>
-          <dt>Rate</dt><dd>${esc(shortRate(q.rate))} EURC per USDC</dd>
-          <dt>Fee</dt><dd>${formatMinor((BigInt(q.fee) + BigInt(q.partnerMarkup)).toString(), locale)} USDC</dd>
-          <dt>Deposit</dt><dd>${formatMinor(q.deposit, locale)} USDC</dd>
-          <dt>Settles</dt><dd>${esc(date)}</dd>
-        </dl>
-        <button type="button" ${busy ? 'disabled aria-busy="true"' : ""}>${busy ? "Locking…" : "Lock rate"}</button>
-        ${fine}`;
-      status = busy ? "Locking the rate." : "";
+      const amount = `${formatMinor(q.receiveAmount, locale)} ${get}`;
+      setText(ui.headline, "Guaranteed amount");
+      setText(ui.amount, amount);
+      setText(ui.deliver, `${formatMinor(q.deliverAmount, locale)} ${give}`);
+      setText(ui.rate, `${shortRate(q.rate)} EURC per USDC`);
+      setText(
+        ui.fee,
+        `${formatMinor((BigInt(q.fee) + BigInt(q.partnerMarkup)).toString(), locale)} USDC`,
+      );
+      setText(ui.deposit, `${formatMinor(q.deposit, locale)} USDC`);
+      setText(ui.settles, date(q.maturity));
+      setText(
+        ui.status,
+        s.kind === "locking" ? "Locking the rate." : `Guaranteed amount ${amount}.`,
+      );
     } else if (s.kind === "locked") {
-      body = `
-        <p class="headline">Rate locked</p>
-        <p class="amount">${formatMinor(s.lock.receiveAmount, locale)} ${(this.#attr("side") || "sell_base") === "sell_base" ? "EURC" : "USDC"}</p>
-        <p class="fine">Lock ${esc(s.lock.id)}. Settles ${esc(new Date(s.lock.maturity).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }))}.</p>`;
-      status = "Rate locked.";
+      const get = (this.#attr("side") || "sell_base") === "sell_base" ? "EURC" : "USDC";
+      setText(ui.headline, "Rate locked");
+      setText(ui.amount, `${formatMinor(s.lock.receiveAmount, locale)} ${get}`);
+      setText(ui.lockInfo, `Lock ${s.lock.id}. Settles ${date(s.lock.maturity)}.`);
+      setText(ui.status, "Rate locked.");
     } else if (s.kind === "error") {
-      body = `<p class="error" role="alert">${esc(s.message)}</p>
-        <button type="button" data-retry>Try again</button>${fine}`;
-    } else {
-      body = `<p class="headline">Getting a guaranteed rate…</p>${fine}`;
-      status = "Getting a guaranteed rate.";
+      setText(ui.status, "");
+    } else if (view === "loading") {
+      setText(ui.headline, "Getting a guaranteed rate…");
+      setText(ui.status, "Getting a guaranteed rate.");
     }
-    this.#root.innerHTML = `<style>${STYLE}</style>
-      <section class="card" aria-label="Guaranteed rate">${body}
-        <p class="sr" role="status" aria-live="polite">${status}</p>
-      </section>`;
-    const button = this.#root.querySelector("button");
-    button?.addEventListener("click", () =>
-      button.hasAttribute("data-retry") ? void this.#quote() : void this.#lock(),
+    // The alert is emptied when hidden, so the next error is a change a screen reader announces.
+    setText(
+      ui.error,
+      s.kind === "error" ? s.message : view === "error" ? ui.error.textContent! : "",
     );
+
+    show(ui.headline, view !== "error");
+    show(ui.amount, view === "quote" || view === "locked");
+    show(ui.details, view === "quote");
+    show(ui.lockInfo, view === "locked");
+    show(ui.error, view === "error");
+    show(ui.fine, view !== "locked");
+    show(ui.action, view === "quote" || view === "error");
+    setText(
+      ui.action,
+      view === "error" ? "Try again" : s.kind === "locking" ? "Locking…" : "Lock rate",
+    );
+    setAttr(ui.action, "aria-disabled", refreshing || s.kind === "locking" ? "true" : null);
+    setAttr(ui.action, "aria-busy", s.kind === "locking" ? "true" : null);
+
+    // A control that had the focus and is now hidden hands it to the nearest equivalent.
+    if (focused instanceof HTMLElement && focused.closest("[hidden]")) {
+      (ui.action.hidden ? ui.headline : ui.action).focus();
+    }
   }
+}
+
+function setText(node: Element, text: string) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function setAttr(node: Element, name: string, value: string | null) {
+  if (value === null) node.removeAttribute(name);
+  else if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+}
+
+function show(node: HTMLElement, on: boolean) {
+  if (node.hidden === on) node.hidden = !on;
 }
 
 /** Register <certa-lock-button> once (safe to call more than once). */

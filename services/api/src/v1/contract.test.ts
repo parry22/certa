@@ -224,6 +224,12 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       headers: auth,
       body: { customerId },
     });
+    await call("activateSandboxPartner", {
+      method: "POST",
+      url: "/v1/sandbox/partner/activate",
+      headers: auth,
+      body: {},
+    });
     await call("createScenario", {
       method: "POST",
       url: "/v1/sandbox/scenarios",

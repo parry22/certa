@@ -16,6 +16,8 @@ export type ApiLockRow = {
   status: string;
   quoteId: string;
   customerId: string;
+  /** The partner's own label (off-chain only). */
+  reference: string | null;
   createdAt: Date;
 };
 
@@ -53,6 +55,7 @@ export function lockData(a: ApiLockRow, q: LockQuoteRow, m: LockMirrorRow | null
     status: a.status,
     quoteId: a.quoteId,
     customerId: a.customerId,
+    reference: a.reference,
     pair: q.pair,
     side: q.side,
     wallet: q.customer,

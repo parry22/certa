@@ -225,7 +225,7 @@ export async function managedKey(
 }
 
 export function registerLocks(r: V1Router, d: LockDeps): void {
-  r.op<{ quoteId: string; execution?: Execution }>(
+  r.op<{ quoteId: string; execution?: Execution; reference?: string }>(
     "createLock",
     { kind: "principal", scope: "lock", customerToken: true },
     async (c) => {
@@ -270,6 +270,8 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
           mode: p.mode,
           quoteId: q.id,
           customerId: customer.id,
+          // The partner's own label: stored and returned, never put in a transaction.
+          reference: c.body.reference ?? null,
           usdcNotional: q.usdcNotional,
           maturity: q.maturity,
           execution,
@@ -286,7 +288,7 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
         await c.db.apiLock.update({ where: { id: a.id }, data: { submittedTxs: submitted } });
       }
       await audit(c.db, p, "lock.requested", `api_lock:${a.id}`, {
-        after: { quoteId: q.id, execution, submitted },
+        after: { quoteId: q.id, execution, reference: a.reference, submitted },
       });
       return {
         status: 201,
@@ -302,7 +304,13 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
   r.op<
     unknown,
     Record<string, string>,
-    PageQuery & { status?: string; customerId?: string; maturityFrom?: string; maturityTo?: string }
+    PageQuery & {
+      status?: string;
+      customerId?: string;
+      reference?: string;
+      maturityFrom?: string;
+      maturityTo?: string;
+    }
   >("listLocks", { kind: "principal", scope: "read" }, async (c) => {
     const p = c.principal;
     const q = c.query;
@@ -311,6 +319,7 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
       mode: p.mode,
       ...(q.status ? { status: q.status } : {}),
       ...(q.customerId ? { customerId: q.customerId } : {}),
+      ...(q.reference ? { reference: q.reference } : {}),
       ...(q.maturityFrom || q.maturityTo
         ? {
             maturity: {
@@ -411,7 +420,7 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
 }
 
 export function registerCancel(r: V1Router, d: LockDeps): void {
-  r.op<{ execution?: Execution; previewOnly?: boolean }, { id: string }>(
+  r.op<{ execution?: Execution; previewOnly?: boolean; maxCost?: string }, { id: string }>(
     "cancelLock",
     { kind: "principal", scope: "lock" },
     async (c) => {
@@ -445,6 +454,16 @@ export function registerCancel(r: V1Router, d: LockDeps): void {
           status: a.status,
         },
       ).catch(refusal);
+      // Each call prices again: the client bounds what it accepts with the previewed cost.
+      if (c.body.maxCost !== undefined && price.cost > BigInt(c.body.maxCost)) {
+        throw new ApiError(
+          422,
+          "PRICE_MOVED",
+          `The early exit now costs ${price.cost} USDC minor units, above your maxCost of ${c.body.maxCost}. Nothing was signed or sent: preview again and confirm with the new cost.`,
+          "maxCost",
+          { cost: price.cost.toString(), maxCost: c.body.maxCost },
+        );
+      }
       const body = {
         lockId: a.id,
         cost: price.cost.toString(),

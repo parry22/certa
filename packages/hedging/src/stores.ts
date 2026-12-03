@@ -4,6 +4,7 @@
  */
 import type { Pair } from "@certa/types";
 import type { VenueSide } from "@certa/adapters";
+import type { VenueTotals } from "./pnl.js";
 
 export interface OrderRecord {
   id: string;
@@ -265,3 +266,94 @@ export class MemoryReconciliationStore implements ReconciliationStore, Reconcili
     return { status: "reviewed", run };
   }
 }
+
+/**
+ * How a P&L day's baseline was set. previous_close: from the close of the day before (at
+ * midnight while running, or the stored close after a restart across midnight).
+ * first_snapshot: no close of the day before was stored, so the day counts from the first tick.
+ */
+export type PnlBasis = "previous_close" | "first_snapshot";
+
+/** Where a UTC day's P&L starts. Written once per day; never changed afterwards. */
+export interface PnlDayStart {
+  /** UTC day, YYYY-MM-DD. */
+  day: string;
+  basis: PnlBasis;
+  recordedAt: Date;
+  /** The baseline locks and their marks (USDC minor); null when no mid was readable then. */
+  startMarks: Map<string, bigint | null>;
+  /** Venue totals at the start. */
+  startVenues: VenueTotals;
+}
+
+/** The day so far, checkpointed while it runs. */
+export interface PnlDayClose {
+  at: Date;
+  /** Last mark of every lock seen active during the day. */
+  marks: Map<string, bigint>;
+  venues: VenueTotals;
+  /** Lock fees earned during the day. */
+  feesToday: bigint;
+  /** The locks those fees came from. */
+  feeLocks: string[];
+}
+
+export interface PnlDayRecord extends PnlDayStart {
+  close: PnlDayClose | null;
+}
+
+export interface PnlDayStore {
+  /**
+   * Writes the day's start unless the day already has one (another process, or an earlier run),
+   * and returns the stored day: `created` says whether this call wrote it.
+   */
+  start(s: PnlDayStart): Promise<{ day: PnlDayRecord; created: boolean }>;
+  /** The latest stored day on or before `day`. */
+  latest(day: string): Promise<PnlDayRecord | null>;
+  checkpoint(day: string, close: PnlDayClose): Promise<void>;
+}
+
+export class MemoryPnlDayStore implements PnlDayStore {
+  readonly #rows = new Map<string, PnlDayRecord>();
+  /** Calls to start, and the ones that wrote a row. */
+  attempts = 0;
+  writes = 0;
+
+  async start(s: PnlDayStart) {
+    this.attempts += 1;
+    const had = this.#rows.get(s.day);
+    if (had) return { day: copyDay(had), created: false };
+    const row: PnlDayRecord = { ...copyStart(s), close: null };
+    this.#rows.set(s.day, row);
+    this.writes += 1;
+    return { day: copyDay(row), created: true };
+  }
+  async latest(day: string) {
+    const days = this.days().filter((d) => d <= day);
+    const last = days[days.length - 1];
+    return last === undefined ? null : copyDay(this.#rows.get(last)!);
+  }
+  async checkpoint(day: string, close: PnlDayClose) {
+    const row = this.#rows.get(day);
+    if (row) row.close = copyClose(close);
+  }
+  days() {
+    return [...this.#rows.keys()].sort();
+  }
+}
+
+const copyStart = (s: PnlDayStart): PnlDayStart => ({
+  ...s,
+  startMarks: new Map(s.startMarks),
+  startVenues: { ...s.startVenues },
+});
+const copyClose = (c: PnlDayClose): PnlDayClose => ({
+  ...c,
+  marks: new Map(c.marks),
+  venues: { ...c.venues },
+  feeLocks: [...c.feeLocks],
+});
+const copyDay = (r: PnlDayRecord): PnlDayRecord => ({
+  ...copyStart(r),
+  close: r.close ? copyClose(r.close) : null,
+});

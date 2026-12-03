@@ -137,6 +137,10 @@ paths:
         - name: maturityTo
           in: query
           schema: { type: string, format: date-time }
+        - name: reference
+          in: query
+          description: Only locks with exactly this reference.
+          schema: { $ref: "#/components/schemas/LockReference" }
       responses:
         "200":
           description: A page of locks, newest first.
@@ -208,6 +212,11 @@ paths:
         Prices the cancellation (signed, valid 30 seconds) and returns the customer's transactions
         (`unsigned`) or executes it (`managed`). The cost is never negative; the deposit pays it
         first. `previewOnly: true` returns the price without anything to sign.
+
+        Each call prices again, so the cost can move between a preview and the confirmation.
+        Send the previewed `cost` as `maxCost` to confirm only at that cost or less: above it the
+        call is refused with `422 PRICE_MOVED` (`detail.cost` has the new cost) and nothing is
+        signed, sent or recorded.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -905,6 +914,42 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sandbox/partner/activate:
+    post:
+      tags: [Sandbox]
+      operationId: activateSandboxPartner
+      summary: Activate your payout address for markups
+      description: |
+        Sandbox only. A quote with a markup above 0 needs your organisation's payout address
+        active on FeeRouter (`PARTNER_NOT_ACTIVE` otherwise). This sets it on the sandbox's own
+        FeeRouter, with no share of Certa's fee, so markups work while you test. Payouts are test
+        USDC with no value; by default they go back to the sandbox faucet. A sandbox sign-up is
+        activated this way automatically. Needs the `admin` scope.
+
+        Only where the API holds FeeRouter's admin key for the sandbox contracts (a local run
+        with `CERTA_DEPLOYMENT=sandbox`); elsewhere it answers `422 NOT_AVAILABLE_IN_MODE` and
+        Certa activates partners by hand. Never on the main deployment.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SandboxPartnerRequest" }
+      responses:
+        "200":
+          description: The payout address is active.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxPartner" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/sandbox/locks/{id}/advance:
     post:
       tags: [Sandbox]
@@ -1043,6 +1088,191 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+webhooks:
+  quote.expired:
+    post:
+      tags: [Webhooks and events]
+      operationId: quoteExpiredWebhook
+      summary: A quote expired unused
+      description: |
+        An accepted quote (a `pending` lock) ran out before the chain saw the lock; the lock is now `expired`. `data` is the Quote, with status `expired`.
+        Delivered to each enabled endpoint subscribed to `quote.expired`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/QuoteEvent"
+                - type: object
+                  properties:
+                    type: { const: quote.expired }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  lock.created:
+    post:
+      tags: [Webhooks and events]
+      operationId: lockCreatedWebhook
+      summary: A lock is active on-chain
+      description: |
+        The chain confirmed the lock: it is `active`, with its on-chain id and creation transaction in `chain`. `data` is the Lock.
+        Delivered to each enabled endpoint subscribed to `lock.created`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/LockEvent"
+                - type: object
+                  properties:
+                    type: { const: lock.created }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  lock.maturing:
+    post:
+      tags: [Webhooks and events]
+      operationId: lockMaturingWebhook
+      summary: A lock matures soon
+      description: |
+        Sent 3 days and 1 day before the lock's maturity (once only when a lock starts inside both windows), as a reminder to have the delivery amount ready and approved for Settlement. `data` is the Lock.
+        Delivered to each enabled endpoint subscribed to `lock.maturing`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/LockEvent"
+                - type: object
+                  properties:
+                    type: { const: lock.maturing }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  lock.settled:
+    post:
+      tags: [Webhooks and events]
+      operationId: lockSettledWebhook
+      summary: A lock settled
+      description: |
+        The customer delivered and received the locked amount; the deposit went back. `data` is the Lock, `settled`.
+        Delivered to each enabled endpoint subscribed to `lock.settled`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/LockEvent"
+                - type: object
+                  properties:
+                    type: { const: lock.settled }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  lock.cancelled:
+    post:
+      tags: [Webhooks and events]
+      operationId: lockCancelledWebhook
+      summary: A lock was cancelled early
+      description: |
+        The early exit went through on-chain. `data` is the Lock, `cancelled`.
+        Delivered to each enabled endpoint subscribed to `lock.cancelled`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/LockEvent"
+                - type: object
+                  properties:
+                    type: { const: lock.cancelled }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  lock.defaulted:
+    post:
+      tags: [Webhooks and events]
+      operationId: lockDefaultedWebhook
+      summary: A lock defaulted
+      description: |
+        The customer did not deliver by the end of the grace period after maturity, so the lock closed against its deposit. `data` is the Lock, `defaulted`.
+        Delivered to each enabled endpoint subscribed to `lock.defaulted`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/LockEvent"
+                - type: object
+                  properties:
+                    type: { const: lock.defaulted }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  deposit.low:
+    post:
+      tags: [Webhooks and events]
+      operationId: depositLowWebhook
+      summary: A lock's deposit no longer covers its mark
+      description: |
+        The lock's mark-to-market loss against the customer has reached 80% of its deposit. A warning only (deposits are fixed): sent once, and again only after the loss has fallen below 60% and risen back. `data` is the Lock.
+        Delivered to each enabled endpoint subscribed to `deposit.low`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/LockEvent"
+                - type: object
+                  properties:
+                    type: { const: deposit.low }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  customer.kyb_updated:
+    post:
+      tags: [Webhooks and events]
+      operationId: customerKybUpdatedWebhook
+      summary: A customer's business checks were decided
+      description: |
+        KYB was approved (and the customer's wallets approved on-chain) or rejected. `data` is the Customer, with the new `kybStatus`.
+        Delivered to each enabled endpoint subscribed to `customer.kyb_updated`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/CustomerEvent"
+                - type: object
+                  properties:
+                    type: { const: customer.kyb_updated }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
 components:
   securitySchemes:
     apiKey:
@@ -1078,6 +1308,20 @@ components:
       required: true
       description: Session calls only. Which of the user's organisations to act in.
       schema: { $ref: "#/components/schemas/Uuid" }
+    CertaSignature:
+      name: Certa-Signature
+      in: header
+      required: true
+      description: |
+        `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+        the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+        `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+        request body exactly as received. There is one `v1` per active secret: two during the
+        24 hours after a secret rotation (the new secret, then the previous one), so check that
+        any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+        and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+        `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+      schema: { type: string, pattern: "^t=[0-9]+(,v1=[0-9a-f]{64})+$" }
     Limit:
       name: limit
       in: query
@@ -1113,7 +1357,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unprocessable:
-      description: Valid, but refused (a limit, KYB, or a reused idempotency key).
+      description: Valid, but refused (a limit, KYB, a price above your bound, or a reused idempotency key).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1197,6 +1441,7 @@ components:
             - KYB_REQUIRED
             - QUOTE_EXPIRED
             - QUOTE_USED
+            - PRICE_MOVED
             - WRONG_STATE
             - NOT_AVAILABLE_IN_MODE
             - PARTNER_NOT_ACTIVE
@@ -1207,8 +1452,8 @@ components:
             - INTERNAL
           x-enumDescriptions:
             INVALID_REQUEST: "The request does not match the spec: a missing or malformed field (named in `field`), or a combination the API does not accept. Fix the request; retrying it unchanged fails again."
-            UNAUTHORIZED: "No API key, or the key is unknown, revoked or expired. Send `Authorization: Bearer sk_test_…`."
-            FORBIDDEN: "The key or token is valid but may not do this: a missing scope, a customer token used on a server-only route or from another origin, or another organisation's resource."
+            UNAUTHORIZED: "No API key, or the key is unknown, revoked, expired or for another environment. Send `Authorization: Bearer sk_test_…`. A customer token answers this too when it is unknown, expired, or sent from an origin other than the one it was created for."
+            FORBIDDEN: "The key or token is valid but may not do this: a missing scope, a customer token used on a server-only route, a customer token setting `receiver` or `markupBps`, or acting for an organisation you do not belong to."
             NOT_FOUND: "No such resource for this organisation and mode. Test and live objects are separate."
             CONFLICT: "The resource already exists, for example a customer with the same external id."
             IDEMPOTENCY_KEY_REUSED: "This `Idempotency-Key` was used before with a different request body. Use a new key for a new request."
@@ -1222,11 +1467,12 @@ components:
             KYB_REQUIRED: "The customer has not passed KYB. Start it with `POST /v1/customers/{id}/kyb` and wait for the `customer.kyb_updated` event with status `approved`."
             QUOTE_EXPIRED: "The quote is past its `expiresAt` (quotes are firm for 30 seconds). Get a new quote."
             QUOTE_USED: "A lock was already created from this quote. Each quote locks once."
+            PRICE_MOVED: "The early exit now costs more than the `maxCost` you sent, so nothing was signed, sent or changed. `detail.cost` is the new cost and `detail.maxCost` yours; preview again and confirm with a new `maxCost` (and a new `Idempotency-Key`)."
             WRONG_STATE: "The lock is not in a state that allows this, for example cancelling a lock that has settled or reached maturity."
             NOT_AVAILABLE_IN_MODE: "This works only in another mode, for example sandbox tools or managed execution with a live key."
-            PARTNER_NOT_ACTIVE: "Your organisation cannot quote or lock in live mode yet."
+            PARTNER_NOT_ACTIVE: "A markup above 0 needs your organisation's payout address activated on-chain (FeeRouter) first, in any mode. Ask Certa to activate it, or quote with `markupBps: 0`. In a local sandbox, `POST /v1/sandbox/partner/activate` does it."
             WALLET_SCREENING_FAILED: "Wallet screening refused one of the customer's wallets. Contact support with the `requestId`."
-            TRANSACTION_FAILED: "An on-chain transaction Certa sent for you failed. `detail` has the reason; the lock is unchanged."
+            TRANSACTION_FAILED: "An on-chain transaction Certa sent for you (managed execution, or a sandbox tool) was refused by the chain. The message gives the chain's reason; nothing was recorded, and the lock is unchanged. Check the wallet holds enough USDC for gas and the amounts, then retry with a new `Idempotency-Key`."
             FAUCET_EMPTY: "The sandbox faucet is out of test funds. Try again later; we top it up by hand."
             UNAVAILABLE: "A dependency is down or not configured. Retry with backoff."
             INTERNAL: "Something went wrong on Certa's side. It has been logged; contact support with the `requestId`."
@@ -1247,6 +1493,7 @@ components:
             KYB_REQUIRED: 422
             QUOTE_EXPIRED: 422
             QUOTE_USED: 409
+            PRICE_MOVED: 422
             WRONG_STATE: 409
             NOT_AVAILABLE_IN_MODE: 422
             PARTNER_NOT_ACTIVE: 422
@@ -1362,6 +1609,13 @@ components:
       properties:
         quoteId: { $ref: "#/components/schemas/Uuid" }
         execution: { $ref: "#/components/schemas/Execution" }
+        reference: { $ref: "#/components/schemas/LockReference" }
+    LockReference:
+      description: Your own label for the lock (for example "Payroll Jan 2027"), 1 to 100 printable characters, no leading or trailing spaces. Stored by Certa only, never on-chain; filter with `GET /v1/locks?reference=`.
+      type: string
+      minLength: 1
+      maxLength: 100
+      pattern: "^[^\\p{Cc}\\s](?:[^\\p{Cc}]*[^\\p{Cc}\\s])?$"
     Transaction:
       description: One transaction for the customer's wallet to sign and send, in order.
       type: object
@@ -1384,6 +1638,7 @@ components:
         - status
         - quoteId
         - customerId
+        - reference
         - pair
         - side
         - wallet
@@ -1404,6 +1659,9 @@ components:
         status: { $ref: "#/components/schemas/LockStatus" }
         quoteId: { $ref: "#/components/schemas/Uuid" }
         customerId: { $ref: "#/components/schemas/Uuid" }
+        reference:
+          description: Your label from `POST /v1/locks`, or null.
+          oneOf: [{ $ref: "#/components/schemas/LockReference" }, { type: "null" }]
         pair: { $ref: "#/components/schemas/Pair" }
         side: { $ref: "#/components/schemas/Side" }
         wallet: { $ref: "#/components/schemas/Address" }
@@ -1451,6 +1709,9 @@ components:
       properties:
         execution: { $ref: "#/components/schemas/Execution" }
         previewOnly: { type: boolean, default: false }
+        maxCost:
+          description: The most you accept to pay, in USDC minor units; pass the previewed `cost`. Above it the call fails with `422 PRICE_MOVED` and changes nothing. Leave it out to accept the current price.
+          $ref: "#/components/schemas/Amount"
     Cancellation:
       type: object
       additionalProperties: false
@@ -1614,6 +1875,27 @@ components:
           description: The object the event is about (a Quote, Lock or Customer) as it was then.
           type: object
           additionalProperties: true
+    QuoteEvent:
+      description: An event about a quote (`quote.expired`).
+      allOf:
+        - $ref: "#/components/schemas/Event"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/Quote" }
+    LockEvent:
+      description: An event about a lock (`lock.*` and `deposit.low`).
+      allOf:
+        - $ref: "#/components/schemas/Event"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/Lock" }
+    CustomerEvent:
+      description: An event about a customer (`customer.kyb_updated`).
+      allOf:
+        - $ref: "#/components/schemas/Event"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/Customer" }
     WebhookRequest:
       type: object
       additionalProperties: false
@@ -1777,6 +2059,28 @@ components:
           type: array
           items: { $ref: "#/components/schemas/TxHash" }
         nextAvailableAt: { $ref: "#/components/schemas/Timestamp" }
+    SandboxPartnerRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        payout:
+          description: Where markups are paid. Default the sandbox faucet wallet.
+          $ref: "#/components/schemas/Address"
+    SandboxPartner:
+      type: object
+      additionalProperties: false
+      required: [partnerId, payout, active, submitted]
+      properties:
+        partnerId:
+          description: Your organisation's partner id on-chain (bytes32), as quotes carry it.
+          type: string
+          pattern: "^0x[0-9a-f]{64}$"
+        payout: { $ref: "#/components/schemas/Address" }
+        active: { type: boolean }
+        submitted:
+          description: The FeeRouter.setPartner transaction.
+          type: array
+          items: { $ref: "#/components/schemas/TxHash" }
     Scenario:
       type: object
       additionalProperties: false

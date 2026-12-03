@@ -86,6 +86,9 @@ const LOCK_BASE = {
   mode: "test",
   quoteId: QUOTE_ID,
   customerId: CUSTOMER_ID,
+  // Your own label from POST /v1/locks (null when none was sent); filter with
+  // GET /v1/locks?reference=. Every example here is the same lock, so it carries the label.
+  reference: "Payroll Jan 2027",
   ...TERMS,
   createdAt: "2026-12-03T14:00:05Z",
   closedAt: null,
@@ -178,9 +181,9 @@ export const EXAMPLES: Example[] = [
     method: "POST",
     path: "/v1/locks",
     summary:
-      "Accept the quote. The lock is pending until the customer's wallet sends these transactions and the chain confirms it.",
+      "Accept the quote. The lock is pending until the customer's wallet sends these transactions and the chain confirms it. reference is your own label (optional, never on-chain).",
     idempotencyKey: "lock-acme-001-2027-01-02",
-    body: { quoteId: QUOTE_ID, execution: "unsigned" },
+    body: { quoteId: QUOTE_ID, execution: "unsigned", reference: "Payroll Jan 2027" },
     status: 201,
     response: {
       ...LOCK_BASE,
@@ -230,10 +233,10 @@ export const EXAMPLES: Example[] = [
     method: "POST",
     path: "/v1/locks/{id}/cancel",
     summary:
-      "Exit early at a signed price, valid 30 seconds. The deposit pays the cost first; previewOnly returns the price alone.",
+      "Exit early at a signed price, valid 30 seconds. The deposit pays the cost first; previewOnly returns the price alone. Send the previewed cost as maxCost: if the price has risen, the API answers 422 PRICE_MOVED and changes nothing.",
     id: LOCK_ID,
     idempotencyKey: "cancel-acme-001-2026-12-18",
-    body: { execution: "unsigned" },
+    body: { execution: "unsigned", maxCost: "41250000" },
     status: 200,
     response: {
       lockId: LOCK_ID,

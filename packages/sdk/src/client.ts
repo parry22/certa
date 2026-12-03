@@ -17,6 +17,8 @@ type S = components["schemas"];
 export type Quote = S["Quote"];
 export type QuoteRequest = S["QuoteRequest"];
 export type Lock = S["Lock"];
+export type LockRequest = S["LockRequest"];
+export type CancelRequest = S["CancelRequest"];
 export type LockWithTransactions = S["LockWithTransactions"];
 export type Cancellation = S["Cancellation"];
 export type SettlementPreview = S["SettlementPreview"];
@@ -36,6 +38,11 @@ export type CustomerTokenRequest = S["CustomerTokenRequest"];
 export type FaucetGrant = S["FaucetGrant"];
 export type Scenario = S["Scenario"];
 export type SandboxAccount = S["SandboxAccount"];
+export type SandboxPartner = S["SandboxPartner"];
+/** A webhook delivery's body, by event type (`data` is the Quote, Lock or Customer). */
+export type QuoteEvent = S["QuoteEvent"];
+export type LockEvent = S["LockEvent"];
+export type CustomerEvent = S["CustomerEvent"];
 export type Execution = S["Execution"];
 
 /** One page of a list. Pass `nextCursor` as `startingAfter` for the next. */
@@ -220,25 +227,30 @@ export class Certa {
   };
 
   readonly locks = {
-    /** Accept a quote. `execution: "managed"` signs with the customer's sandbox wallet. */
-    create: (body: { quoteId: string; execution?: Execution }, o?: RequestOptions) =>
+    /**
+     * Accept a quote. `execution: "managed"` signs with the customer's sandbox wallet;
+     * `reference` is your own label for the lock (never on-chain).
+     */
+    create: (body: LockRequest, o?: RequestOptions) =>
       this.request<LockWithTransactions>("POST", "/v1/locks", { body, ...o }),
     get: (id: string) => this.request<Lock>("GET", `/v1/locks/${id}`),
     list: (
       q: PageParams & {
         status?: Lock["status"];
         customerId?: string;
+        reference?: string;
         maturityFrom?: string;
         maturityTo?: string;
       } = {},
     ) => this.request<Page<Lock>>("GET", "/v1/locks", { query: q }),
     settle: (id: string, body: { execution?: Execution } = {}, o?: RequestOptions) =>
       this.request<LockWithTransactions>("POST", `/v1/locks/${id}/settle`, { body, ...o }),
-    cancel: (
-      id: string,
-      body: { execution?: Execution; previewOnly?: boolean } = {},
-      o?: RequestOptions,
-    ) => this.request<Cancellation>("POST", `/v1/locks/${id}/cancel`, { body, ...o }),
+    /**
+     * Price an early exit (`previewOnly: true`), or confirm it. Pass the previewed `cost` as
+     * `maxCost` to refuse a higher price: the API answers `PRICE_MOVED` and changes nothing.
+     */
+    cancel: (id: string, body: CancelRequest = {}, o?: RequestOptions) =>
+      this.request<Cancellation>("POST", `/v1/locks/${id}/cancel`, { body, ...o }),
     preview: (id: string, marketRate: string) =>
       this.request<SettlementPreview>("GET", `/v1/locks/${id}/preview`, {
         query: { marketRate },
@@ -385,6 +397,9 @@ export class Certa {
       }),
     expireQuote: (quoteId: string, o?: RequestOptions) =>
       this.request<Quote>("POST", `/v1/sandbox/quotes/${quoteId}/expire`, { ...o }),
+    /** Activate your payout address for markups (a local sandbox run; markups pay test USDC). */
+    activatePartner: (body: { payout?: string } = {}, o?: RequestOptions) =>
+      this.request<SandboxPartner>("POST", "/v1/sandbox/partner/activate", { body, ...o }),
   };
 
   /** Get a sandbox key without signing in (sandbox only, 5 an hour per address). */

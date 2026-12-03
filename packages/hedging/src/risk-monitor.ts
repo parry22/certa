@@ -23,6 +23,8 @@ import type { RiskEventRecord, RiskEventStore, Severity } from "./stores.js";
 
 /** Rule name of events opened by reconciliation (see reconcile.ts). */
 export const RECONCILIATION_RULE = "reconciliation";
+/** Rule name of events opened by the config-vs-chain check (see config-check.ts). */
+export const CONFIG_DRIFT_RULE = "config_drift";
 
 export interface RiskOptions {
   unhedgedSoftMinor: bigint;
@@ -373,8 +375,9 @@ export class RiskMonitor {
   /** Adopt events left open by an earlier run, so a restart does not open duplicates. */
   async #resume(now: number): Promise<void> {
     for (const e of await this.d.events.openEvents()) {
-      // Reconciliation events are closed by a person after review, not by this monitor.
-      if (e.rule === RECONCILIATION_RULE) continue;
+      // Reconciliation events are closed by a person after review, and config-vs-chain events
+      // by their own check, not by this monitor.
+      if (e.rule === RECONCILIATION_RULE || e.rule === CONFIG_DRIFT_RULE) continue;
       this.#tracked.set(key(e), { since: e.openedAt.getTime(), eventId: e.id });
       this.#widened = true;
       this.#lastOpenAt = now;

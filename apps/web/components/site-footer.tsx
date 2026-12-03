@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { CONTRACTS, addressUrl } from "../lib/contracts";
-import { LINKS } from "../lib/links";
+import { LINKS, SIGNUP_URL } from "../lib/links";
 import { BrandMark } from "./site-header";
 
 export function SiteFooter({ name }: { name: string }) {
@@ -73,6 +73,11 @@ export function SiteFooter({ name }: { name: string }) {
                 <li>
                   <a href={LINKS.docs} className="transition hover:text-white">
                     API Docs
+                  </a>
+                </li>
+                <li>
+                  <a href={SIGNUP_URL} className="transition hover:text-white">
+                    Get a sandbox key
                   </a>
                 </li>
                 <li>

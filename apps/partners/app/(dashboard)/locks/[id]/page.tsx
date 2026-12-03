@@ -136,6 +136,18 @@ export default async function LockPage({
                   "USDC notional",
                   <Money key="n" value={fromMinorString(l.usdcNotional, "USDC")} display="code" />,
                 ],
+                [
+                  "Reference",
+                  l.reference ? (
+                    <span key="ref" className="break-words">
+                      {l.reference}
+                    </span>
+                  ) : (
+                    <span key="ref" className="text-ink-dim">
+                      None
+                    </span>
+                  ),
+                ],
                 ["Created", formatUtc(l.createdAt)],
                 ["Opened on-chain", formatUtc(l.openedAt)],
                 ["Matures", formatUtc(l.maturity)],

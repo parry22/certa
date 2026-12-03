@@ -40,6 +40,7 @@ from .models import (
     Quote,
     Rates,
     SandboxAccount,
+    SandboxPartner,
     Scenario,
     SettlementPreview,
     Webhook,
@@ -111,16 +112,19 @@ class Locks(_Resource):
         quote_id: str,
         *,
         execution: str | None = None,
+        reference: str | None = None,
         idempotency_key: str | None = None,
     ) -> LockWithTransactions:
-        """Accept a quote. execution="managed" signs with the customer's sandbox wallet."""
-        body = _clean({"quoteId": quote_id, "execution": execution})
+        """Accept a quote. execution="managed" signs with the customer's sandbox wallet;
+        reference is your own label for the lock (1-100 characters, never on-chain)."""
+        body = _clean({"quoteId": quote_id, "execution": execution, "reference": reference})
         return self._c.request("POST", "/v1/locks", body=body, idempotency_key=idempotency_key)
 
     def get(self, lock_id: str) -> Lock:
         return self._c.request("GET", f"/v1/locks/{lock_id}")
 
     def list(self, **query: Any) -> Page:
+        """Filters as in the API: status, customerId, reference, maturityFrom, maturityTo."""
         return self._c.request("GET", "/v1/locks", query=query)
 
     def settle(
@@ -143,12 +147,16 @@ class Locks(_Resource):
         *,
         execution: str | None = None,
         preview_only: bool | None = None,
+        max_cost: str | None = None,
         idempotency_key: str | None = None,
     ) -> Cancellation:
+        """Price an early exit (preview_only=True), or confirm it. Pass the previewed cost as
+        max_cost to refuse a higher price: CertaError PRICE_MOVED, and nothing changes."""
+        body = _clean({"execution": execution, "previewOnly": preview_only, "maxCost": max_cost})
         return self._c.request(
             "POST",
             f"/v1/locks/{lock_id}/cancel",
-            body=_clean({"execution": execution, "previewOnly": preview_only}),
+            body=body,
             idempotency_key=idempotency_key,
         )
 
@@ -356,6 +364,17 @@ class Sandbox(_Resource):
     def expire_quote(self, quote_id: str, *, idempotency_key: str | None = None) -> Quote:
         return self._c.request(
             "POST", f"/v1/sandbox/quotes/{quote_id}/expire", idempotency_key=idempotency_key
+        )
+
+    def activate_partner(
+        self, *, payout: str | None = None, idempotency_key: str | None = None
+    ) -> SandboxPartner:
+        """Activate your payout address for markups (a local sandbox run; test USDC only)."""
+        return self._c.request(
+            "POST",
+            "/v1/sandbox/partner/activate",
+            body=_clean({"payout": payout}),
+            idempotency_key=idempotency_key,
         )
 
 

@@ -162,6 +162,83 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
     ).toBe(400);
   });
 
+  describe("partner markup (FeeRouter activation)", () => {
+    const markupQuote = async (auth: Record<string, string>, customerId: string) =>
+      h.post(
+        "/v1/quotes",
+        {
+          pair: "USDC/EURC",
+          side: "sell_base",
+          usdcNotional: "10000000",
+          tenorSeconds: 7 * 86_400,
+          customerId,
+          markupBps: 50,
+        },
+        auth,
+      );
+
+    it("activates the payout address on the sandbox's FeeRouter, so a markup quotes", async () => {
+      const { auth, orgId } = await h.partner();
+      const c = await approvedCustomer(auth);
+      const before = await markupQuote(auth, c.id);
+      expect(before.statusCode).toBe(422);
+      expect(conforms("createQuote", before).code).toBe("PARTNER_NOT_ACTIVE");
+
+      const payout = privateKeyToAddress(generatePrivateKey());
+      const res = await h.post("/v1/sandbox/partner/activate", { payout }, auth);
+      expect(res.statusCode, res.body).toBe(200);
+      const body = conforms("activateSandboxPartner", res);
+      const org = await h.db.organisation.findUniqueOrThrow({ where: { id: orgId } });
+      expect(body).toMatchObject({ partnerId: org.partnerId, payout, active: true });
+      expect(body.submitted).toHaveLength(1);
+      expect(h.sandbox.activated.at(-1)).toEqual({ partnerId: org.partnerId, payout });
+      const log = await h.db.auditLog.findFirst({
+        where: { action: "sandbox.partner_activated", target: `organisation:${orgId}` },
+      });
+      expect(log?.after).toMatchObject({ partnerId: org.partnerId, payout });
+
+      const after = await markupQuote(auth, c.id);
+      expect(after.statusCode, after.body).toBe(201);
+      expect(BigInt(conforms("createQuote", after).partnerMarkup)).toBeGreaterThan(0n);
+    });
+
+    it("pays the markup to the faucet wallet when no payout address is given", async () => {
+      const { auth } = await h.partner();
+      const res = await h.post("/v1/sandbox/partner/activate", {}, auth);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(conforms("activateSandboxPartner", res).payout).toBe(h.sandbox.faucetAddress);
+    });
+
+    it("activates a sandbox sign-up's organisation straight away", async () => {
+      const res = await h.post("/v1/sandbox/signup", { email: `dev+${Date.now()}@example.com` });
+      expect(res.statusCode, res.body).toBe(201);
+      const org = await h.db.organisation.findUniqueOrThrow({
+        where: { id: res.json().organisationId },
+      });
+      expect(h.partners.has(org.partnerId)).toBe(true);
+    });
+
+    it("still signs up when activation fails, and answers NOT_AVAILABLE_IN_MODE without the key", async () => {
+      const activate = h.sandbox.activatePartner;
+      h.sandbox.activatePartner = async () => {
+        throw new Error("execution reverted");
+      };
+      const signup = await h.post("/v1/sandbox/signup", { email: `dev+${Date.now()}@x.test` });
+      expect(signup.statusCode, signup.body).toBe(201);
+      const { auth } = await h.partner();
+      const failed = await h.post("/v1/sandbox/partner/activate", {}, auth);
+      expect(failed.statusCode).toBe(422);
+      expect(conforms("activateSandboxPartner", failed).code).toBe("TRANSACTION_FAILED");
+
+      // No key with FeeRouter's admin role (the hosted sandbox, or the main deployment).
+      h.sandbox.activatePartner = null;
+      const off = await h.post("/v1/sandbox/partner/activate", {}, auth);
+      expect(off.statusCode).toBe(422);
+      expect(conforms("activateSandboxPartner", off).code).toBe("NOT_AVAILABLE_IN_MODE");
+      h.sandbox.activatePartner = activate;
+    });
+  });
+
   it("expires a quote early: it reads expired and cannot be locked", async () => {
     const { auth } = await h.partner();
     const c = await approvedCustomer(auth);

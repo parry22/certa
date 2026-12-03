@@ -8,6 +8,8 @@
  *   4. POSTs claim their Idempotency-Key, run in one transaction with the stored response,
  *      and replay that response for 24 hours.
  *   5. Errors leave in one shape.
+ *   6. A platform admin's read for another organisation (Certa-On-Behalf-Of) is audited: one
+ *      row per request, whatever it answered (writes are audited by their handlers).
  */
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -18,6 +20,7 @@ import {
   AuthError,
   Idempotency,
   SESSION_COOKIE,
+  audit,
   requestHash,
   requireScope,
   safeError,
@@ -152,6 +155,37 @@ export class V1Router {
     return reply.code(err.status).send(errorBody(err, requestId, this.d.docsBase));
   }
 
+  /**
+   * Run a read made on behalf of another organisation, then audit it (decision P4): the admin
+   * as actor, the resource read as target, what it answered. One row per request, refusals
+   * included, never one per item listed.
+   */
+  async #auditedRead(
+    op: SpecOperation,
+    p: Principal,
+    req: FastifyRequest,
+    run: () => Promise<Reply>,
+  ): Promise<Reply> {
+    const record = (status: number) =>
+      audit(
+        this.d.db,
+        p,
+        "on_behalf_of.read",
+        `organisation:${p.organisationId}${req.url.split("?")[0]}`,
+        {
+          after: { operationId: op.operationId, query: req.query ?? {}, status, requestId: req.id },
+        },
+      );
+    try {
+      const out = await run();
+      await record(out.status);
+      return out;
+    } catch (e) {
+      await record(toApiError(e).status);
+      throw e;
+    }
+  }
+
   async #run(
     op: SpecOperation,
     access: Access,
@@ -257,7 +291,10 @@ export class V1Router {
       req,
     });
 
-    if (op.method !== "post") return handler(call(this.d.db));
+    if (op.method !== "post") {
+      if (principal === NO_PRINCIPAL || !principal.onBehalfOf) return handler(call(this.d.db));
+      return this.#auditedRead(op, principal, req, () => handler(call(this.d.db)));
+    }
 
     // POST: claim the key, run in one transaction with the stored response.
     const key = header(req, "idempotency-key")!;

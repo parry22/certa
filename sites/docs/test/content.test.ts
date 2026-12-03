@@ -57,9 +57,13 @@ describe("guide samples", () => {
 
   it("shows every region of every sample", () => {
     for (const file of GUIDE_SAMPLES) {
-      const src = readRepo(`sites/docs/samples/guides/${file}.ts`);
-      expect(src).toContain('from "@certa/sdk"');
-      for (const [, region] of src.matchAll(/\/\/ #region (\S+)/g)) {
+      const src = readRepo(`sites/docs/samples/guides/${file}`);
+      if (file.endsWith(".ts")) expect(src).toContain('from "@certa/sdk"');
+      if (file.endsWith(".tsx")) expect(src).toContain('from "@certa/widget/react"');
+      if (file.endsWith(".py")) expect(src).toContain("from certa import");
+      const regions = [...src.matchAll(/^(?:\/\/|#|<!--) #region (\S+)/gm)];
+      expect(regions.length, file).toBeGreaterThan(0);
+      for (const [, region] of regions) {
         expect(
           used.some(([, f, r]) => f === file && r === region),
           `${file}#${region}`,
@@ -70,7 +74,7 @@ describe("guide samples", () => {
 
   it("never prints a rate without the fee, deposit, date and counterparty", () => {
     for (const file of GUIDE_SAMPLES) {
-      const src = readRepo(`sites/docs/samples/guides/${file}.ts`);
+      const src = readRepo(`sites/docs/samples/guides/${file}`);
       // Each statement (ending in a semicolon at the end of a line) that uses a rate.
       for (const stmt of src.split(/;\n/).filter((x) => /\.(?:rate|lockedRate)\b/.test(x))) {
         expect(stmt, `${file}: ${stmt}`).toMatch(/fee/);

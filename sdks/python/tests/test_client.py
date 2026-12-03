@@ -192,3 +192,33 @@ def test_one_time_secrets_are_returned_when_present():
     )
     assert certa.webhooks.create("https://e.com/h", ["lock.settled"])["secret"] == "whsec_a"
     assert certa.customer_tokens.create("c1", "https://e.com")["token"] == "ct_secret"
+
+
+def test_lock_reference_max_cost_and_partner_activation():
+    calls = []
+    certa = make(
+        [
+            httpx.Response(201, json={"id": "l1", "reference": "Payroll Jan 2027"}),
+            httpx.Response(200, json={"data": [], "hasMore": False, "nextCursor": None}),
+            httpx.Response(200, json={"lockId": "l1", "cost": "1500"}),
+            err(422, "PRICE_MOVED"),
+            httpx.Response(
+                200, json={"partnerId": "0x01", "payout": "0x02", "active": True, "submitted": []}
+            ),
+        ],
+        calls,
+    )
+    lock = certa.locks.create("q1", reference="Payroll Jan 2027")
+    assert lock["reference"] == "Payroll Jan 2027"
+    assert json.loads(calls[0].content) == {"quoteId": "q1", "reference": "Payroll Jan 2027"}
+    certa.locks.list(reference="Payroll Jan 2027")
+    assert calls[1].url.params["reference"] == "Payroll Jan 2027"
+    preview = certa.locks.cancel("l1", preview_only=True)
+    with pytest.raises(CertaError) as e:
+        certa.locks.cancel("l1", max_cost=preview["cost"])
+    assert e.value.code == "PRICE_MOVED"
+    assert json.loads(calls[3].content) == {"maxCost": "1500"}
+    activated = certa.sandbox.activate_partner(payout="0x02")
+    assert activated["active"] is True
+    assert str(calls[4].url) == "http://api.test/v1/sandbox/partner/activate"
+    assert json.loads(calls[4].content) == {"payout": "0x02"}

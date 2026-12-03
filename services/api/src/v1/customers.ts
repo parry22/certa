@@ -123,7 +123,7 @@ export function registerCustomers(r: V1Router, d: CustomerDeps): void {
     { kind: "principal", scope: "admin" },
     async (c) => {
       const customer = await customerOf(c.db, c.principal, c.params.id);
-      const k = await startKyb(c.db, d.kyb, customer, c.body, c.now);
+      const k = await startKyb(c.db, d.kyb, customer, c.body, c.now, c.principal);
       return {
         status: 200,
         body: { customerId: customer.id, status: k.status, updatedAt: k.updatedAt.toISOString() },

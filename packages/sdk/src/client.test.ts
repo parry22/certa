@@ -48,6 +48,32 @@ describe("Certa client", () => {
     expect(JSON.parse(calls[0]!.body!)).toMatchObject({ usdcNotional: "10000000" });
   });
 
+  it("sends a lock's reference, filters by it, bounds a cancel with maxCost, activates markup", async () => {
+    const { f, calls } = fakeFetch([
+      json(201, { id: "l1", reference: "Payroll Jan 2027" }),
+      json(200, { data: [], hasMore: false, nextCursor: null }),
+      json(200, { lockId: "l1", cost: "1500" }),
+      apiError(422, "PRICE_MOVED"),
+      json(200, { partnerId: "0x01", payout: "0x02", active: true, submitted: [] }),
+    ]);
+    const certa = new Certa({ apiKey: "sk_test_x", baseUrl: "http://api.test", fetch: f });
+    const l = await certa.locks.create({ quoteId: "q1", reference: "Payroll Jan 2027" });
+    expect(l.reference).toBe("Payroll Jan 2027");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ quoteId: "q1", reference: "Payroll Jan 2027" });
+    await certa.locks.list({ reference: "Payroll Jan 2027" });
+    expect(calls[1]!.url).toBe("http://api.test/v1/locks?reference=Payroll+Jan+2027");
+    const preview = await certa.locks.cancel("l1", { previewOnly: true });
+    await expect(certa.locks.cancel("l1", { maxCost: preview.cost })).rejects.toMatchObject({
+      code: "PRICE_MOVED",
+      status: 422,
+    });
+    expect(JSON.parse(calls[3]!.body!)).toEqual({ maxCost: "1500" });
+    const a = await certa.sandbox.activatePartner({ payout: "0x02" });
+    expect(a.active).toBe(true);
+    expect(calls[4]!.url).toBe("http://api.test/v1/sandbox/partner/activate");
+    expect(JSON.parse(calls[4]!.body!)).toEqual({ payout: "0x02" });
+  });
+
   it("retries 5xx and network failures with the same Idempotency-Key", async () => {
     const { f, calls } = fakeFetch([
       new TypeError("fetch failed"),

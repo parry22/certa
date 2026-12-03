@@ -14,7 +14,15 @@ import {
   parseUsdcNotional,
   rateLabel,
 } from "../../../lib/format";
-import { lockQuote, requestQuote, type LockState, type QuoteState } from "./actions";
+import { parseReference } from "../../../lib/validate";
+import {
+  activateMarkup,
+  lockQuote,
+  requestQuote,
+  type ActivateState,
+  type LockState,
+  type QuoteState,
+} from "./actions";
 
 export interface CustomerOption {
   id: string;
@@ -65,13 +73,26 @@ function LockForm({
   expired: boolean;
 }) {
   const [state, action] = useActionState<LockState, FormData>(lockQuote, { error: null });
+  const [reference, setReference] = useState("");
+  const checked = parseReference(reference);
+  const serverRefError = state.error?.field === "reference" ? state.error.message : undefined;
   return (
     <form action={action} className="flex flex-col gap-3">
       <input type="hidden" name="quoteId" value={quoteId} />
       <input type="hidden" name="lockKey" value={lockKey} />
-      {state.error ? <ErrorNote error={state.error} /> : null}
+      <Input
+        label="Reference (optional)"
+        name="reference"
+        autoComplete="off"
+        placeholder="Payroll Jan 2027"
+        value={reference}
+        onChange={(e) => setReference(e.target.value)}
+        error={checked.ok ? serverRefError : checked.error}
+        hint="Your own label for the lock, up to 100 characters. Stored by Certa only, never on-chain; filter locks by it."
+      />
+      {state.error && state.error.field !== "reference" ? <ErrorNote error={state.error} /> : null}
       <div className="flex flex-wrap items-center gap-3">
-        <SubmitButton disabled={expired} pending="Locking…">
+        <SubmitButton disabled={expired || !checked.ok} pending="Locking…">
           Lock this rate
         </SubmitButton>
         <span className="text-[13px] text-ink-muted">
@@ -81,6 +102,54 @@ function LockForm({
         </span>
       </div>
     </form>
+  );
+}
+
+/**
+ * Shown when a quote with a markup is refused with PARTNER_NOT_ACTIVE. A local sandbox run can
+ * activate the payout address itself; the hosted sandbox cannot yet.
+ */
+function ActivateMarkup() {
+  const [state, action] = useActionState<ActivateState, FormData>(activateMarkup, {
+    error: null,
+    payout: null,
+  });
+  return (
+    <div className="fyn-card flex flex-col gap-3 rounded-card p-5 text-[14px] leading-relaxed">
+      <p className="text-ink">
+        A markup above 0 bps is paid to your payout address, which has to be activated on-chain
+        (FeeRouter) first.
+      </p>
+      <p className="text-ink-muted">
+        If the API runs on your machine as a local sandbox (CERTA_DEPLOYMENT=sandbox), you can
+        activate it here; markups then pay test USDC with no value. The hosted sandbox cannot
+        activate it yet: ask Certa to, or quote with a 0 bps markup for now.
+      </p>
+      {state.payout ? (
+        <p className="text-positive" role="status">
+          Markup activated. Payouts go to{" "}
+          <code className="font-mono-ui text-[12.5px] break-all">{state.payout}</code>. Get a quote
+          again.
+        </p>
+      ) : (
+        <form action={action}>
+          <SubmitButton variant="secondary" pending="Activating…">
+            Activate markup (local sandbox)
+          </SubmitButton>
+        </form>
+      )}
+      {state.error ? (
+        <>
+          <ErrorNote error={state.error} />
+          {state.error.code === "NOT_AVAILABLE_IN_MODE" ? (
+            <p className="text-ink-muted">
+              This API is not a local sandbox run, so it cannot activate markups. Ask Certa to
+              activate your payout address, or quote with a 0 bps markup.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -247,6 +316,8 @@ export function QuoteForm({
       </form>
 
       <div className="flex min-w-0 flex-col gap-4 lg:col-span-6">
+        {/* Outside the quote form: forms cannot nest. */}
+        {state.error?.code === "PARTNER_NOT_ACTIVE" ? <ActivateMarkup /> : null}
         {q ? (
           <>
             <LockSummary

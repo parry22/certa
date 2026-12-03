@@ -24,19 +24,45 @@ export function quickstartSamples(): Record<SampleLang, string> {
   ) as Record<SampleLang, string>;
 }
 
-export const GUIDE_SAMPLES = ["weekend-locks", "payment-schedule", "exit-early"] as const;
+export const GUIDE_SAMPLES = [
+  "lock-an-invoice.ts",
+  "webhooks.ts",
+  "webhooks.py",
+  "lock-button.ts",
+  "lock-button.html",
+  "lock-button-react.tsx",
+  "sandbox-testing.ts",
+  "weekend-locks.ts",
+  "payment-schedule.ts",
+  "exit-early.ts",
+] as const;
 export type GuideSample = (typeof GUIDE_SAMPLES)[number];
 
+/** A region opens with `#region <name>` and closes with `#endregion`, each in a line comment. */
+const COMMENT = String.raw`(?:\/\/|#|<!--)`;
+/** Kept in the file so Prettier leaves a snippet as the guide shows it; not shown. */
+const PRETTIER_IGNORE = /^[ \t]*(?:\/\/ prettier-ignore|<!-- prettier-ignore -->)\n/gm;
+
 /**
- * One `// #region <name>` … `// #endregion` block of a guide sample (sites/docs/samples/guides,
- * typechecked against the SDK with the site), without the markers. Throws on an unknown region,
- * so a renamed one fails the build instead of showing nothing.
+ * One `#region <name>` … `#endregion` block of a guide sample (sites/docs/samples/guides; the
+ * TypeScript ones are typechecked against the SDK with the site, the others are checked by
+ * test/samples.test.ts), without the markers or `prettier-ignore` lines. The markers are line
+ * comments: `// #region` in TypeScript, `# #region` in Python, `<!-- #region -->` in HTML.
+ * Throws on an unknown region, so a renamed one fails the build instead of showing nothing.
  */
 export function guideSample(file: GuideSample, region: string): string {
-  const src = read(`sites/docs/samples/guides/${file}.ts`);
-  const m = new RegExp(`// #region ${region}\\n([\\s\\S]*?)// #endregion`).exec(src);
-  if (!m) throw new Error(`samples/guides/${file}.ts has no region "${region}"`);
-  return m[1]!;
+  const src = read(`sites/docs/samples/guides/${file}`);
+  const m = new RegExp(
+    String.raw`^${COMMENT} #region ${region}(?: -->)?\n([\s\S]*?)^${COMMENT} #endregion`,
+    "m",
+  ).exec(src);
+  if (!m) throw new Error(`samples/guides/${file} has no region "${region}"`);
+  return m[1]!.replace(PRETTIER_IGNORE, "");
+}
+
+/** A whole sample file under sites/docs/samples, shown verbatim. */
+export function sample(rel: string): string {
+  return read(`sites/docs/samples/${rel}`);
 }
 
 export function specYaml(): string {

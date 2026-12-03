@@ -159,8 +159,11 @@ export default async function ExposurePage() {
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="text-[14px] text-ink">
+                      <p className="text-[14px] break-words text-ink">
                         <LocalTime iso={l.maturity} />
+                        {l.reference ? (
+                          <span className="text-ink-muted"> · {l.reference}</span>
+                        ) : null}
                       </p>
                       <p className="mt-0.5 text-[12px] text-ink-dim">{sideText(l.side)}</p>
                     </div>

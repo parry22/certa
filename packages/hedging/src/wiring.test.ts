@@ -76,3 +76,16 @@ describe("wireEngine: the margin source", () => {
     );
   });
 });
+
+describe("wireEngine: the config-vs-chain check", () => {
+  it("is built where contracts are deployed, mock venues or not, and needs no key", () => {
+    const e = wireEngine(loadConfig({ ...base, CERTA_ENV: "sandbox" }), db, systemClock, {});
+    expect(e.mockVenues).toBe(true);
+    expect(e.configCheck(noLog)).not.toBeNull();
+  });
+
+  it("is off without deployed contracts", () => {
+    const config = loadConfig(base, { localDeploymentsFile: null });
+    expect(wireEngine(config, db, systemClock, {}).configCheck(noLog)).toBeNull();
+  });
+});

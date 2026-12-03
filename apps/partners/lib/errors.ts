@@ -73,6 +73,10 @@ const PLAIN: Record<string, { title: string; hint: string | null }> = {
     hint: "Quotes are firm for 30 seconds. Get a new quote and lock it straight away.",
   },
   QUOTE_USED: { title: "Quote already locked", hint: "Each quote locks once. Get a new quote." },
+  PRICE_MOVED: {
+    title: "Exit price moved",
+    hint: "The early exit now costs more than the maxCost sent, so nothing was signed, sent or changed. Preview again and confirm the new cost with a new Idempotency-Key.",
+  },
   WRONG_STATE: {
     title: "Not possible in this state",
     hint: "The lock's status does not allow this any more.",
@@ -83,7 +87,7 @@ const PLAIN: Record<string, { title: string; hint: string | null }> = {
   },
   PARTNER_NOT_ACTIVE: {
     title: "Markup not activated yet",
-    hint: "A markup needs your payout address set up on-chain first. Ask us to activate it, or quote with a 0 bps markup.",
+    hint: "A markup above 0 needs your organisation's payout address activated on FeeRouter first, in any mode. Ask Certa to activate it, or quote with a 0 bps markup. In a local sandbox, POST /v1/sandbox/partner/activate does it.",
   },
   WALLET_SCREENING_FAILED: {
     title: "Wallet refused",

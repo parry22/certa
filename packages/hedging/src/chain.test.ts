@@ -24,6 +24,7 @@ import {
   POOL_ABI,
   POOL_EVENTS,
   RISK_MANAGER_ABI,
+  ORACLE_ADAPTER_ABI,
   ORACLE_ADAPTER_EVENTS,
   RISK_MANAGER_EVENTS,
   SETTLEMENT_EVENTS,
@@ -67,6 +68,7 @@ const CASES: Array<[string, Abi, "event" | "function"]> = [
   ["FeeRouter", FEE_ROUTER_EVENTS, "event"],
   ["CollateralEscrow", ESCROW_EVENTS, "event"],
   ["OracleAdapter", ORACLE_ADAPTER_EVENTS, "event"],
+  ["OracleAdapter", ORACLE_ADAPTER_ABI, "function"],
 ];
 
 describe.skipIf(!existsSync(OUT))("engine ABIs match the compiled contracts", () => {

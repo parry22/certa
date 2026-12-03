@@ -117,6 +117,11 @@ export interface paths {
      * @description Prices the cancellation (signed, valid 30 seconds) and returns the customer's transactions
      *     (`unsigned`) or executes it (`managed`). The cost is never negative; the deposit pays it
      *     first. `previewOnly: true` returns the price without anything to sign.
+     *
+     *     Each call prices again, so the cost can move between a preview and the confirmation.
+     *     Send the previewed `cost` as `maxCost` to confirm only at that cost or less: above it the
+     *     call is refused with `422 PRICE_MOVED` (`detail.cost` has the new cost) and nothing is
+     *     signed, sent or recorded.
      */
     post: operations["cancelLock"];
     delete?: never;
@@ -526,6 +531,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/sandbox/partner/activate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Activate your payout address for markups
+     * @description Sandbox only. A quote with a markup above 0 needs your organisation's payout address
+     *     active on FeeRouter (`PARTNER_NOT_ACTIVE` otherwise). This sets it on the sandbox's own
+     *     FeeRouter, with no share of Certa's fee, so markups work while you test. Payouts are test
+     *     USDC with no value; by default they go back to the sandbox faucet. A sandbox sign-up is
+     *     activated this way automatically. Needs the `admin` scope.
+     *
+     *     Only where the API holds FeeRouter's admin key for the sandbox contracts (a local run
+     *     with `CERTA_DEPLOYMENT=sandbox`); elsewhere it answers `422 NOT_AVAILABLE_IN_MODE` and
+     *     Certa activates partners by hand. Never on the main deployment.
+     */
+    post: operations["activateSandboxPartner"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/sandbox/locks/{id}/advance": {
     parameters: {
       query?: never;
@@ -616,7 +649,176 @@ export interface paths {
     trace?: never;
   };
 }
-export type webhooks = Record<string, never>;
+export interface webhooks {
+  "quote.expired": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A quote expired unused
+     * @description An accepted quote (a `pending` lock) ran out before the chain saw the lock; the lock is now `expired`. `data` is the Quote, with status `expired`.
+     *     Delivered to each enabled endpoint subscribed to `quote.expired`, signed with `Certa-Signature`.
+     */
+    post: operations["quoteExpiredWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "lock.created": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A lock is active on-chain
+     * @description The chain confirmed the lock: it is `active`, with its on-chain id and creation transaction in `chain`. `data` is the Lock.
+     *     Delivered to each enabled endpoint subscribed to `lock.created`, signed with `Certa-Signature`.
+     */
+    post: operations["lockCreatedWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "lock.maturing": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A lock matures soon
+     * @description Sent 3 days and 1 day before the lock's maturity (once only when a lock starts inside both windows), as a reminder to have the delivery amount ready and approved for Settlement. `data` is the Lock.
+     *     Delivered to each enabled endpoint subscribed to `lock.maturing`, signed with `Certa-Signature`.
+     */
+    post: operations["lockMaturingWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "lock.settled": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A lock settled
+     * @description The customer delivered and received the locked amount; the deposit went back. `data` is the Lock, `settled`.
+     *     Delivered to each enabled endpoint subscribed to `lock.settled`, signed with `Certa-Signature`.
+     */
+    post: operations["lockSettledWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "lock.cancelled": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A lock was cancelled early
+     * @description The early exit went through on-chain. `data` is the Lock, `cancelled`.
+     *     Delivered to each enabled endpoint subscribed to `lock.cancelled`, signed with `Certa-Signature`.
+     */
+    post: operations["lockCancelledWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "lock.defaulted": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A lock defaulted
+     * @description The customer did not deliver by the end of the grace period after maturity, so the lock closed against its deposit. `data` is the Lock, `defaulted`.
+     *     Delivered to each enabled endpoint subscribed to `lock.defaulted`, signed with `Certa-Signature`.
+     */
+    post: operations["lockDefaultedWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "deposit.low": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A lock's deposit no longer covers its mark
+     * @description The lock's mark-to-market loss against the customer has reached 80% of its deposit. A warning only (deposits are fixed): sent once, and again only after the loss has fallen below 60% and risen back. `data` is the Lock.
+     *     Delivered to each enabled endpoint subscribed to `deposit.low`, signed with `Certa-Signature`.
+     */
+    post: operations["depositLowWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "customer.kyb_updated": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A customer's business checks were decided
+     * @description KYB was approved (and the customer's wallets approved on-chain) or rejected. `data` is the Customer, with the new `kybStatus`.
+     *     Delivered to each enabled endpoint subscribed to `customer.kyb_updated`, signed with `Certa-Signature`.
+     */
+    post: operations["customerKybUpdatedWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+}
 export interface components {
   schemas: {
     /** Format: uuid */
@@ -667,6 +869,7 @@ export interface components {
         | "KYB_REQUIRED"
         | "QUOTE_EXPIRED"
         | "QUOTE_USED"
+        | "PRICE_MOVED"
         | "WRONG_STATE"
         | "NOT_AVAILABLE_IN_MODE"
         | "PARTNER_NOT_ACTIVE"
@@ -735,7 +938,10 @@ export interface components {
     LockRequest: {
       quoteId: components["schemas"]["Uuid"];
       execution?: components["schemas"]["Execution"];
+      reference?: components["schemas"]["LockReference"];
     };
+    /** @description Your own label for the lock (for example "Payroll Jan 2027"), 1 to 100 printable characters, no leading or trailing spaces. Stored by Certa only, never on-chain; filter with `GET /v1/locks?reference=`. */
+    LockReference: string;
     /** @description One transaction for the customer's wallet to sign and send, in order. */
     Transaction: {
       chainId: number;
@@ -751,6 +957,8 @@ export interface components {
       status: components["schemas"]["LockStatus"];
       quoteId: components["schemas"]["Uuid"];
       customerId: components["schemas"]["Uuid"];
+      /** @description Your label from `POST /v1/locks`, or null. */
+      reference: components["schemas"]["LockReference"] | null;
       pair: components["schemas"]["Pair"];
       side: components["schemas"]["Side"];
       wallet: components["schemas"]["Address"];
@@ -784,6 +992,8 @@ export interface components {
       execution?: components["schemas"]["Execution"];
       /** @default false */
       previewOnly: boolean;
+      /** @description The most you accept to pay, in USDC minor units; pass the previewed `cost`. Above it the call fails with `422 PRICE_MOVED` and changes nothing. Leave it out to accept the current price. */
+      maxCost?: components["schemas"]["Amount"];
     };
     Cancellation: {
       lockId: components["schemas"]["Uuid"];
@@ -892,6 +1102,18 @@ export interface components {
         [key: string]: unknown;
       };
     };
+    /** @description An event about a quote (`quote.expired`). */
+    QuoteEvent: components["schemas"]["Event"] & {
+      data?: components["schemas"]["Quote"];
+    };
+    /** @description An event about a lock (`lock.*` and `deposit.low`). */
+    LockEvent: components["schemas"]["Event"] & {
+      data?: components["schemas"]["Lock"];
+    };
+    /** @description An event about a customer (`customer.kyb_updated`). */
+    CustomerEvent: components["schemas"]["Event"] & {
+      data?: components["schemas"]["Customer"];
+    };
     WebhookRequest: {
       /**
        * Format: uri
@@ -989,6 +1211,18 @@ export interface components {
       submitted: components["schemas"]["TxHash"][];
       nextAvailableAt: components["schemas"]["Timestamp"];
     };
+    SandboxPartnerRequest: {
+      /** @description Where markups are paid. Default the sandbox faucet wallet. */
+      payout?: components["schemas"]["Address"];
+    };
+    SandboxPartner: {
+      /** @description Your organisation's partner id on-chain (bytes32), as quotes carry it. */
+      partnerId: string;
+      payout: components["schemas"]["Address"];
+      active: boolean;
+      /** @description The FeeRouter.setPartner transaction. */
+      submitted: components["schemas"]["TxHash"][];
+    };
     Scenario: {
       id: components["schemas"]["Uuid"];
       /** @enum {string} */
@@ -1044,7 +1278,7 @@ export interface components {
         "application/json": components["schemas"]["Error"];
       };
     };
-    /** @description Valid, but refused (a limit, KYB, or a reused idempotency key). */
+    /** @description Valid, but refused (a limit, KYB, a price above your bound, or a reused idempotency key). */
     Unprocessable: {
       headers: {
         [name: string]: unknown;
@@ -1081,6 +1315,17 @@ export interface components {
     OnBehalfOf: components["schemas"]["Uuid"];
     /** @description Session calls only. Which of the user's organisations to act in. */
     Organisation: components["schemas"]["Uuid"];
+    /**
+     * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+     *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+     *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+     *     request body exactly as received. There is one `v1` per active secret: two during the
+     *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+     *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+     *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+     *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+     */
+    CertaSignature: string;
     Limit: number;
     StartingAfter: components["schemas"]["Uuid"];
   };
@@ -1166,6 +1411,8 @@ export interface operations {
         customerId?: components["schemas"]["Uuid"];
         maturityFrom?: string;
         maturityTo?: string;
+        /** @description Only locks with exactly this reference. */
+        reference?: components["schemas"]["LockReference"];
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
@@ -2167,6 +2414,42 @@ export interface operations {
       503: components["responses"]["Unavailable"];
     };
   };
+  activateSandboxPartner: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["SandboxPartnerRequest"];
+      };
+    };
+    responses: {
+      /** @description The payout address is active. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxPartner"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
   advanceLock: {
     parameters: {
       query?: never;
@@ -2319,6 +2602,302 @@ export interface operations {
       409: components["responses"]["Conflict"];
       422: components["responses"]["Unprocessable"];
       429: components["responses"]["RateLimited"];
+    };
+  };
+  quoteExpiredWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["QuoteEvent"] & {
+          /** @constant */
+          type?: "quote.expired";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  lockCreatedWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LockEvent"] & {
+          /** @constant */
+          type?: "lock.created";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  lockMaturingWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LockEvent"] & {
+          /** @constant */
+          type?: "lock.maturing";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  lockSettledWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LockEvent"] & {
+          /** @constant */
+          type?: "lock.settled";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  lockCancelledWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LockEvent"] & {
+          /** @constant */
+          type?: "lock.cancelled";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  lockDefaultedWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LockEvent"] & {
+          /** @constant */
+          type?: "lock.defaulted";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  depositLowWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LockEvent"] & {
+          /** @constant */
+          type?: "deposit.low";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  customerKybUpdatedWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CustomerEvent"] & {
+          /** @constant */
+          type?: "customer.kyb_updated";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
 }

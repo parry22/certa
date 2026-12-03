@@ -64,6 +64,8 @@ export interface Harness {
   sandbox: SandboxChain & {
     advanced: Array<{ onchainId: bigint; maturity: bigint }>;
     sentFromFaucet: Array<{ token: string; to: string; amount: bigint }>;
+    /** FeeRouter.setPartner calls; each also makes the partner active in `partners`. */
+    activated: Array<{ partnerId: string; payout: string }>;
     balances: { usdc: bigint; eurc: bigint };
   };
   post(
@@ -112,6 +114,13 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
   const sandbox: Harness["sandbox"] = {
     advanced: [],
     sentFromFaucet: [],
+    activated: [],
+    faucetAddress: "0xfA0Ce7000000000000000000000000000000fA0C" as Address,
+    async activatePartner(partnerId, payout) {
+      sandbox.activated.push({ partnerId, payout });
+      partners.add(partnerId);
+      return fakeHash(200 + sandbox.activated.length);
+    },
     balances: { usdc: 1_000_000_000n, eurc: 1_000_000_000n },
     async time() {
       return BigInt(Math.floor(clock.now().getTime() / 1000));

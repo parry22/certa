@@ -8,6 +8,7 @@ export * from "./ledger.js";
 export * from "./risk-monitor.js";
 export * from "./snapshot.js";
 export * from "./reconcile.js";
+export * from "./config-check.js";
 export * from "./chain.js";
 export * from "./prisma.js";
 export * from "./buffers.js";

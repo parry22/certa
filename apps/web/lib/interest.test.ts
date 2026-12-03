@@ -12,6 +12,7 @@ interface Seen {
   url?: string;
   body?: string;
   key?: string | null;
+  forwardedFor?: string | null;
 }
 
 function fakeFetch(res: Response, seen: Seen = {}): typeof fetch {
@@ -19,6 +20,7 @@ function fakeFetch(res: Response, seen: Seen = {}): typeof fetch {
     seen.url = String(url);
     seen.body = String(init?.body);
     seen.key = new Headers(init?.headers).get("idempotency-key");
+    seen.forwardedFor = new Headers(init?.headers).get("x-forwarded-for");
     return res;
   }) as typeof fetch;
 }
@@ -35,6 +37,25 @@ describe("submitInterest", () => {
     expect(seen.url).toBe("http://api.test/v1/site/interest");
     expect(JSON.parse(seen.body!)).toMatchObject({ kind: "pool", email: "a@b.co" });
     expect(seen.key).toBe("submission-1");
+  });
+
+  it("forwards the visitor's address as X-Forwarded-For, and nothing when unknown", async () => {
+    const seen: Seen = {};
+    const ok = () => Response.json({ received: true }, { status: 202 });
+    await submitInterest(payload, {
+      apiUrl: "http://api.test",
+      idempotencyKey: "submission-1",
+      forwardedFor: "203.0.113.7",
+      fetchImpl: fakeFetch(ok(), seen),
+    });
+    expect(seen.forwardedFor).toBe("203.0.113.7");
+    await submitInterest(payload, {
+      apiUrl: "http://api.test",
+      idempotencyKey: "submission-1",
+      forwardedFor: null,
+      fetchImpl: fakeFetch(ok(), seen),
+    });
+    expect(seen.forwardedFor).toBeNull();
   });
 
   it("explains a 429 with Retry-After", async () => {

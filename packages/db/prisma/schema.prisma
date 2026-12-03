@@ -440,6 +440,8 @@ model ApiLock {
   mode            String
   quoteId         String   @unique @map("quote_id") @db.Uuid
   customerId      String   @map("customer_id") @db.Uuid
+  /// The partner's or treasury's own label (POST /v1/locks `reference`). Never on-chain.
+  reference       String?
   /// Copied from the quote, for filters and limits without a join.
   usdcNotional    Decimal  @map("usdc_notional") @db.Decimal(78, 0)
   maturity        DateTime @db.Timestamptz(3)
@@ -458,6 +460,7 @@ model ApiLock {
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([organisationId, createdAt])
+  @@index([organisationId, reference])
   @@index([status])
   @@index([status, maturity])
   @@map("api_lock")
@@ -616,4 +619,41 @@ model SiteInterest {
   @@index([createdAt, id])
   @@index([kind, createdAt, id])
   @@map("site_interest")
+}
+
+/// The risk monitor's daily P&L baseline (PnlTracker): where each UTC day starts, so a restart
+/// keeps the day's figure instead of starting again from zero. One row per chain and day,
+/// written once by whichever process starts the day first; certa_app cannot change the start
+/// afterwards. The close columns are the day so far, checkpointed about every minute: a restart
+/// within the day carries on from them, and the next day starts from them.
+/// Money is signed USDC minor units.
+model PnlDay {
+  id                String    @id @default(uuid()) @db.Uuid
+  chainId           Int       @map("chain_id")
+  day               DateTime  @db.Date
+  /// previous_close (the stored close of the day before) | first_snapshot (no close of the day
+  /// before was stored: the day counts from the first risk tick)
+  basis             String
+  /// Sum of the start marks below.
+  startLocksValue   Decimal   @map("start_locks_value") @db.Decimal(78, 0)
+  /// The baseline locks: { "<chainId>:<onchainId>": "<mark>" | null }; null = no mid then.
+  startMarks        Json      @map("start_marks")
+  /// Venue totals at the start: realised + unrealised P&L, fees, funding.
+  startVenueTrading Decimal   @map("start_venue_trading") @db.Decimal(78, 0)
+  startVenueFees    Decimal   @map("start_venue_fees") @db.Decimal(78, 0)
+  startVenueFunding Decimal   @map("start_venue_funding") @db.Decimal(78, 0)
+  recordedAt        DateTime  @map("recorded_at") @db.Timestamptz(3)
+  closeAt           DateTime? @map("close_at") @db.Timestamptz(3)
+  /// Last mark of every lock seen active during the day.
+  closeMarks        Json?     @map("close_marks")
+  closeVenueTrading Decimal?  @map("close_venue_trading") @db.Decimal(78, 0)
+  closeVenueFees    Decimal?  @map("close_venue_fees") @db.Decimal(78, 0)
+  closeVenueFunding Decimal?  @map("close_venue_funding") @db.Decimal(78, 0)
+  /// Lock fees earned during the day, and the locks they came from (counted once).
+  closeFees         Decimal?  @map("close_fees") @db.Decimal(78, 0)
+  closeFeeLocks     Json?     @map("close_fee_locks")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([chainId, day])
+  @@map("pnl_day")
 }

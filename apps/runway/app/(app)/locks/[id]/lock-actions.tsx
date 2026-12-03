@@ -51,6 +51,8 @@ export function LockActions({
     null,
   );
   const [error, setError] = useState<UserError | null>(null);
+  // The exit price went up between the preview and the confirmation: the cost the user saw.
+  const [moved, setMoved] = useState<{ previous: string; cost: string } | null>(null);
   const [pending, start] = useTransition();
   const left = useCountdown(price?.expiresAt ?? null, skew);
   // One key per confirmation, kept across a retried click of the same confirmation.
@@ -58,6 +60,7 @@ export function LockActions({
 
   function getPrice() {
     setError(null);
+    setMoved(null);
     setConfirming(false);
     start(async () => {
       const r = await priceEarlyExit(lockId);
@@ -70,16 +73,31 @@ export function LockActions({
   }
 
   function cancel() {
-    if (!exitKey) return;
+    if (!exitKey || !price) return;
     const key = exitKey;
+    // Confirm at the price on screen or less: above it the API changes nothing.
+    const maxCost = price.cost;
     setError(null);
+    setMoved(null);
     start(async () => {
-      const r = await confirmEarlyExit({ lockId, idempotencyKey: key });
+      const r = await confirmEarlyExit({ lockId, idempotencyKey: key, maxCost });
       if (r.ok) {
         setDone({ what: "Early exit sent", submitted: r.data.submitted, price: r.data });
         setPrice(null);
         setConfirming(false);
         watch();
+      } else if (r.moved) {
+        // Nothing changed. Show the new price and ask again; never confirm it on our own.
+        setMoved({ previous: r.moved.previous, cost: r.moved.price?.cost ?? r.moved.cost });
+        setExitKey(newKey("cancel", lockId));
+        if (r.moved.price) {
+          setSkew(skewOf(r.moved.price.serverNow));
+          setPrice(r.moved.price);
+        } else {
+          setPrice(null);
+          setConfirming(false);
+          setError(r.error);
+        }
       } else {
         setError(r.error);
         // A refusal is kept under its key by the API: a new attempt needs a new key. An
@@ -171,16 +189,30 @@ export function LockActions({
               </div>
             ) : (
               <div className="mt-5 rounded-control border border-negative/30 bg-negative/10 p-4">
+                {moved ? (
+                  <p className="mb-3 text-[14px] text-caution" role="status">
+                    The exit price changed from{" "}
+                    <Money value={usdc(moved.previous)} display="code" /> to{" "}
+                    <Money value={usdc(moved.cost)} display="code" /> before your confirmation.
+                    Nothing was cancelled. Confirm again only if the new price suits you.
+                  </p>
+                ) : null}
                 <p className="text-[14px] text-ink">
-                  Cancel this lock now? The locked rate is given up and this cannot be undone. The
-                  API prices the exit again when you confirm and executes at that price, which is
-                  shown after.
+                  Cancel this lock now for at most <Money value={usdc(price.cost)} display="code" />
+                  ? The locked rate is given up and this cannot be undone.
                 </p>
                 <div className="mt-4 flex flex-wrap gap-3">
                   <Button variant="danger" disabled={left <= 0 || pending} onClick={cancel}>
                     {pending ? "Cancelling…" : "Confirm early exit"}
                   </Button>
-                  <Button variant="ghost" disabled={pending} onClick={() => setConfirming(false)}>
+                  <Button
+                    variant="ghost"
+                    disabled={pending}
+                    onClick={() => {
+                      setConfirming(false);
+                      setMoved(null);
+                    }}
+                  >
                     Keep the lock
                   </Button>
                 </div>

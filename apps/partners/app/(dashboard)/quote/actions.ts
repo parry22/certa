@@ -7,7 +7,7 @@ import { call, requireSession } from "../../../lib/certa";
 import { formError, type UiError } from "../../../lib/errors";
 import { FACTS } from "../../../lib/facts";
 import { parseMarkupBps, parseTenor, parseUsdcNotional } from "../../../lib/format";
-import { isAddress, isUuid } from "../../../lib/validate";
+import { isAddress, isUuid, parseReference } from "../../../lib/validate";
 
 export interface QuoteState {
   error: UiError | null;
@@ -67,17 +67,43 @@ export interface LockState {
   error: UiError | null;
 }
 
-/** POST /v1/locks with execution: managed (sandbox), then open the lock. */
+/**
+ * POST /v1/locks with execution: managed (sandbox), then open the lock. An optional
+ * `reference` (your label for the lock) is trimmed and checked; empty sends none.
+ */
 export async function lockQuote(_prev: LockState, form: FormData): Promise<LockState> {
   const quoteId = field(form, "quoteId");
   const lockKey = field(form, "lockKey");
   if (!isUuid(quoteId) || !isUuid(lockKey)) return { error: formError("Get a new quote first.") };
+  const ref = parseReference(field(form, "reference"));
+  if (!ref.ok) return { error: formError(ref.error, "reference") };
   const { certa } = await requireSession();
   const r = await call(() =>
-    certa.locks.create({ quoteId, execution: "managed" }, { idempotencyKey: lockKey }),
+    certa.locks.create(
+      { quoteId, execution: "managed", ...(ref.reference ? { reference: ref.reference } : {}) },
+      { idempotencyKey: lockKey },
+    ),
   );
   if (!r.ok) return { error: r.error };
   revalidatePath("/locks");
   revalidatePath("/overview");
   redirect(`/locks/${r.data.id}?created=1`);
+}
+
+export interface ActivateState {
+  error: UiError | null;
+  /** The payout address now active on the sandbox's FeeRouter. */
+  payout: string | null;
+}
+
+/**
+ * POST /v1/sandbox/partner/activate: activate the organisation's payout address on the
+ * sandbox's own FeeRouter so markups work. Only a local API run with CERTA_DEPLOYMENT=sandbox
+ * can do this; elsewhere the API answers NOT_AVAILABLE_IN_MODE.
+ */
+export async function activateMarkup(_prev: ActivateState): Promise<ActivateState> {
+  const { certa } = await requireSession();
+  const r = await call(() => certa.sandbox.activatePartner());
+  if (!r.ok) return { error: r.error, payout: null };
+  return { error: null, payout: r.data.payout };
 }

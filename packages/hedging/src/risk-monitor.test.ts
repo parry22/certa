@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HedgeState } from "./hedger.js";
-import { RiskMonitor, riskOptions, type RiskSnapshot } from "./risk-monitor.js";
+import { CONFIG_DRIFT_RULE, RiskMonitor, riskOptions, type RiskSnapshot } from "./risk-monitor.js";
 import { MemoryRiskEventStore } from "./stores.js";
 import { CONFIG, MID0, PAIR, RecordingActions, USDC } from "./testing.js";
 
@@ -258,5 +258,21 @@ describe("risk monitor", () => {
     await t.monitor.tick(snap(30, down));
     expect(t.actions.pauseAttempts).toBe(3);
     expect(t.events.events).toHaveLength(opened);
+  });
+  it("leaves config-vs-chain events to their own check after a restart", async () => {
+    const t = setup();
+    const drift = await t.events.open({
+      rule: CONFIG_DRIFT_RULE,
+      subject: "risk.poolReserveBps",
+      severity: "soft",
+      value: "chain 500",
+      threshold: "config 1000",
+      action: "alert",
+      openedAt: new Date(T0),
+    });
+    await t.run(0, 1_200);
+    // Not adopted, so not resolved by a healthy book, and no buffer widening or restoring.
+    expect(t.events.events.find((e) => e.id === drift.id)?.status).toBe("open");
+    expect(t.actions.calls).toEqual([]);
   });
 });

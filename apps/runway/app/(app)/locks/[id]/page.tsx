@@ -88,6 +88,14 @@ export default async function LockPage({ params }: { params: Promise<{ id: strin
             status={<LockStatus status={lock.status} maturity={lock.maturity} now={now} />}
             counterparty={counterpartyLabel(productName())}
             extra={[
+              ...(lock.reference
+                ? [
+                    {
+                      label: "Reference",
+                      value: <span className="break-words">{lock.reference}</span>,
+                    },
+                  ]
+                : []),
               { label: "Created", value: <LocalTime iso={lock.createdAt} /> },
               ...(lock.closedAt
                 ? [{ label: "Closed", value: <LocalTime iso={lock.closedAt} /> }]

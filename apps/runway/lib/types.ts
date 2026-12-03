@@ -72,6 +72,19 @@ export interface ExitPrice {
   submitted: string[];
 }
 
+/**
+ * A confirmed early exit, or a refusal. On `PRICE_MOVED` (the exit now costs more than the
+ * price the user confirmed) nothing changed: `moved` has the cost they saw and a fresh price to
+ * confirm again, or `price: null` when repricing failed too.
+ */
+export type ExitResult =
+  | { ok: true; data: ExitPrice }
+  | {
+      ok: false;
+      error: UserError;
+      moved?: { previous: string; cost: string; price: ExitPrice | null };
+    };
+
 export interface FaucetView {
   wallet: string;
   usdc: string;

@@ -114,6 +114,108 @@ describe("the OpenAPI spec", () => {
     expect(v.request("getLock", { params: { id: "nope" } })[0]!.field).toBe("path.id");
   });
 
+  it("bounds an early exit's cost with maxCost, refused as PRICE_MOVED", () => {
+    const h = { "idempotency-key": "key-12345678" };
+    expect(v.request("cancelLock", { params: { id: UUID }, headers: h, body: {} })).toEqual([]);
+    expect(
+      v.request("cancelLock", { params: { id: UUID }, headers: h, body: { maxCost: "1500000" } }),
+    ).toEqual([]);
+    for (const bad of [1500000, "1.5", "-1", ""]) {
+      const got = v.request("cancelLock", {
+        params: { id: UUID },
+        headers: h,
+        body: { maxCost: bad },
+      });
+      expect(got[0]?.field, String(bad)).toBe("body.maxCost");
+    }
+    const { code } = (
+      spec.components as {
+        schemas: { Error: { properties: { code: { enum: string[] } & Record<string, unknown> } } };
+      }
+    ).schemas.Error.properties;
+    expect(code.enum).toContain("PRICE_MOVED");
+    expect((code["x-http-status"] as Record<string, number>).PRICE_MOVED).toBe(422);
+  });
+
+  it("takes a partner's own reference on a lock, returns it and filters by it", () => {
+    const h = { "idempotency-key": "key-12345678" };
+    const lock = (reference: unknown) =>
+      v.request("createLock", { headers: h, body: { quoteId: UUID, reference } });
+    expect(lock("Payroll Jan 2027")).toEqual([]);
+    expect(lock("Paie janvier — 2027 €")).toEqual([]);
+    expect(lock("x".repeat(100))).toEqual([]);
+    for (const bad of ["", "x".repeat(101), "a\nb", "tab\there", "\u0007bell", " padded", 5]) {
+      expect(lock(bad)[0]?.field, JSON.stringify(bad)).toBe("body.reference");
+    }
+    expect(v.request("listLocks", { query: { reference: "Payroll Jan 2027" } })).toEqual([]);
+    const fields = (
+      spec.components as {
+        schemas: { LockFields: { required: string[]; properties: Record<string, unknown> } };
+      }
+    ).schemas.LockFields;
+    expect(fields.required).toContain("reference");
+    expect(fields.properties.reference).toBeDefined();
+  });
+
+  it("documents a signed webhook for every event type, with its payload", () => {
+    const types = (spec.components as { schemas: { EventType: { enum: string[] } } }).schemas
+      .EventType.enum;
+    const hooks = spec.webhooks as Record<string, { post: Record<string, unknown> }>;
+    expect(Object.keys(hooks ?? {}).sort()).toEqual([...types].sort());
+    for (const t of types) {
+      const post = hooks[t]!.post;
+      const params = (post.parameters as Array<Record<string, unknown>>).map((p) =>
+        typeof p.$ref === "string"
+          ? (spec.components as { parameters: Record<string, Record<string, unknown>> }).parameters[
+              p.$ref.split("/").pop()!
+            ]!
+          : p,
+      );
+      const sig = params.find((p) => p.name === "Certa-Signature");
+      expect(sig, t).toMatchObject({ in: "header", required: true });
+      expect(String(sig!.description)).toMatch(/HMAC-SHA256/);
+    }
+    const lock = {
+      id: UUID,
+      mode: "test",
+      status: "active",
+      quoteId: UUID,
+      customerId: UUID,
+      reference: null,
+      pair: "USDC/EURC",
+      side: "sell_base",
+      wallet: "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E",
+      receiver: "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E",
+      usdcNotional: "1000000",
+      deliverAmount: "1000000",
+      receiveAmount: "918000",
+      rate: "0.918",
+      fee: "100",
+      partnerMarkup: "0",
+      deposit: "50000",
+      maturity: "2027-01-01T00:00:00.000Z",
+      createdAt: "2026-12-03T00:00:00.000Z",
+      openedAt: "2026-12-03T00:00:00.000Z",
+      closedAt: null,
+      chain: { chainId: 5042002, lockId: "1", createTx: `0x${"ab".repeat(32)}`, closeTx: null },
+    };
+    const event = (type: string, data: unknown) => ({
+      id: UUID,
+      type,
+      mode: "test",
+      createdAt: "2026-12-03T00:00:00.000Z",
+      data,
+    });
+    expect(v.webhook("lock.created", event("lock.created", lock))).toEqual([]);
+    expect(v.webhook("deposit.low", event("deposit.low", lock))).toEqual([]);
+    // The type must be the webhook's own, and the data the object it is about.
+    expect(v.webhook("lock.created", event("lock.settled", lock)).length).toBeGreaterThan(0);
+    expect(v.webhook("lock.created", event("lock.created", { id: UUID })).length).toBeGreaterThan(
+      0,
+    );
+    expect(() => v.webhook("lock.exploded", {})).toThrow(/No webhook/);
+  });
+
   // Runs the generator and prettier as child processes: allow for a busy machine.
   it("keeps the generated types in step with the spec", { timeout: 60_000 }, () => {
     const cwd = new URL("..", import.meta.url).pathname;

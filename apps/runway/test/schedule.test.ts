@@ -8,6 +8,7 @@ import {
   isUnknownOutcomeCode,
   parseUsdcAmount,
   retryPlan,
+  rowReference,
   scheduleTotals,
   validateRows,
   type QuotedLeg,
@@ -116,6 +117,22 @@ describe("validateRows", () => {
     expect(out[4]).toHaveLength(2);
   });
 
+  it("checks each label against the API's reference rules", () => {
+    const out = validateRows(
+      [
+        row({ label: "  Payroll · Jan 2027  " }),
+        row({ label: "x".repeat(101) }),
+        row({ label: "a\u0007b" }),
+        row({ label: "   " }),
+      ],
+      limits,
+    );
+    expect(out[0]).toEqual([]);
+    expect(out[1]).toEqual(["Labels are at most 100 characters."]);
+    expect(out[2]![0]).toMatch(/control characters/);
+    expect(out[3]).toEqual([]);
+  });
+
   it("refuses more rows than a batch holds", () => {
     const rows = Array.from({ length: MAX_ROWS + 1 }, () => row({}));
     const out = validateRows(rows, limits);
@@ -215,5 +232,13 @@ describe("retryPlan", () => {
     expect(isUnknownOutcomeCode("IDEMPOTENCY_KEY_IN_USE")).toBe(true);
     expect(isUnknownOutcomeCode("QUOTE_EXPIRED")).toBe(false);
     expect(isUnknownOutcomeCode("TRANSACTION_FAILED")).toBe(false);
+  });
+});
+
+describe("rowReference", () => {
+  it("trims the label and leaves out an empty one", () => {
+    expect(rowReference("  Payroll · Jan 2027 ")).toBe("Payroll · Jan 2027");
+    expect(rowReference("   ")).toBeUndefined();
+    expect(rowReference("tab\there")).toBeUndefined();
   });
 });

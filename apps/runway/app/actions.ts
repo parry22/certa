@@ -11,9 +11,12 @@ import { apiUrl, clearSession, clientFor, getCerta, storeKey } from "../lib/cert
 import { findCompany, setUpCompany, COUNTRIES } from "../lib/company";
 import { appLimits, counterpartyLabel } from "../lib/config";
 import { appError, attempt, fail, toUserError } from "../lib/errors";
+import { isAmount, movedCost } from "../lib/exit";
+import { checkReference } from "../lib/reference";
 import type {
   ActionResult,
   ExitPrice,
+  ExitResult,
   FaucetView,
   QuoteInput,
   QuoteView,
@@ -286,16 +289,29 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
   });
 }
 
-/** Accept a quote with Certa signing for the sandbox wallet. The key makes a retry safe. */
+/**
+ * Accept a quote with Certa signing for the sandbox wallet. The key makes a retry safe.
+ * `reference` is the user's label for the lock: trimmed, checked, and left out when empty.
+ */
 export async function lockQuote(input: {
   quoteId: string;
   idempotencyKey: string;
+  reference?: string;
 }): Promise<ActionResult<{ id: string; status: string; submitted: string[] }>> {
   return attempt(async () => {
     const quoteId = checkId(input?.quoteId, "quote");
     const idempotencyKey = checkKey(input?.idempotencyKey);
+    const ref = checkReference(input?.reference);
+    if (!ref.ok) fail("INVALID_REFERENCE", "Check the label", ref.message);
     const certa = await signedIn();
-    const lock = await certa.locks.create({ quoteId, execution: "managed" }, { idempotencyKey });
+    const lock = await certa.locks.create(
+      {
+        quoteId,
+        execution: "managed",
+        ...(ref.reference !== undefined ? { reference: ref.reference } : {}),
+      },
+      { idempotencyKey },
+    );
     return { id: lock.id, status: lock.status, submitted: lock.submitted };
   });
 }
@@ -337,19 +353,48 @@ export async function priceEarlyExit(lockId: string): Promise<ActionResult<ExitP
   });
 }
 
-/** Cancel now. The API prices the exit again at this moment and executes at that price. */
+/**
+ * Cancel now, at the previewed cost or less: `maxCost` is the preview's `cost`. If the API's
+ * price at this moment is higher it refuses with `PRICE_MOVED` and nothing changes; we then
+ * price the exit again so the user can confirm the new cost. Never retried on our own.
+ */
 export async function confirmEarlyExit(input: {
   lockId: string;
   idempotencyKey: string;
-}): Promise<ActionResult<ExitPrice>> {
-  return attempt(async () => {
+  maxCost: string;
+}): Promise<ExitResult> {
+  const r = await attempt(async () => {
     const id = checkId(input?.lockId, "lock");
     const idempotencyKey = checkKey(input?.idempotencyKey);
+    const maxCost = input?.maxCost;
+    if (!isAmount(maxCost)) {
+      fail("INVALID_REQUEST", "Invalid request", "The confirmed exit price is not valid.");
+    }
     const certa = await signedIn();
-    const lock = await certa.locks.get(id);
-    const c = await certa.locks.cancel(id, { execution: "managed" }, { idempotencyKey });
-    return exitView(c, BigInt(lock.deposit));
+    const deposit = BigInt((await certa.locks.get(id)).deposit);
+    try {
+      const c = await certa.locks.cancel(id, { execution: "managed", maxCost }, { idempotencyKey });
+      return { kind: "done" as const, price: exitView(c, deposit) };
+    } catch (e) {
+      const cost = movedCost(e);
+      if (cost === null) throw e;
+      let price: ExitPrice | null = null;
+      try {
+        price = exitView(await certa.locks.cancel(id, { previewOnly: true }), deposit);
+      } catch {
+        // The user still sees the new cost, and can reprice by hand.
+      }
+      const error: UserError = {
+        ...toUserError(e),
+        message: "The exit price went up before you confirmed. Nothing was cancelled or sent.",
+      };
+      return { kind: "moved" as const, error, moved: { previous: maxCost, cost, price } };
+    }
   });
+  if (!r.ok) return r;
+  return r.data.kind === "done"
+    ? { ok: true, data: r.data.price }
+    : { ok: false, error: r.data.error, moved: r.data.moved };
 }
 
 export async function advanceToMaturity(input: {

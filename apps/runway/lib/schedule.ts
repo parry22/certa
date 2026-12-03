@@ -9,6 +9,7 @@
  * does the row move to the next generation with a fresh quote. A retry never double-locks.
  */
 import { parseMoney } from "@certa/money";
+import { checkReference } from "./reference";
 
 export const MAX_ROWS = 24;
 
@@ -21,6 +22,7 @@ export interface ScheduleRow {
   hour: number;
   /** USDC as typed ("45,000" or "1200.50"). */
   amount: string;
+  /** Sent as the lock's `reference` (trimmed; empty means none). */
   label: string;
 }
 
@@ -162,8 +164,16 @@ export function validateRows(rows: ScheduleRow[], l: RowLimits): string[][] {
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e));
     }
+    const ref = checkReference(r.label);
+    if (!ref.ok) errors.push(ref.message);
     return errors;
   });
+}
+
+/** A row's label as the lock's `reference`: trimmed, or undefined when empty or not valid. */
+export function rowReference(label: string): string | undefined {
+  const ref = checkReference(label);
+  return ref.ok ? ref.reference : undefined;
 }
 
 /** The amounts of one quoted or locked row, minor-unit strings as the API sends them. */

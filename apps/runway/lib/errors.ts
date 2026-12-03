@@ -51,9 +51,16 @@ const WORDS: Record<string, { title: string; hint?: string }> = {
     hint: "Quotes are firm for 30 seconds. Get a new one.",
   },
   QUOTE_USED: { title: "This quote was already locked", hint: "Each quote locks once." },
+  PRICE_MOVED: {
+    title: "The exit price moved",
+    hint: "Nothing was cancelled. Check the new price and confirm again if it suits you.",
+  },
   WRONG_STATE: { title: "Not possible in the lock's current state" },
   NOT_AVAILABLE_IN_MODE: { title: "Not available in this environment" },
-  PARTNER_NOT_ACTIVE: { title: "Your organisation cannot lock in live mode yet" },
+  PARTNER_NOT_ACTIVE: {
+    title: "A markup needs an activated payout address",
+    hint: "A markup above 0 needs your organisation's payout address activated on FeeRouter first, in any mode. Quote without a markup, or ask Certa to activate it.",
+  },
   WALLET_SCREENING_FAILED: {
     title: "A wallet did not pass screening",
     hint: "Contact support and quote the request id.",

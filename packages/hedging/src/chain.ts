@@ -21,6 +21,7 @@ import {
 } from "viem";
 import { PAIRS, type Pair } from "@certa/types";
 import type { LockSide, LockStatus } from "./exposure.js";
+import type { ChainParams, ChainParamsReader } from "./config-check.js";
 import type { ChainLock, ChainState } from "./reconcile.js";
 import type { PoolReader } from "./snapshot.js";
 
@@ -109,9 +110,17 @@ export const LOCK_MANAGER_ABI = parseAbi([
   "struct Lock { address customer; address receiver; bytes32 pairId; uint8 side; uint8 status; uint64 createdAt; uint64 maturity; address deliverToken; address receiveToken; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 usdcNotional; uint256 deposit; uint256 reserve; bytes32 partnerId; }",
   "function getLock(uint256 lockId) view returns (Lock)",
   "function nextLockId() view returns (uint256)",
+  "function params() view returns (uint64 minTenor, uint64 maxTenor, uint16 minDepositBps, uint16 maxDepositBps, uint16 reserveBps, uint16 maxFeeBps, uint16 maxQuoteDeviationBps, uint16 maxMarkupBps)",
+]);
+
+export const ORACLE_ADAPTER_ABI = parseAbi([
+  "struct Source { address feed; bool invert; uint32 maxStaleness; }",
+  "struct PairOracle { Source primary; Source secondary; uint16 maxDeviationBps; }",
+  "function pairOracle(bytes32 pairId) view returns (PairOracle)",
 ]);
 
 export const RISK_MANAGER_ABI = parseAbi([
+  "function limits() view returns (uint256 maxPerLock, uint256 maxPerCustomer, uint256 maxNetPerPair, uint16 maxUtilisationBps)",
   "function netExposure(bytes32 pairId) view returns (int256)",
   "function paused() view returns (bool)",
   "function pause()",
@@ -136,6 +145,7 @@ export const POOL_ABI = parseAbi([
   "function utilisationBps() view returns (uint256)",
   "function reservedAssets() view returns (uint256)",
   "function hedgeOutstanding() view returns (uint256)",
+  "function withdrawalNotice() view returns (uint64)",
 ]);
 
 /** keccak256 of the pair label, as LockManager and RiskManager key pairs. */
@@ -307,6 +317,64 @@ export class OnchainState implements ChainState, PoolReader {
       abi: POOL_ABI,
       functionName: "totalAssets",
     });
+  }
+}
+
+/**
+ * The deployed contracts' limits and parameters that `@certa/config` repeats, for the
+ * config-vs-chain check. OracleAdapter is optional: without it the feed staleness is skipped.
+ */
+export class OnchainParams implements ChainParamsReader {
+  constructor(
+    private readonly client: PublicClient,
+    private readonly a: ChainAddresses & { OracleAdapter?: Address },
+    private readonly pairs: readonly Pair[],
+  ) {}
+
+  async read(): Promise<ChainParams> {
+    const [limits, notice, params, oracles] = await Promise.all([
+      this.client.readContract({
+        address: this.a.RiskManager,
+        abi: RISK_MANAGER_ABI,
+        functionName: "limits",
+      }),
+      this.client.readContract({
+        address: this.a.CertaPool,
+        abi: POOL_ABI,
+        functionName: "withdrawalNotice",
+      }),
+      this.client.readContract({
+        address: this.a.LockManager,
+        abi: LOCK_MANAGER_ABI,
+        functionName: "params",
+      }),
+      this.a.OracleAdapter ? this.#oracles(this.a.OracleAdapter) : Promise.resolve(null),
+    ]);
+    const [maxPerLock, maxPerCustomer, maxNetPerPair, maxUtilisationBps] = limits;
+    return {
+      limits: { maxPerLock, maxPerCustomer, maxNetPerPair, maxUtilisationBps },
+      withdrawalNoticeSeconds: notice,
+      reserveBps: params[4],
+      oracles,
+    };
+  }
+
+  #oracles(address: Address): Promise<NonNullable<ChainParams["oracles"]>> {
+    return Promise.all(
+      this.pairs.map(async (pair) => {
+        const o = await this.client.readContract({
+          address,
+          abi: ORACLE_ADAPTER_ABI,
+          functionName: "pairOracle",
+          args: [pairIdOf(pair)],
+        });
+        return {
+          pair,
+          primaryMaxStaleness: o.primary.maxStaleness,
+          secondaryMaxStaleness: o.secondary.maxStaleness,
+        };
+      }),
+    );
   }
 }
 

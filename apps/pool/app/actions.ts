@@ -1,5 +1,8 @@
 "use server";
 
+import { headers } from "next/headers";
+import { visitorIp } from "../lib/visitor-ip";
+
 export interface WaitlistState {
   status: "idle" | "ok" | "error";
   message?: string;
@@ -47,6 +50,10 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
   if (company) body.company = company;
   if (volume) body.volume = volume;
 
+  // The API rate-limits by address (10 an hour): count the visitor, not this server. It believes
+  // the header only when this server's address is in its API_TRUST_PROXY.
+  const ip = visitorIp(await headers());
+
   let res: Response;
   try {
     res = await fetch(`${apiUrl()}/v1/site/interest`, {
@@ -56,6 +63,7 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
         accept: "application/json",
         // The API requires one per call; a fresh key per submission.
         "idempotency-key": crypto.randomUUID(),
+        ...(ip ? { "x-forwarded-for": ip } : {}),
       },
       body: JSON.stringify(body),
       cache: "no-store",

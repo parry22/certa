@@ -46,3 +46,26 @@ export function parseTtl(
 /** A UUID, as the API's ids are. */
 export const isUuid = (v: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+
+/** The spec's LockReference pattern, with Unicode semantics as JSON Schema means it. */
+const REFERENCE_RE = /^[^\p{Cc}\s](?:[^\p{Cc}]*[^\p{Cc}\s])?$/u;
+export const MAX_REFERENCE_LENGTH = 100;
+
+/**
+ * A lock's `reference` (your own label, never on-chain), trimmed. The API takes 1 to 100
+ * characters with no control characters and no leading or trailing spaces; empty means none.
+ */
+export function parseReference(
+  input: string,
+): { ok: true; reference: string | null } | { ok: false; error: string } {
+  const t = input.trim();
+  if (t === "") return { ok: true, reference: null };
+  // JSON Schema counts characters (code points), not UTF-16 units.
+  if ([...t].length > MAX_REFERENCE_LENGTH) {
+    return { ok: false, error: `A reference is at most ${MAX_REFERENCE_LENGTH} characters.` };
+  }
+  if (!REFERENCE_RE.test(t)) {
+    return { ok: false, error: "A reference cannot contain control characters such as tabs." };
+  }
+  return { ok: true, reference: t };
+}

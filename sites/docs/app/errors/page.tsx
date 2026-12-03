@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { errorDocs } from "../../lib/content";
+import { errorDocs, sample } from "../../lib/content";
 
 export const metadata: Metadata = { title: "Errors" };
 export const dynamic = "force-static";
@@ -24,13 +24,7 @@ export default function Errors() {
         Branch on <code>code</code>, not on the message.
       </p>
       <pre className="code">
-        <code>{`{
-  "code": "QUOTE_EXPIRED",
-  "message": "The quote expired. Get a new quote.",
-  "field": "quoteId",
-  "docsUrl": "…/errors#quote_expired",
-  "requestId": "req_…"
-}`}</code>
+        <code>{sample("errors/error.json").trimEnd()}</code>
       </pre>
       <p>
         Retry 429, 5xx and 409 <code>IDEMPOTENCY_KEY_IN_USE</code> with backoff (the SDKs do),

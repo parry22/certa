@@ -4,7 +4,7 @@
  * (`setKyb`, COMPLIANCE role) and only then is the customer marked approved and
  * `customer.kyb_updated` sent, so the API never offers a lock the chain would refuse.
  */
-import type { Db } from "./auth.js";
+import type { Db, Principal } from "./auth.js";
 import { audit, emit } from "./events.js";
 import type { Mode } from "./keys.js";
 import { safeError } from "./safe-error.js";
@@ -59,7 +59,8 @@ export const kybAddresses = (c: Pick<CustomerRow, "wallets" | "managedWallet">) 
 
 /**
  * Start a check for the customer, or return where it stands. Never restarts a decided check:
- * a rejected customer needs a person to look at it.
+ * a rejected customer needs a person to look at it. `by` is who asked (the API's principal, so
+ * the audit log names the key, member or admin acting on behalf); the customer by default.
  */
 export async function startKyb(
   db: Db,
@@ -67,6 +68,7 @@ export async function startKyb(
   customer: CustomerRow,
   input: { company: string; country: string },
   now: Date,
+  by: Principal | { actor: string } = { actor: `customer:${customer.id}` },
 ): Promise<{ status: KybStatus; updatedAt: Date }> {
   if (customer.kybStatus !== "not_started") {
     const last = await db.kybCase.findFirst({
@@ -87,7 +89,7 @@ export async function startKyb(
     },
   });
   await db.customer.update({ where: { id: customer.id }, data: { kybStatus: "pending" } });
-  await audit(db, { actor: `customer:${customer.id}` }, "kyb.started", `customer:${customer.id}`, {
+  await audit(db, by, "kyb.started", `customer:${customer.id}`, {
     after: { company: input.company, country: input.country, case: c.caseId },
   });
   return { status: "pending", updatedAt: now };

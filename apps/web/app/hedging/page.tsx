@@ -4,7 +4,7 @@ import Link from "next/link";
 import { productName } from "@certa/config";
 import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
-import { LINKS } from "../../lib/links";
+import { LINKS, SIGNUP_URL } from "../../lib/links";
 import ribbedImg from "../../public/images/hero-ribbed-metal.jpg";
 
 export const metadata: Metadata = {
@@ -85,6 +85,10 @@ export default function HedgingPage() {
                 </Link>
                 <a href={LINKS.docs} className="fyn-pill-dark">
                   <span>API specification</span>
+                  <span aria-hidden="true">↗</span>
+                </a>
+                <a href={SIGNUP_URL} className="fyn-pill-dark">
+                  <span>Get a sandbox key</span>
                   <span aria-hidden="true">↗</span>
                 </a>
               </div>
