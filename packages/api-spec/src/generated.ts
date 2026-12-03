@@ -592,6 +592,29 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/site/interest": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Join a waitlist or ask for a demo
+     * @description Keeps a waitlist sign-up (`runway`, `pool`, `partners`) or a demo request (`demo`) from
+     *     Certa's website and apps. No credentials, and the same answer whether or not the email
+     *     was seen before. No email is sent. Works in every environment. At most 10 an hour from
+     *     one address.
+     */
+    post: operations["createSiteInterest"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -934,6 +957,26 @@ export interface components {
       customerId: components["schemas"]["Uuid"];
       origin: string;
       expiresAt: components["schemas"]["Timestamp"];
+    };
+    SiteInterestRequest: {
+      /**
+       * @description Which waitlist to join, or `demo` for a demo request.
+       * @enum {string}
+       */
+      kind: "runway" | "pool" | "demo" | "partners";
+      /**
+       * Format: email
+       * @description Stored trimmed and in lower case.
+       */
+      email: string;
+      company?: string;
+      /** @description Free text, for example "$1M–$10M / month". */
+      volume?: string;
+      message?: string;
+      /** @description The page's language, for example `en-GB`. */
+      locale?: string;
+      /** @description The path of the page the request came from, for example `/pool`. */
+      source?: string;
     };
     SandboxAccount: {
       organisationId: components["schemas"]["Uuid"];
@@ -2242,6 +2285,40 @@ export interface operations {
       422: components["responses"]["Unprocessable"];
       429: components["responses"]["RateLimited"];
       503: components["responses"]["Unavailable"];
+    };
+  };
+  createSiteInterest: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SiteInterestRequest"];
+      };
+    };
+    responses: {
+      /** @description Received. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @constant */
+            received: true;
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
     };
   };
 }

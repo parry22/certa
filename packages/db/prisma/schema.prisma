@@ -543,18 +543,18 @@ model IdempotencyKey {
 /// in that customer's browser (Phase 5, decision X9). Quotes and locks only, for that
 /// customer only, from one web origin only.
 model CustomerToken {
-  id             String    @id @default(uuid()) @db.Uuid
-  organisationId String    @map("organisation_id") @db.Uuid
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
   /// test | live
   mode           String
-  customerId     String    @map("customer_id") @db.Uuid
-  hash           String    @unique
+  customerId     String   @map("customer_id") @db.Uuid
+  hash           String   @unique
   /// The only web origin the token may be used from (https://app.example.com).
   origin         String
   /// The API key that made it.
-  createdBy      String    @map("created_by") @db.Uuid
-  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdBy      String   @map("created_by") @db.Uuid
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([organisationId, customerId])
   @@map("customer_token")
@@ -591,4 +591,29 @@ model SandboxFaucetGrant {
 
   @@index([organisationId, createdAt])
   @@map("sandbox_faucet_grant")
+}
+
+/// A waitlist sign-up or demo request from the website or an app (Phase 6, decision W8).
+/// Public and unauthenticated, so nothing here is trusted; no email is sent. Read through
+/// GET /admin/site-interest until the admin console (Phase 10). Nothing about the sender's
+/// address is kept: the rate limit counts addresses in memory only.
+model SiteInterest {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// runway | pool | demo | partners
+  kind      String
+  /// Trimmed and lower-cased. Not unique: a repeat request is kept as its own row.
+  email     String
+  company   String?
+  /// Free text, e.g. "$1M–$10M / month".
+  volume    String?
+  message   String?
+  /// The page's language, e.g. en-GB.
+  locale    String?
+  /// The path of the page the request came from.
+  source    String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt, id])
+  @@index([kind, createdAt, id])
+  @@map("site_interest")
 }

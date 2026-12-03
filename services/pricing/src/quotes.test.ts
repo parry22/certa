@@ -200,10 +200,10 @@ describe("POST /quotes", () => {
 
   it("names the risk limit a lock would break", async () => {
     const { post, risk } = setup();
-    const over = await post({ ...body, usdcNotional: "50000000001" });
+    const over = await post({ ...body, usdcNotional: "100000000001" });
     expect(over.statusCode).toBe(422);
     expect(over.json()).toMatchObject({ error: "LIMIT_EXCEEDED", limit: "PER_LOCK" });
-    expect(over.json().message).toBe("This lock is above the $50,000 per-lock limit.");
+    expect(over.json().message).toBe("This lock is above the $100,000 per-lock limit.");
     risk.net = 990_000_000_000n;
     const net = await post({ ...body, usdcNotional: "20000000000" });
     expect(net.json()).toMatchObject({ limit: "NET_PER_PAIR" });

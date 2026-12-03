@@ -236,7 +236,7 @@ describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
     await activate(l.id);
     const after = conforms("getLimits", await h.get(`/v1/limits?customerId=${customerId}`, p.auth));
     expect(BigInt(after.open) - BigInt(before.open)).toBe(BigInt(q.usdcNotional));
-    expect(after).toMatchObject({ scope: "customer", customerId, perLock: "50000000000" });
+    expect(after).toMatchObject({ scope: "customer", customerId, perLock: "100000000000" });
     expect(BigInt(after.remaining)).toBeLessThanOrEqual(BigInt(after.perLock));
     const partner = conforms("getLimits", await h.get("/v1/limits", p.auth));
     expect(partner).toMatchObject({ scope: "partner", customerId: null });

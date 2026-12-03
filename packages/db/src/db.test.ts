@@ -66,6 +66,13 @@ describe.skipIf(!url)("database", { timeout: 30_000 }, () => {
             "ON CONFLICT (id) DO UPDATE SET block_number = 2",
         ),
       ).toBe("ok");
+      expect(
+        await asApp(
+          "INSERT INTO site_interest (id, kind, email) " +
+            "VALUES (gen_random_uuid(), 'demo', 'role-test@example.com')",
+        ),
+      ).toBe("ok");
+      expect(await asApp("SELECT id FROM site_interest LIMIT 1")).toBe("ok");
     });
 
     it("can delete expired idempotency records, and nothing else", async () => {
@@ -77,6 +84,7 @@ describe.skipIf(!url)("database", { timeout: 30_000 }, () => {
       ["update the ledger", "UPDATE ledger_entry SET amount = 0"],
       ["update the event log", "UPDATE event SET type = 'x'"],
       ["delete a customer", "DELETE FROM customer"],
+      ["edit a waitlist or demo request", "UPDATE site_interest SET email = 'x'"],
       ["delete", "DELETE FROM lock"],
       ["truncate", "TRUNCATE risk_event"],
       ["disable a trigger", "ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_update_delete"],

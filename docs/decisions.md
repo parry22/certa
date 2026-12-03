@@ -886,3 +886,25 @@ accent and the light theme are gone: apps are dark only, like the site.
 - **App shells** (runway, pool, partners, admin) restyled. Figures are labelled examples or come
   from approved config (0.30% fee, 5% deposit, risk limits); counterparty "<name> (testnet)".
   The Scalar reference on the docs site is forced dark with the same colours.
+
+### Website offers built into the apps (2026-12-03)
+
+You confirmed every claim on the website is yours and asked for each offer to exist in the apps.
+Four stay website-only by your choice: Spot & Target strikes, volume fee tiers, pool treasury
+yield and hedging on Circle StableFX. Everything else is built on the sandbox (Arc testnet).
+
+| Item                | What changed                                                                                                                                                                                                                                                                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-lock max        | **$100,000** (was $50,000), your decision. `risk.maxPerLockUsdcMinor` in `@certa/config` and `DeployCerta.s.sol`. The deployed testnet RiskManager still enforces $50,000 until an ADMIN runs `contracts/script/SetLimits.s.sol` (not run yet)                                                           |
+| Waitlists and demos | W8 built: `POST /v1/site/interest` (public, every mode, 10 an hour per address, needs an Idempotency-Key like every POST), table `site_interest` (no IP stored; `certa_app` may insert and read, not update), read through `GET /admin/site-interest`                                                    |
+| Runway Lock app     | Sign in with a sandbox key or create a sandbox account; locks from 1 hour to 365 days at an exact date and hour or presets, with the weekend bridge; payment schedules (one lock per date, retry-safe idempotency keys); exposure map; mark-to-market and early exit; sandbox faucet, advance and settle |
+| Partners dashboard  | Overview with markup earned; customers, KYB and customer tokens with the Lock-button snippet; quotes with 0–5% markup; locks; webhooks (secret shown once, rotate, delete); events with replay. API-key management waits for session sign-in (keys cannot mint keys)                                     |
+| Pool app            | Live on-chain pool figures and limits; deposit (exact approve), withdrawal request, claim, partial claim and cancel from an injected wallet; mainnet waitlist. No yield claimed                                                                                                                          |
+| Admin console       | Operator signs in with `ADMIN_API_TOKEN`; reconciliation review with a required note (never unpauses); waitlist and demo requests with paging and a CSV export guarded against formula injection                                                                                                         |
+| Docs                | `apps/docs` examples rewritten from `openapi.yaml` and checked by a test; new guides on weekend and intraday locks, payment schedules and early exit; changelog 0.2.0                                                                                                                                    |
+
+Gaps found while building, not fixed: an early exit is priced again on confirm (the API has no
+`maxCost`); locks have no label field, so schedule labels are not kept; the sandbox faucet (25
+USDC a day) funds only small managed locks; long schedules can outlive their 30 s quotes and are
+requoted; the apps sign in with a sandbox key because magic-link email has no sender yet; app
+servers post waitlist forms, so they share one rate limit per server address.

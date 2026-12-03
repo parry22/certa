@@ -33,6 +33,8 @@ tags:
   - name: Account
   - name: Sandbox
     description: Tools for testing on Arc testnet. They answer `NOT_AVAILABLE_IN_MODE` anywhere else.
+  - name: Site
+    description: Requests from Certa's website and apps. No credentials needed.
 paths:
   /v1/quotes:
     post:
@@ -1008,6 +1010,39 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/site/interest:
+    post:
+      tags: [Site]
+      operationId: createSiteInterest
+      summary: Join a waitlist or ask for a demo
+      description: |
+        Keeps a waitlist sign-up (`runway`, `pool`, `partners`) or a demo request (`demo`) from
+        Certa's website and apps. No credentials, and the same answer whether or not the email
+        was seen before. No email is sent. Works in every environment. At most 10 an hour from
+        one address.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SiteInterestRequest" }
+      responses:
+        "202":
+          description: Received.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [received]
+                properties:
+                  received: { type: boolean, const: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 components:
   securitySchemes:
     apiKey:
@@ -1695,6 +1730,34 @@ components:
         customerId: { $ref: "#/components/schemas/Uuid" }
         origin: { type: string }
         expiresAt: { $ref: "#/components/schemas/Timestamp" }
+    SiteInterestRequest:
+      type: object
+      additionalProperties: false
+      required: [kind, email]
+      properties:
+        kind:
+          type: string
+          enum: [runway, pool, demo, partners]
+          description: Which waitlist to join, or `demo` for a demo request.
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Stored trimmed and in lower case.
+        company: { type: string, minLength: 1, maxLength: 200 }
+        volume:
+          type: string
+          maxLength: 100
+          description: Free text, for example "$1M–$10M / month".
+        message: { type: string, maxLength: 2000 }
+        locale:
+          type: string
+          maxLength: 35
+          description: The page's language, for example `en-GB`.
+        source:
+          type: string
+          maxLength: 200
+          description: The path of the page the request came from, for example `/pool`.
     SandboxAccount:
       type: object
       additionalProperties: false

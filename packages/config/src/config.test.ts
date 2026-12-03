@@ -32,7 +32,7 @@ describe("loadConfig", () => {
 
   it("carries the brief's v1 risk defaults as exact minor units", () => {
     const { risk, fees } = loadConfig(base);
-    expect(BigInt(risk.maxPerLockUsdcMinor)).toBe(50_000_000_000n);
+    expect(BigInt(risk.maxPerLockUsdcMinor)).toBe(100_000_000_000n);
     expect(BigInt(risk.maxPerCustomerUsdcMinor)).toBe(250_000_000_000n);
     expect(BigInt(risk.maxNetPerPairUsdcMinor)).toBe(1_000_000_000_000n);
     expect(risk.maxPoolUtilisationBps).toBe(6000);

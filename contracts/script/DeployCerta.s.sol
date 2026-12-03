@@ -82,7 +82,7 @@ contract DeployCerta is Script {
             admin,
             ICertaPool(address(d.pool)),
             RiskManager.Limits({
-                maxPerLock: 50_000e6,
+                maxPerLock: 100_000e6,
                 maxPerCustomer: 250_000e6,
                 maxNetPerPair: 1_000_000e6,
                 maxUtilisationBps: 6000

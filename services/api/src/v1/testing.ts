@@ -39,6 +39,8 @@ export function conforms(opId: string, res: LightMyRequestResponse) {
 }
 
 export const LOCK_MANAGER = "0xC02E072328C2469Dee00E07AF5585E76322bd2b4" as Address;
+/** The /admin bearer token the harness's API accepts. */
+export const ADMIN_TOKEN = "a".repeat(40);
 /** Anvil's public test key 0; never holds value. */
 const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
@@ -153,6 +155,7 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
     },
     checks: {},
     now: () => clock.now(),
+    adminToken: ADMIN_TOKEN,
     v1: {
       db,
       limiter: { take: (k, n) => limiter.take(k, n) },

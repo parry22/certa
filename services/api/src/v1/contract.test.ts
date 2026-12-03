@@ -212,6 +212,12 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       headers: {},
       body: { email: `dev+${randomUUID()}@example.com` },
     });
+    await call("createSiteInterest", {
+      method: "POST",
+      url: "/v1/site/interest",
+      headers: {},
+      body: { kind: "demo", email: `dev+${randomUUID()}@example.com`, company: "Acme" },
+    });
     await call("sandboxFaucet", {
       method: "POST",
       url: "/v1/sandbox/faucet",

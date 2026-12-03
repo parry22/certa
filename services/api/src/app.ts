@@ -8,6 +8,7 @@ import type { ReconciliationReviews, ReviewedRun } from "@certa/hedging";
 import { runHealthChecks, type HealthCheck } from "@certa/runtime";
 import { registerV1, type V1Deps } from "./v1/index.js";
 import { newRequestId } from "./v1/router.js";
+import { SITE_INTEREST_KINDS, decodeCursor, listSiteInterest } from "./v1/site.js";
 
 export interface ApiDeps {
   config: CertaConfig;
@@ -36,6 +37,14 @@ const reviewBody = z.object({
   /** Why the mismatch is understood and safe to close; kept in the audit log. */
   reason: z.string().trim().min(10).max(2000),
 });
+
+const siteInterestQuery = z
+  .object({
+    kind: z.enum(SITE_INTEREST_KINDS).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    cursor: z.string().max(100).optional(),
+  })
+  .strict();
 
 function sameToken(given: string | undefined, expected: string): boolean {
   if (!given) return false;
@@ -133,9 +142,12 @@ export function buildApi({
     });
   }
 
-  /** Checks the admin token; answers and returns false when the call may not go on. */
-  function admitted(req: FastifyRequest, reply: FastifyReply): boolean {
-    if (!adminToken || !reviews) {
+  /**
+   * Checks the admin token; answers and returns false when the call may not go on. `ready`:
+   * whether what the route reads is wired in (unit tests leave parts out).
+   */
+  function admitted(req: FastifyRequest, reply: FastifyReply, ready = !!reviews): boolean {
+    if (!adminToken || !ready) {
       void reply.code(503).send({
         error: "ADMIN_DISABLED",
         message: "Admin endpoints are off: set ADMIN_API_TOKEN.",
@@ -184,6 +196,27 @@ export function buildApi({
         req.log.info({ run: res.run.id, actor: body.data.actor }, "reconciliation reviewed");
         return { run: runJson(res.run), note: UNPAUSE_NOTE };
     }
+  });
+
+  // Waitlist and demo requests (decision W8), newest first, until the admin console (Phase 10).
+  app.get("/admin/site-interest", async (req, reply) => {
+    if (!admitted(req, reply, !!v1)) return reply;
+    const q = siteInterestQuery.safeParse(req.query);
+    const afterId = q.success && q.data.cursor !== undefined ? decodeCursor(q.data.cursor) : null;
+    if (!q.success || (q.data.cursor !== undefined && !afterId)) {
+      return reply.code(400).send({
+        error: "INVALID_REQUEST",
+        message: `Query: kind (${SITE_INTEREST_KINDS.join(", ")}), limit (1–200), cursor (from nextCursor).`,
+        issues: q.success
+          ? [{ path: "cursor", message: "Not a cursor this endpoint gave." }]
+          : q.error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
+      });
+    }
+    return listSiteInterest(v1!.db, {
+      limit: q.data.limit,
+      ...(q.data.kind ? { kind: q.data.kind } : {}),
+      ...(afterId ? { afterId } : {}),
+    });
   });
 
   app.get("/health", async (_req, reply) => {

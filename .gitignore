@@ -47,3 +47,6 @@ sdks/python/.venv/
 # Playwright output
 test-results/
 playwright-report/
+
+# Lighthouse CI local reports
+**/.lighthouseci/
