@@ -23,12 +23,12 @@ running the sandbox with plain `docker compose` behind that Caddy (one new site 
 Also say which hostnames to use: `parry.work` subdomains (then add the A records below at
 Namecheap) or `<name>.13.140.25.211.sslip.io` (nothing to set up).
 
-| Record (A) at Namecheap → `13.140.25.211` | For                |
-| ----------------------------------------- | ------------------ |
-| `sandbox-api.parry.work`                  | Sandbox API        |
-| `sandbox-docs.parry.work`                 | Docs and sign-up   |
-| `certa.parry.work`                        | Website (later)    |
-| `analytics.parry.work`                    | Umami (optional)   |
+| Record (A) at Namecheap → `13.140.25.211` | For              |
+| ----------------------------------------- | ---------------- |
+| `sandbox-api.parry.work`                  | Sandbox API      |
+| `sandbox-docs.parry.work`                 | Docs and sign-up |
+| `certa.parry.work`                        | Website (later)  |
+| `analytics.parry.work`                    | Umami (optional) |
 
 ## 2. Testnet funds (Circle faucet, has a CAPTCHA)
 
