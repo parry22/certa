@@ -5,7 +5,7 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { Certa, CertaError, type Me } from "@certa/sdk";
+import { Certa, CertaError, type Me } from "@certa-fx/sdk";
 
 export const KEY_COOKIE = "certa_app_key";
 /** The API's session token from Google sign-in, and the organisation it acts in. */

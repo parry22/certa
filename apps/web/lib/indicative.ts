@@ -50,6 +50,19 @@ export function parseUsdc(input: string): Money | null {
   }
 }
 
+/** Days ahead the home calculator accepts (W5), and its quick picks. */
+export const MIN_DAYS = 1;
+export const MAX_DAYS = 365;
+export const QUICK_DAYS = [7, 30, 60] as const;
+
+/** Whole days typed by a person, from 1 to 365; null for anything else. */
+export function parseDays(input: string): number | null {
+  const t = input.trim();
+  if (!/^\d{1,3}$/.test(t)) return null;
+  const d = Number(t);
+  return d >= MIN_DAYS && d <= MAX_DAYS ? d : null;
+}
+
 /** Whole USDC (truncated) for app links that take an integer amount. */
 export function wholeUsdc(m: Money): bigint {
   return m.minor / 1_000_000n;

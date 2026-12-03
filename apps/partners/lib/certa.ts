@@ -7,7 +7,7 @@ import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { Certa, CertaError, type Me, type Page, type PageParams } from "@certa/sdk";
+import { Certa, CertaError, type Me, type Page, type PageParams } from "@certa-fx/sdk";
 import { explainError, type Result } from "./errors";
 import { keyInfo, type Mode } from "./format";
 import { KEY_COOKIE, KEY_MAX_AGE_SECONDS, ORG_COOKIE, SESSION_COOKIE } from "./session-cookie";

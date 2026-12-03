@@ -82,7 +82,7 @@ export default async function Webhooks() {
         <p className="mb-4 text-[14px] text-ink-muted">
           Check <code className="font-mono-ui text-ink">Certa-Signature</code> on the raw body
           before you trust an event. <code className="font-mono-ui text-ink">constructEvent</code>{" "}
-          from <code className="font-mono-ui text-ink">@certa/sdk</code> throws on a bad or stale
+          from <code className="font-mono-ui text-ink">@certa-fx/sdk</code> throws on a bad or stale
           (over 5 minutes) signature; <code className="font-mono-ui text-ink">verifyWebhook</code>{" "}
           returns a boolean instead.
         </p>

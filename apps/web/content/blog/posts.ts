@@ -19,7 +19,7 @@ export const POSTS = [
     summary:
       "Lock a USDC to EURC rate for a future date: an exact payout at maturity, a deposit in escrow and a fee shown before you sign.",
     date: "2026-12-03",
-    published: false,
+    published: true,
   },
   {
     slug: "how-certa-hedges-your-lock",
@@ -27,7 +27,7 @@ export const POSTS = [
     summary:
       "Every lock is hedged: netting across locks, margin bands at the venues, and risk limits that pause new locks while open ones still settle.",
     date: "2026-12-03",
-    published: false,
+    published: true,
   },
 ] as const satisfies readonly PostMeta[];
 

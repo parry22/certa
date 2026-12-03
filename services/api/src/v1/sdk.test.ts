@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
-import { Certa, CertaError } from "@certa/sdk";
+import { Certa, CertaError } from "@certa-fx/sdk";
 import { linkLockChange } from "@certa/platform";
 import { activateLock, harness, type Harness } from "./testing.js";
 
@@ -28,7 +28,7 @@ function injectFetch(h: Harness): typeof fetch {
   }) as unknown as typeof fetch;
 }
 
-describe.skipIf(!url)("@certa/sdk against /v1", { timeout: 60_000 }, () => {
+describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
   let h: Harness;
   beforeAll(() => {
     h = harness();

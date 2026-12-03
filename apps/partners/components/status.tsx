@@ -1,5 +1,5 @@
 import { Badge, type BadgeTone } from "@certa/ui";
-import type { Customer, Lock } from "@certa/sdk";
+import type { Customer, Lock } from "@certa-fx/sdk";
 
 const LOCK: Record<Lock["status"], [BadgeTone, string]> = {
   pending: ["caution", "Pending"],

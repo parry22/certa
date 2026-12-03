@@ -1,4 +1,4 @@
-# @certa/sdk
+# @certa-fx/sdk
 
 TypeScript client for the [Certa API](https://docs.certa.xyz): guaranteed-rate USDC/EURC locks
 on Arc. No runtime dependencies: it uses `fetch` and Web Crypto, so it runs in Node 20+, Deno,
@@ -9,7 +9,7 @@ Version 0.x: the API may still change.
 ## Install
 
 ```bash
-npm install @certa/sdk
+npm install @certa-fx/sdk
 ```
 
 The package is ESM only.
@@ -17,7 +17,7 @@ The package is ESM only.
 ## Create a client
 
 ```ts
-import { Certa } from "@certa/sdk";
+import { Certa } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!, // sk_test_… from the sandbox
@@ -56,7 +56,7 @@ for await (const l of certa.paginate((p) => certa.locks.list({ ...p, status: "ac
 Pass the raw request body, before any JSON parsing, and the `Certa-Signature` header:
 
 ```ts
-import { constructEvent } from "@certa/sdk";
+import { constructEvent } from "@certa-fx/sdk";
 
 // For example with a fetch-style Request:
 const rawBody = await request.text();

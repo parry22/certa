@@ -12,7 +12,7 @@ import ribbedImg from "../../public/images/hero-ribbed-metal.jpg";
 export const metadata: Metadata = {
   title: "Currency Hedging",
   description:
-    "Forward FX rate locks, weekend liquidity bridges, schedule batching, and deterministic 24/7 settlement.",
+    "Forward FX rate locks, weekend liquidity bridges, schedule batching, and deterministic 24/7 settlement on testnet.",
 };
 
 const INSTRUMENTS = [
@@ -54,7 +54,7 @@ const comparison = (fee: string) => [
     certa: fee,
     bank: "Opaque desk spread + wire",
   },
-  { dim: "Settlement window", certa: "24/7 on-chain", bank: "T+2 business days only" },
+  { dim: "Settlement window", certa: "24/7 on-chain (testnet)", bank: "T+2 business days only" },
   { dim: "Collateral", certa: "5–10% segregated per-lock escrow", bank: "Credit lines and margin" },
 ];
 
@@ -124,7 +124,9 @@ export default function CryptoCompaniesPage() {
                     <p className="font-mono-ui text-[11px] tracking-[0.14em] text-[#8c8c8c] uppercase">
                       Settlement
                     </p>
-                    <p className="mt-1 text-xl font-medium text-white">Deterministic 24/7</p>
+                    <p className="mt-1 text-xl font-medium text-white">
+                      Deterministic 24/7 on testnet
+                    </p>
                   </div>
                 </div>
               </div>

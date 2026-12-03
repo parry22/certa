@@ -41,7 +41,7 @@ export default function Quickstart() {
       <h3>Install</h3>
       <ul>
         <li>
-          TypeScript: <code>npm install @certa/sdk</code>, save the sample as{" "}
+          TypeScript: <code>npm install @certa-fx/sdk</code>, save the sample as{" "}
           <code>quickstart.mts</code> (the <code>.mts</code> extension runs it as an ES module,
           which top-level <code>await</code> needs), then <code>npx tsx quickstart.mts</code>
         </li>

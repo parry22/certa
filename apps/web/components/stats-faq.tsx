@@ -6,15 +6,22 @@ import { TrackedLink } from "./tracked-link";
 
 const stats = (fee: string) => [
   { figure: "< 30 s", label: "Quote, sign, and lock on-chain vs. days at a bank FX desk" },
-  { figure: fee, label: "Transparent upfront fee with zero spread added at settlement" },
-  { figure: "24/7", label: "Continuous Arc settlement including weekends and holidays" },
+  {
+    figure: fee,
+    label:
+      "Transparent upfront fee with zero spread added at settlement (partner markup may apply)",
+  },
+  {
+    figure: "24/7",
+    label: "Continuous Arc settlement on testnet, including weekends and holidays",
+  },
   { figure: "0.00", label: "Difference between locked and delivered payout at maturity" },
 ];
 
 const faq = (name: string, faqPricing: string) => [
   {
     q: "What pairs and tenors can we hedge?",
-    a: `${name} supports USDC and EURC forward rate locks from 1 hour over weekends up to 365 days on any exact date, settled 24/7 on Arc.`,
+    a: `${name} supports USDC and EURC forward rate locks from 1 hour over weekends up to 365 days on any exact date, settled 24/7 on Arc (on testnet).`,
   },
   {
     q: "How is a forward lock priced?",

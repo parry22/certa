@@ -117,7 +117,7 @@ describe("the Lock button's HTML sample matches packages/widget", () => {
   it("loads the published script build", () => {
     const src = /<script src="([^"]+)"><\/script>/.exec(html)![1]!;
     const bundle = /const out = "([^"]+)"/.exec(readRepo("packages/widget/scripts/bundle.mjs"))![1];
-    expect(src).toBe(`https://unpkg.com/@certa/widget@${pkg.version}/${bundle}`);
+    expect(src).toBe(`https://unpkg.com/@certa-fx/widget@${pkg.version}/${bundle}`);
     expect(pkg.exports["./script"]).toBe(`./${bundle}`);
   });
 

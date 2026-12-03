@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import type { Quote } from "@certa/sdk";
+import type { Quote } from "@certa-fx/sdk";
 import { call, requireSession } from "../../../lib/certa";
 import { formError, type UiError } from "../../../lib/errors";
 import { FACTS } from "../../../lib/facts";

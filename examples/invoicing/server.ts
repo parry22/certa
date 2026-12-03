@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
-import { Certa, CertaError, constructEvent } from "@certa/sdk";
+import { Certa, CertaError, constructEvent } from "@certa-fx/sdk";
 
 const PORT = Number(process.env.PORT ?? 5050);
 const ORIGIN = process.env.APP_ORIGIN ?? `http://localhost:${PORT}`;
@@ -18,7 +18,7 @@ const certa = new Certa({
   baseUrl: process.env.CERTA_API_URL!,
 });
 const widgetJs = readFileSync(
-  createRequire(import.meta.url).resolve("@certa/widget/script"),
+  createRequire(import.meta.url).resolve("@certa-fx/widget/script"),
   "utf8",
 );
 

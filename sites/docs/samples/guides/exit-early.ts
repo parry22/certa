@@ -1,9 +1,9 @@
 // Exit a lock early: compare it with the market, price the cancellation, then cancel.
 // The guide shows the regions of this file; `pnpm --filter @certa/docs-site typecheck` checks
-// it against @certa/sdk. To run it, write sendFromCustomerWallet with your wallet library (or,
+// it against @certa-fx/sdk. To run it, write sendFromCustomerWallet with your wallet library (or,
 // in the sandbox, cancel with execution: "managed" instead), save as exit.mts, then:
 // CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… CERTA_LOCK_ID=… npx tsx exit.mts
-import { Certa, CertaError, type Cancellation } from "@certa/sdk";
+import { Certa, CertaError, type Cancellation } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,

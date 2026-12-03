@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { EventType } from "@certa/sdk";
+import type { EventType } from "@certa-fx/sdk";
 import { call, requireSession } from "../../../lib/certa";
 import { formError, type UiError } from "../../../lib/errors";
 import { isEventType } from "../../../lib/events";

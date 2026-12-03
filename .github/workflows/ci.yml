@@ -155,11 +155,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build (includes the 30 KB size budget)
-        run: pnpm turbo run build --filter=@certa/widget
+        run: pnpm turbo run build --filter=@certa-fx/widget
       - name: Browsers
-        run: pnpm --filter @certa/widget exec playwright install --with-deps chromium
+        run: pnpm --filter @certa-fx/widget exec playwright install --with-deps chromium
       - name: Accessibility (axe, light and dark) and keyboard
-        run: pnpm --filter @certa/widget test:a11y
+        run: pnpm --filter @certa-fx/widget test:a11y
 
   web-checks:
     # Marketing site (apps/web), Phase 6 acceptance 1: axe on every page and Lighthouse on

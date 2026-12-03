@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CertaError } from "@certa/sdk";
+import { CertaError } from "@certa-fx/sdk";
 import { isAmount, movedCost } from "../lib/exit";
 import { toUserError } from "../lib/errors";
 

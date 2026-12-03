@@ -28,11 +28,15 @@ describe("blog draft filter (W12)", () => {
     expect(showDrafts({ NODE_ENV: "test" })).toBe(false);
   });
 
-  it("ships both posts as unpublished drafts until the owner approves them", () => {
+  it("publishes both posts, approved by the owner on 4 Dec 2026 (D7)", () => {
     expect(POSTS.map((p) => [p.slug, p.published])).toEqual([
-      ["why-stablecoin-businesses-need-fx-certainty", false],
-      ["how-certa-hedges-your-lock", false],
+      ["why-stablecoin-businesses-need-fx-certainty", true],
+      ["how-certa-hedges-your-lock", true],
     ]);
-    expect(visiblePosts(POSTS, false)).toEqual([]);
+    expect(
+      visiblePosts(POSTS, false)
+        .map((p) => p.slug)
+        .sort(),
+    ).toEqual(["how-certa-hedges-your-lock", "why-stablecoin-businesses-need-fx-certainty"]);
   });
 });

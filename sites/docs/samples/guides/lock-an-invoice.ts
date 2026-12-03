@@ -1,9 +1,9 @@
 // Lock the rate for an invoice: register the customer, quote for the due date, lock with the
 // customer's own wallet. The guide shows the regions of this file;
-// `pnpm --filter @certa/docs-site typecheck` checks it against @certa/sdk. To run it, replace
+// `pnpm --filter @certa/docs-site typecheck` checks it against @certa-fx/sdk. To run it, replace
 // `wallet` with your wallet library (viem, ethers…), save as invoice.mts, then:
 // CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… npx tsx invoice.mts
-import { Certa } from "@certa/sdk";
+import { Certa } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,

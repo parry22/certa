@@ -43,7 +43,9 @@ export default function PricingPage() {
               </span>
               <h1 className="fyn-h1 mt-4 text-white">
                 One transparent fee,
-                <span className="block text-[#8c8c8c]">zero spread at settlement</span>
+                <span className="block text-[#8c8c8c]">
+                  zero spread at settlement (partner markup may apply)
+                </span>
               </h1>
               <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-[#8c8c8c]">
                 Every quote separates spot, forward points, collateral deposit, and upfront fee

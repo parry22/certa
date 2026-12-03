@@ -6,9 +6,10 @@
 
 /** Calls to action whose clicks are counted, as the `cta` property of `cta_clicked`. */
 export type Cta =
-  | "header_get_started"
-  | "hero_get_started"
-  | "hero_pricing"
+  | "header_book_demo"
+  | "hero_lock_runway"
+  | "hero_sandbox_key"
+  | "hero_pool_waitlist"
   | "calculator_lock"
   | "faq_book_demo"
   | "footer_book_demo";

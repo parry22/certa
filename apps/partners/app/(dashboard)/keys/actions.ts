@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { Scope } from "@certa/sdk";
+import type { Scope } from "@certa-fx/sdk";
 import { call, canManageKeys, requireSession } from "../../../lib/certa";
 import { formError, type UiError } from "../../../lib/errors";
 import { isUuid } from "../../../lib/validate";

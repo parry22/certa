@@ -3,7 +3,7 @@
  * API's fresh price is higher it answers `PRICE_MOVED` and changes nothing, with the new cost in
  * `detail.cost`. We then show that cost and ask again; we never retry on our own.
  */
-import { CertaError } from "@certa/sdk";
+import { CertaError } from "@certa-fx/sdk";
 
 /** The spec's Amount: integer minor units. */
 const AMOUNT_RE = /^(0|[1-9][0-9]{0,30})$/;

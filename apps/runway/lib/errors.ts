@@ -4,7 +4,7 @@
  * Stacks are logged on the server, never shown.
  */
 import { MoneyError } from "@certa/money";
-import { CertaError } from "@certa/sdk";
+import { CertaError } from "@certa-fx/sdk";
 import type { ActionResult, UserError } from "./types";
 
 const WORDS: Record<string, { title: string; hint?: string }> = {

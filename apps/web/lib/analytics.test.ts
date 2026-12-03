@@ -14,7 +14,7 @@ describe("track (W10)", () => {
 
   it("does nothing in a browser without Umami", () => {
     g.window = {};
-    expect(() => track("cta_clicked", { cta: "hero_get_started" })).not.toThrow();
+    expect(() => track("cta_clicked", { cta: "hero_lock_runway" })).not.toThrow();
   });
 
   it("never throws when Umami does", () => {
@@ -31,10 +31,10 @@ describe("track (W10)", () => {
   it("sends the event and its properties when Umami is loaded", () => {
     const spy = vi.fn();
     g.window = { umami: { track: spy } };
-    track("cta_clicked", { cta: "hero_pricing" });
+    track("cta_clicked", { cta: "hero_sandbox_key" });
     track("calculator_used");
     expect(spy.mock.calls).toEqual([
-      ["cta_clicked", { cta: "hero_pricing" }],
+      ["cta_clicked", { cta: "hero_sandbox_key" }],
       ["calculator_used", undefined],
     ]);
   });

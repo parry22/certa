@@ -22,7 +22,9 @@ describe("fee and deposit copy follows config", () => {
     expect(ex.note).toMatch(/^Example figures, not a quote: a 0\.30% fee and a 5% deposit/);
     expect(depositLine(t)).toBe("5% deposit held per lock in escrow");
     expect(feeCopy(t).figure).toBe("0.30%");
-    expect(feeCopy(t).comparison).toBe("From 0.30%, zero settlement spread");
+    expect(feeCopy(t).comparison).toBe(
+      "From 0.30%, zero settlement spread (partner markup may apply)",
+    );
     expect(feeCopy(t).faqPricing).toContain("starting from 0.30%");
   });
 
@@ -37,7 +39,9 @@ describe("fee and deposit copy follows config", () => {
     ]);
     expect(ex.counterparty).toBe("Acme (testnet)");
     expect(depositLine(t)).toBe("7.50% deposit held per lock in escrow");
-    expect(feeCopy(t).comparison).toBe("From 0.45%, zero settlement spread");
+    expect(feeCopy(t).comparison).toBe(
+      "From 0.45%, zero settlement spread (partner markup may apply)",
+    );
   });
 
   it("pages that state the fee or deposit take it from config, not a literal", () => {

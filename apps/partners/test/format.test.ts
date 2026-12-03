@@ -167,7 +167,7 @@ describe("widgetSnippet", () => {
     };
     expect(widgetSnippet({ ...base, script: null })).toBeNull();
     expect(WIDGET_UNPUBLISHED_NOTE).toBe(
-      "The widget script URL is set when @certa/widget is published.",
+      "The widget script URL is set when @certa-fx/widget is published.",
     );
     expect(widgetScript({})).toBeNull();
     expect(widgetScript({ NEXT_PUBLIC_CERTA_WIDGET_URL: "" })).toBeNull();

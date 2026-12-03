@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { fromMinorString, money } from "@certa/money";
 import { Money, Table } from "@certa/ui";
-import type { Lock } from "@certa/sdk";
+import type { Lock } from "@certa-fx/sdk";
 import { ErrorNote } from "../../../components/error-note";
 import { PageHead, Section } from "../../../components/page-head";
 import { LockStatusBadge, lockStatusLabel, LOCK_STATUSES } from "../../../components/status";

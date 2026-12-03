@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { BrandMark } from "@certa/ui";
 import { format, messages } from "../lib/i18n";
-import { LINKS } from "../lib/links";
+import { demoHref, LINKS } from "../lib/links";
 import { TrackedLink } from "./tracked-link";
 
 // The mark lives in @certa/ui so the apps share it; re-exported for the footer.
@@ -63,17 +63,17 @@ export function SiteHeader({ name }: { name: string }) {
 
         <div className="hidden items-center gap-5 xl:flex">
           <Link
-            href="/demo?kind=demo"
+            href={demoHref("demo")}
             className="text-[14px] font-medium text-[#8c8c8c] transition-colors duration-150 hover:text-white"
           >
             {t.header.contact}
           </Link>
           <TrackedLink
-            cta="header_get_started"
-            href="/demo?kind=demo"
+            cta="header_book_demo"
+            href={demoHref("demo")}
             className="fyn-pill-light h-9 px-4 text-[13px]"
           >
-            <span>{t.cta.getStarted}</span>
+            <span>{t.cta.bookDemo}</span>
             <span className="fyn-chevron" aria-hidden="true">
               ›
             </span>
@@ -124,12 +124,12 @@ export function SiteHeader({ name }: { name: string }) {
               {t.nav.apiDocs}
             </a>
             <TrackedLink
-              cta="header_get_started"
-              href="/demo?kind=demo"
+              cta="header_book_demo"
+              href={demoHref("demo")}
               onClick={() => setMenuOpen(false)}
               className="fyn-pill-light mt-2 w-full justify-center"
             >
-              <span>{t.cta.getStarted}</span>
+              <span>{t.cta.bookDemo}</span>
               <span className="fyn-chevron" aria-hidden="true">
                 ›
               </span>

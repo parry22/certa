@@ -1004,13 +1004,96 @@ limit or lock-lifecycle change; nothing deployed or published. Uncommitted.
 
 ### Still open
 
-| Item                                        | Why                                                                                                                                                                                        |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Home page in the brief's order (W2, W3, W5) | The adopted redesign's hero has "Get Started" and "Indicative pricing", not the three paths; the calculator offers three tenors, no swing chart. Needs your call: the redesign or the plan |
-| Website claims flagged in the Phase 6 plan  | "24/7" without "on testnet", "zero spread" without the partner-markup caveat, volume tiers, Spot & Target, treasury yield, StableFX. You confirmed these are yours; left unchanged         |
-| Licence placeholder (W11)                   | None in the footer or on `/legal`                                                                                                                                                          |
-| Nightly samples against the hosted sandbox  | Needs the hosted sandbox deployed first                                                                                                                                                    |
-| Faucet low-balance alert                    | The Phase 5 plan's alert below a floor was never built                                                                                                                                     |
-| Managed lock retry after the indexer links  | Answers 409 `QUOTE_USED`; the lock is linked, but as `unsigned` and without its `reference`                                                                                                |
-| Ledger with no lock open                    | A day's hedge result, funding and fees are dropped when no lock was open that day                                                                                                          |
-| Sandbox partner key                         | Holds FeeRouter's full admin role on the sandbox contracts (approved); a narrower role is a contract change                                                                                |
+| Item                                       | Why                                                                                                         |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Licence placeholder (W11)                  | None in the footer or on `/legal`                                                                           |
+| Nightly samples against the hosted sandbox | Needs the hosted sandbox deployed first                                                                     |
+| Faucet low-balance alert                   | The Phase 5 plan's alert below a floor was never built                                                      |
+| Managed lock retry after the indexer links | Answers 409 `QUOTE_USED`; the lock is linked, but as `unsigned` and without its `reference`                 |
+| Ledger with no lock open                   | A day's hedge result, funding and fees are dropped when no lock was open that day                           |
+| Sandbox partner key                        | Holds FeeRouter's full admin role on the sandbox contracts (approved); a narrower role is a contract change |
+
+The home page order and the website caveats were closed the same day: see the next section.
+
+## Owner decisions after the review (2026-12-04)
+
+| #   | Decision                                                                                                                                                                                                                                 |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Review fixes committed and pushed to `phase-6` (PR #9)                                                                                                                                                                                   |
+| D2  | #6, #7 and #8 merged into `main` by the owner; #9 targets `main` and Claude merges it (merge commit) once every check is green                                                                                                           |
+| D3  | **The plan's three paths in the hero**, in the redesign's look: "Lock your runway", "Get a sandbox key", "Join the pool waitlist". The calculator takes 1–365 days (7, 30 and 60 as quick picks) and the home page shows the swing chart |
+| D4  | **Caveats added:** "on testnet" beside "24/7" and "1 hour to 365 days"; "partner markup may apply" beside "zero spread"                                                                                                                  |
+| D5  | **0.2.0** for every package; the first tag is `v0.2.0`, pushed only after #9 is merged and the owner says "publish 0.2.0"                                                                                                                |
+| D6  | **Sandbox contracts deployed** to Arc testnet (below)                                                                                                                                                                                    |
+| D7  | Both blog drafts approved as written and published. The stablecoin post says "from 1 hour to 365 days" without the testnet caveat; the text is the owner's and was left as written                                                       |
+| D8  | No status page for now                                                                                                                                                                                                                   |
+
+### npm scope: `@certa-fx`
+
+`@certa` on npm belongs to someone else. The packages are now `@certa-fx/sdk` and
+`@certa-fx/widget` (org `certa-fx`, owner npm user `parry22`). Older entries in this log keep the
+old name. The PyPI name stays `certa`.
+
+**Publishing:** the first publish uses the granular `NPM_TOKEN` repository secret (expires
+2027-03-04; npm revokes bypass-2FA tokens from January 2027). `release.yml` packs with pnpm and
+publishes with npm 11, which uses the token when set and the job's OIDC token when it is not.
+After the first publish, each package gets a trusted publisher on npmjs.com (package → Settings
+→ Trusted publishing → GitHub Actions: organisation or user `parry22`, repository `certa`,
+workflow `release.yml`, no environment), then `NPM_TOKEN` is deleted. PyPI uses a pending
+trusted publisher (project `certa`, owner `parry22`, repository `certa`, workflow `release.yml`,
+environment `pypi`).
+
+### Sandbox deployment on Arc testnet (2026-12-04)
+
+`DeploySandbox.s.sol` from the deployer `0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E`: 35
+transactions, all successful, from block 75450146 (the sandbox `INDEXER_START_BLOCK`). Recorded
+in `contracts/deployments/5042002-sandbox.json` and `packages/config/src/deployments.json`.
+
+| Contract                      | Address                                      |
+| ----------------------------- | -------------------------------------------- |
+| LockManager (Sandbox)         | `0xE6adCC50102252F49f5fE09ACb0A9FAA322D1d60` |
+| Settlement                    | `0xD7D2f0FA6284F67C8Dbb82788E0e11b3a72527C7` |
+| CertaPool                     | `0x11A5A112EBFfa7B5A64DeF3D854eB2E71BdbbBfA` |
+| CollateralEscrow              | `0x4d4aBc99c86e9990Bec11319f96910f7Ff3D2B3f` |
+| RiskManager                   | `0x0cf72A4A07e0f410b7c02541E94e249A988be280` |
+| OracleAdapter                 | `0x955CD4d5443A4828c1D47787e2B189858A450125` |
+| FeeRouter                     | `0xAbDcf06fDb539E0eBe50EbA48c9d9571db309446` |
+| HedgeVault                    | `0x3eFF8774A3391bF01554E19fAA30D1D933f5E078` |
+| PriceFeedPrimary (stand-in)   | `0x71566c32B60a992029a0c6eeC832D02878BFcce4` |
+| PriceFeedSecondary (stand-in) | `0x6f2FD1a9519b73881e45D1Ab3f2912645336274e` |
+
+**Service keys.** Fresh testnet-only keys, one per job, in the git-ignored `.env.sandbox`
+(`<ROLE>_PRIVATE_KEY` and `<ROLE>_ADDRESS`). The deployer key never goes to the VPS.
+
+| Key                   | Address                                      | Role                                     |
+| --------------------- | -------------------------------------------- | ---------------------------------------- |
+| PRICER                | `0xC84C4741a8d57CD4e0503dFCf89714B9f25b362B` | PRICER on LockManager (signs; no gas)    |
+| KEEPER                | `0x29A0de6D7371a7F9368224dc2337f1b7f06cf72d` | KEEPER on Settlement                     |
+| COMPLIANCE            | `0x4d40573E84701313C4649F33b936340098f8413C` | COMPLIANCE on LockManager                |
+| FEEDER                | `0xB9fFd84f11b843B00d2Ce714Cf895098AD5a086B` | FEEDER on both stand-in feeds            |
+| SANDBOX_TIME_TRAVEL   | `0xD6017DE460bBcD253cf8124d3F9d145C280F9c27` | TIME_TRAVEL on SandboxLockManager        |
+| RISK                  | `0x2452277Ee904B871C1faF02d820432A86dCF1691` | RISK on RiskManager                      |
+| SANDBOX_PARTNER_ADMIN | `0xCe65dF06D01acE104eea7557484B6A2C8C8d471B` | FeeRouter admin (sandbox only, approved) |
+| FAUCET                | `0x3Ed3613483bb2e45A7E7a4Ccae4A366ab508Ba9c` | None: holds the test USDC and EURC       |
+
+`script/GrantSandboxRoles.s.sol` grants the roles (idempotent). `script/FundSandbox.s.sol`
+tops up 2 USDC of gas per service key, 30 USDC and 20 EURC to the faucet wallet, and a 40 USDC
+first deposit in the sandbox CertaPool (also idempotent). The faucet hands out 15 USDC a grant,
+so it needs refilling from faucet.circle.com (20 per asset per address every 2 hours).
+
+**Verification:** nine of ten verified on the explorer through the Blockscout v2 endpoint.
+SandboxLockManager was submitted twice and is not verified yet (the v1 API answers "Too many
+requests"); retry later with the same v2 call.
+
+### Hosting on the Alpha VPS (2026-12-04, proposed)
+
+The VPS (Ubuntu 24.04, 4 vCPU, 8 GB, x86_64) already serves TryPost: the container
+`trypost-caddy` (Caddy 2, from `/opt/trypost/compose.prod.yaml`) owns ports 80 and 443 and
+reads `/opt/trypost/Caddyfile`; TryPost's app publishes 127.0.0.1:8000 and 8080, which are
+also Coolify's default ports. 17 GB of disk is free (another service uses 40 GB), and the 1 GB
+swap is full. Coolify is not installed.
+
+Proposed: run the sandbox with plain `docker compose` behind TryPost's Caddy rather than
+install Coolify. Adding a site block and `caddy reload` does not interrupt TryPost; Coolify
+would need 80/443 (its own proxy) and 8000, and about 2 GB more disk and 1 GB of memory.
+Waiting for the owner's choice.

@@ -4,7 +4,7 @@
  * and its business checks started at once. The sandbox decides them on its own after a few
  * seconds; then the keeper approves the wallet on-chain and the status turns `approved`.
  */
-import { CertaError, type Certa, type Customer } from "@certa/sdk";
+import { CertaError, type Certa, type Customer } from "@certa-fx/sdk";
 import { readCustomerId, rememberCustomerId } from "./certa";
 
 /** Marks the company's customer among the organisation's customers. */

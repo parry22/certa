@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { productName } from "@certa/config";
+import { heroCtas } from "../lib/hero";
 import { messages } from "../lib/i18n";
 import { depositLine, heroExample } from "../lib/site-copy";
 import { siteTerms } from "../lib/terms";
@@ -27,23 +28,27 @@ export function HeroSection() {
       <div className="fyn-wrap">
         <div className="max-w-2xl">
           <h1 id="hero-title" className="fyn-h1 fyn-enter-1 text-white">
-            Meet {name}
-            <span className="block text-[#8c8c8c]">Forward FX for stablecoin payments</span>
+            {t.hero.title}
+            <span className="block text-[#8c8c8c]">{t.hero.titleLine2}</span>
           </h1>
+          <p className="fyn-enter-2 mt-5 max-w-xl text-[17px] leading-relaxed text-[#8c8c8c]">
+            {t.hero.subline}
+          </p>
 
           <div className="fyn-enter-2 mt-8 flex flex-wrap items-center gap-3">
-            <TrackedLink cta="hero_get_started" href="/demo?kind=demo" className="fyn-pill-light">
-              <span>{t.cta.getStarted}</span>
-              <span className="fyn-chevron" aria-hidden="true">
-                ›
-              </span>
-            </TrackedLink>
-            <TrackedLink cta="hero_pricing" href="/pricing" className="fyn-pill-dark">
-              <span>{t.cta.indicativePricing}</span>
-              <span className="fyn-chevron" aria-hidden="true">
-                ›
-              </span>
-            </TrackedLink>
+            {heroCtas(t).map((c, i) => (
+              <TrackedLink
+                key={c.cta}
+                cta={c.cta}
+                href={c.href}
+                className={i === 0 ? "fyn-pill-light" : "fyn-pill-dark"}
+              >
+                <span>{c.label}</span>
+                <span className="fyn-chevron" aria-hidden="true">
+                  ›
+                </span>
+              </TrackedLink>
+            ))}
           </div>
         </div>
 
@@ -79,7 +84,7 @@ export function HeroSection() {
                     <span className="fyn-live-pulse absolute inline-flex h-full w-full rounded-full bg-white" />
                     <span className="relative inline-flex h-2 w-2 rounded-full bg-white/80" />
                   </span>
-                  USDC / EURC · 24/7
+                  USDC / EURC · 24/7 on testnet
                 </span>
               </div>
 
@@ -199,7 +204,7 @@ export function HeroSection() {
               <ul className="mt-6 space-y-3 border-t border-white/[0.08] pt-5 text-[14px] text-white/80">
                 <li className="flex items-center gap-2.5 transition-transform duration-150 hover:translate-x-0.5">
                   <span className="text-[#8c8c8c]">✓</span>
-                  Tenors from 1 hour up to 365 days
+                  Tenors from 1 hour up to 365 days on testnet
                 </li>
                 <li className="flex items-center gap-2.5 transition-transform duration-150 hover:translate-x-0.5">
                   <span className="text-[#8c8c8c]">✓</span>
@@ -211,7 +216,7 @@ export function HeroSection() {
                 </li>
                 <li className="flex items-center gap-2.5 transition-transform duration-150 hover:translate-x-0.5">
                   <span className="text-[#8c8c8c]">✓</span>
-                  24/7 settlement with three REST calls
+                  24/7 settlement on testnet with three REST calls
                 </li>
               </ul>
             </div>

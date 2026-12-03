@@ -23,14 +23,20 @@ export const en = {
     contact: "Contact",
   },
   cta: {
-    getStarted: "Get Started",
+    lockRunway: "Lock your runway",
     bookDemo: "Book a demo",
-    indicativePricing: "Indicative pricing",
     sandboxKey: "Get a sandbox key",
+    poolWaitlist: "Join the pool waitlist",
+  },
+  hero: {
+    title: "FX hedging,",
+    titleLine2: "settled on-chain",
+    subline:
+      "Lock a USDC to EURC rate for an hour, a weekend or a year. Settled on Arc, 24/7 on testnet.",
   },
   footer: {
     tagline:
-      "The forward FX layer for stablecoin payments. Rate locks, segregated escrow, and 24/7 settlement in one deterministic protocol.",
+      "The forward FX layer for stablecoin payments. Rate locks, segregated escrow, and 24/7 settlement on testnet in one deterministic protocol.",
     notice:
       "Available to onboarded commercial entities subject to KYB verification. Indicative reference rates reflect live market pricing prior to execution.",
     testnet: "Running on Arc testnet (chain 5042002): test tokens only",

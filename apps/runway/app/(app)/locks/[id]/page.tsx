@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { productName } from "@certa/config";
-import { CertaError, type Lock, type SettlementPreview } from "@certa/sdk";
+import { CertaError, type Lock, type SettlementPreview } from "@certa-fx/sdk";
 import { Money } from "@certa/ui";
 import { AutoRefresh } from "../../../../components/auto-refresh";
 import { ErrorNote } from "../../../../components/error-note";

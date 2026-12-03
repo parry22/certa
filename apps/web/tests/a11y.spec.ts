@@ -106,7 +106,10 @@ test("old paths redirect permanently to the moved pages", async ({ request }) =>
   }
 });
 
-test("draft blog posts are hidden in the production build", async ({ page, request }) => {
+test("published blog posts list and render; drafts are hidden in the production build", async ({
+  page,
+  request,
+}) => {
   const sitemap = await (await request.get("/sitemap.xml")).text();
   for (const post of POSTS) {
     const status = (await request.get(`/blog/${post.slug}`)).status();
@@ -134,7 +137,52 @@ test("calculators show fee, deposit, maturity date and counterparty, labelled wh
   const lock = page.getByRole("link", { name: /Lock this rate/ });
   await expect(lock).toHaveAttribute(
     "href",
-    /\/new\?amount=25000&tenorSeconds=172800&side=sell_base$/,
+    /\/new\?amount=25000&tenorSeconds=2592000&side=sell_base$/,
+  );
+  await expect(page.locator("main")).toContainText("You\u2019d receive");
+});
+
+test("the home calculator takes days ahead from 1 to 365, with 7/30/60 quick picks", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const lock = page.getByRole("link", { name: /Lock this rate/ });
+  const days = page.getByRole("spinbutton", { name: "Days ahead" });
+  await days.fill("45");
+  await expect(lock).toHaveAttribute("href", /\/new\?amount=25000&tenorSeconds=3888000&/);
+  await page.getByRole("button", { name: "7 days" }).click();
+  await expect(days).toHaveValue("7");
+  await expect(lock).toHaveAttribute("href", /&tenorSeconds=604800&/);
+  await days.fill("366");
+  await expect(page.locator("main")).toContainText("Enter whole days ahead, from 1 to 365.");
+  // The 12-month unhedged swing chart, with its source and the swing on the chosen amount.
+  await days.fill("60");
+  const figure = page.locator("figure", { hasText: "Unhedged" });
+  await expect(figure.locator("svg[role=img]")).toHaveCount(1);
+  await expect(figure.locator("figcaption")).toContainText("25,000.00 USDC was worth between");
+  await expect(figure.locator("figcaption")).toContainText("ECB");
+});
+
+test("the hero offers the brief's three paths; Book a demo stays in the header", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const hero = page.locator("section[aria-labelledby=hero-title]");
+  await expect(hero.locator("h1")).toContainText("FX hedging,");
+  await expect(hero.locator("h1")).toContainText("settled on-chain");
+  const hrefs: Record<string, RegExp> = {
+    "Lock your runway": /\/new$/,
+    "Get a sandbox key": /\/signup$/,
+    "Join the pool waitlist": /\/#waitlist$/,
+  };
+  for (const [name, href] of Object.entries(hrefs)) {
+    await expect(hero.getByRole("link", { name })).toHaveAttribute("href", href);
+  }
+  await expect(hero.getByRole("link", { name: /Book a demo/ })).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator("header").getByRole("link", { name: /Book a demo/ })).toHaveAttribute(
+    "href",
+    "/demo?kind=demo",
   );
 });
 

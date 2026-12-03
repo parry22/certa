@@ -6,7 +6,7 @@
 //
 // MIT licence. Amounts are exact: integer minor units (6 decimals) as bigint, never floats.
 import { readFileSync } from "node:fs";
-import { Certa, CertaError } from "@certa/sdk";
+import { Certa, CertaError } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,

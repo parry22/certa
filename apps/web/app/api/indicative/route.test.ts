@@ -58,6 +58,45 @@ describe("GET /api/indicative", () => {
     expect((await res.json()).source).toBe("ecb");
   });
 
+  it("takes days ahead (1–365) as the tenor, dated that many days out", async () => {
+    vi.stubEnv("CERTA_SITE_API_KEY", "");
+    const before = Date.now();
+    const res = await GET(url("amount=25000&days=45"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.tenorSeconds).toBe(45 * 86_400);
+    const maturity = Date.parse(body.maturity);
+    expect(maturity - before).toBeGreaterThanOrEqual(45 * 86_400_000);
+    expect(maturity - Date.now()).toBeLessThanOrEqual(45 * 86_400_000);
+    expect((await (await GET(url("amount=25000&days=1"))).json()).tenorSeconds).toBe(86_400);
+    expect((await (await GET(url("amount=25000&days=365"))).json()).tenorSeconds).toBe(
+      365 * 86_400,
+    );
+  });
+
+  it("rejects days outside 1–365, fractional days, and days with tenorSeconds", async () => {
+    for (const q of ["days=0", "days=366", "days=1.5", "days=", "days=7&tenorSeconds=604800"]) {
+      expect((await GET(url(`amount=100&${q}`))).status, q).toBe(400);
+    }
+  });
+
+  it("caches 60 s per (amount bucket, day): another day is another upstream call", async () => {
+    vi.stubEnv("CERTA_SITE_API_KEY", "sk_test_site");
+    vi.stubEnv("CERTA_API_URL", "http://api.test");
+    const tenors: string[] = [];
+    vi.stubGlobal("fetch", async (u: string) => {
+      const t = new URL(u).searchParams.get("tenorSeconds")!;
+      tenors.push(t);
+      return Response.json({ rates: [{ tenorSeconds: Number(t), rate: "0.91" }] });
+    });
+    // A bucket no other test uses (55,000 USDC), so earlier cache entries do not interfere.
+    await GET(url("amount=51000&days=17"));
+    await GET(url("amount=54000&days=17")); // same bucket, same day: cached
+    await GET(url("amount=52000&tenorSeconds=1468800")); // 17 days in seconds: cached
+    await GET(url("amount=52000&days=18")); // another day
+    expect(tenors).toEqual([String(17 * 86_400), String(18 * 86_400)]);
+  });
+
   it("rejects amounts over the per-lock maximum and bad tenors", async () => {
     expect((await GET(url("amount=100000.01&tenorSeconds=86400"))).status).toBe(400);
     expect((await GET(url("amount=100&tenorSeconds=60"))).status).toBe(400);

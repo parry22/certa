@@ -1,8 +1,8 @@
 // Weekend and intraday locks: Friday's close to Monday's open, and a one-hour lock.
 // The guide shows the regions of this file; `pnpm --filter @certa/docs-site typecheck` checks
-// it against @certa/sdk. Save as weekend.mts (it uses top-level await), then run:
+// it against @certa-fx/sdk. Save as weekend.mts (it uses top-level await), then run:
 // CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… CERTA_CUSTOMER_ID=… npx tsx weekend.mts
-import { Certa, CertaError, type Quote } from "@certa/sdk";
+import { Certa, CertaError, type Quote } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,

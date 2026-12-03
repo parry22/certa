@@ -7,7 +7,7 @@ declare const customerId: string;
 declare function saveLock(lockId: string): void;
 
 // #region react
-import { LockButton } from "@certa/widget/react";
+import { LockButton } from "@certa-fx/widget/react";
 
 // prettier-ignore
 <LockButton apiUrl={apiUrl} token={token} customerId={customerId}

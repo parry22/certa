@@ -1,6 +1,9 @@
 import { parseRate, type Rate } from "@certa/money";
 import {
   amountBucket,
+  MAX_DAYS,
+  MIN_DAYS,
+  parseDays,
   parseUsdc,
   quoteIndicative,
   type IndicativeSource,
@@ -14,13 +17,20 @@ import { siteTerms } from "../../../lib/terms";
  * 1.5 s timeout, cached 60 s per (amount bucket, tenor). When the API is not configured,
  * slow or failing, it answers with the ECB reference spot, labelled as such.
  *
+ * The tenor is given either in seconds or as whole days ahead (the home calculator, 1–365).
+ * Days are not bucketed: a rate is shown beside its maturity date, so each day keeps its own
+ * cache entry (at most 365 per amount bucket).
+ *
  *   GET /api/indicative?amount=25000&tenorSeconds=2592000
+ *   GET /api/indicative?amount=25000&days=45
  */
 
 const TIMEOUT_MS = 1_500;
 const TTL_MS = 60_000;
 /** A failed upstream call is remembered briefly, so a down API does not add 1.5 s per view. */
 const FAILURE_TTL_MS = 15_000;
+/** 20 amount buckets (5,000 USDC up to the 100,000 maximum) × 365 days, with room for hours. */
+const MAX_CACHE_ENTRIES = 8_000;
 
 interface CacheEntry {
   rate: Rate | null;
@@ -62,7 +72,7 @@ async function upstreamRate(bucketMinor: bigint, tenorSeconds: number): Promise<
     rate = null; // timeout, network error or malformed body: fall back
   }
   cache.set(cacheKey, { rate, until: now + (rate ? TTL_MS : FAILURE_TTL_MS) });
-  if (cache.size > 500) cache.delete(cache.keys().next().value!);
+  if (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
   return rate;
 }
 
@@ -78,7 +88,19 @@ export async function GET(request: Request): Promise<Response> {
   if (amount.minor > BigInt(terms.maxPerLockUsdcMinor)) {
     return bad("amount is above the per-lock maximum");
   }
-  const tenorSeconds = Number(params.get("tenorSeconds"));
+  const daysParam = params.get("days");
+  const secondsParam = params.get("tenorSeconds");
+  if (daysParam !== null && secondsParam !== null) {
+    return bad("give either days or tenorSeconds, not both");
+  }
+  let tenorSeconds: number;
+  if (daysParam !== null) {
+    const days = parseDays(daysParam);
+    if (days === null) return bad(`days must be a whole number from ${MIN_DAYS} to ${MAX_DAYS}`);
+    tenorSeconds = days * 86_400;
+  } else {
+    tenorSeconds = Number(secondsParam);
+  }
   if (
     !Number.isInteger(tenorSeconds) ||
     tenorSeconds < terms.minTenorSeconds ||

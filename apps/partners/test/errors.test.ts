@@ -1,4 +1,4 @@
-import { CertaError } from "@certa/sdk";
+import { CertaError } from "@certa-fx/sdk";
 import { describe, expect, it } from "vitest";
 import { explainError } from "../lib/errors";
 import { ALL_EVENT_TYPES_LISTED, EVENT_TYPES, isEventType } from "../lib/events";

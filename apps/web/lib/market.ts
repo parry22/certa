@@ -9,6 +9,7 @@ import {
   type Rate,
 } from "@certa/money";
 import snapshot from "../data/eurusd-ecb.json";
+import type { SwingData } from "./swing-chart";
 
 /**
  * Indicative market data for the landing page, from the committed ECB snapshot
@@ -41,14 +42,14 @@ export function latest(): Observation {
   return last;
 }
 
-/** What $100,000 (as USDC) was worth in EURC at each month's last reference rate. */
-export interface MonthPoint {
+/** The last reference rate of each month in the snapshot, oldest first. */
+export interface MonthRate {
   month: string; // "2026-11"
   label: string; // "Nov 2026"
-  eurc: Money;
+  rate: Rate;
 }
 
-export function monthlyValueOf(usdc: Money): MonthPoint[] {
+export function monthlyRates(): MonthRate[] {
   const lastByMonth = new Map<string, Observation>();
   for (const o of observations) lastByMonth.set(o.date.slice(0, 7), o);
   return [...lastByMonth.entries()].map(([month, o]) => ({
@@ -58,7 +59,22 @@ export function monthlyValueOf(usdc: Money): MonthPoint[] {
       year: "numeric",
       timeZone: "UTC",
     }),
-    eurc: convert(usdc, eurcPerUsdc(o.usdPerEur), "floor"),
+    rate: eurcPerUsdc(o.usdPerEur),
+  }));
+}
+
+/** What `usdc` was worth in EURC at each month's last reference rate. */
+export interface MonthPoint {
+  month: string; // "2026-11"
+  label: string; // "Nov 2026"
+  eurc: Money;
+}
+
+export function monthlyValueOf(usdc: Money): MonthPoint[] {
+  return monthlyRates().map(({ month, label, rate }) => ({
+    month,
+    label,
+    eurc: convert(usdc, rate, "floor"),
   }));
 }
 
@@ -82,6 +98,21 @@ export function swingOf(usdc: Money): {
 }
 
 export const HUNDRED_K = parseMoney("100000", "USDC");
+
+/**
+ * The swing chart's inputs, as plain strings for a client component: month-end rates and the
+ * rates of the best and worst day. Which day is best does not depend on the amount.
+ */
+export function swingData(): SwingData {
+  const { high, low } = swingOf(HUNDRED_K);
+  return {
+    source: SOURCE.name,
+    sourceUrl: SOURCE.url,
+    months: monthlyRates().map((m) => ({ label: m.label, rateScaled: m.rate.scaled.toString() })),
+    high: { date: high.date, rateScaled: eurcPerUsdc(high.usdPerEur).scaled.toString() },
+    low: { date: low.date, rateScaled: eurcPerUsdc(low.usdPerEur).scaled.toString() },
+  };
+}
 
 export function eur(m: Money, decimals = true): string {
   const s = formatMoney(m);

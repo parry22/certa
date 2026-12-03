@@ -1,8 +1,8 @@
 // Lock a payment schedule: one lock per payment date, safe to retry and to run again.
 // The guide shows the regions of this file; `pnpm --filter @certa/docs-site typecheck` checks
-// it against @certa/sdk. Save as schedule.mts (it uses top-level await), then run:
+// it against @certa-fx/sdk. Save as schedule.mts (it uses top-level await), then run:
 // CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… CERTA_CUSTOMER_ID=… npx tsx schedule.mts
-import { Certa, CertaError, type Lock, type Quote } from "@certa/sdk";
+import { Certa, CertaError, type Lock, type Quote } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,

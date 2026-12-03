@@ -24,7 +24,7 @@ describe("docs content", () => {
   it("includes the three Quickstart samples verbatim", () => {
     const s = quickstartSamples();
     expect(s.curl).toContain("/v1/sandbox/faucet");
-    expect(s.typescript).toContain('from "@certa/sdk"');
+    expect(s.typescript).toContain('from "@certa-fx/sdk"');
     expect(s.python).toContain("from certa import");
   });
 
@@ -58,8 +58,8 @@ describe("guide samples", () => {
   it("shows every region of every sample", () => {
     for (const file of GUIDE_SAMPLES) {
       const src = readRepo(`sites/docs/samples/guides/${file}`);
-      if (file.endsWith(".ts")) expect(src).toContain('from "@certa/sdk"');
-      if (file.endsWith(".tsx")) expect(src).toContain('from "@certa/widget/react"');
+      if (file.endsWith(".ts")) expect(src).toContain('from "@certa-fx/sdk"');
+      if (file.endsWith(".tsx")) expect(src).toContain('from "@certa-fx/widget/react"');
       if (file.endsWith(".py")) expect(src).toContain("from certa import");
       const regions = [...src.matchAll(/^(?:\/\/|#|<!--) #region (\S+)/gm)];
       expect(regions.length, file).toBeGreaterThan(0);

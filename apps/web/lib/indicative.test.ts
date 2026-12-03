@@ -4,6 +4,10 @@ import {
   amountBucket,
   bpsPercent,
   FALLBACK_LABEL,
+  MAX_DAYS,
+  MIN_DAYS,
+  parseDays,
+  QUICK_DAYS,
   tenorWords,
   parseUsdc,
   quoteIndicative,
@@ -54,6 +58,17 @@ describe("helpers", () => {
     expect(parseUsdc("25,000")?.minor).toBe(25_000_000_000n);
     expect(parseUsdc("0")).toBeNull();
     expect(parseUsdc("abc")).toBeNull();
+  });
+
+  it("parses days ahead: whole days from 1 to 365, with 7/30/60 as quick picks", () => {
+    expect([MIN_DAYS, MAX_DAYS]).toEqual([1, 365]);
+    expect(QUICK_DAYS).toEqual([7, 30, 60]);
+    expect(parseDays("1")).toBe(1);
+    expect(parseDays(" 45 ")).toBe(45);
+    expect(parseDays("365")).toBe(365);
+    for (const bad of ["0", "366", "", "1.5", "-3", "1e2", "abc", "0030"]) {
+      expect(parseDays(bad), bad).toBeNull();
+    }
   });
 
   it("buckets amounts up to the next 5,000 USDC", () => {

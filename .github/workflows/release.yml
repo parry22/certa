@@ -1,12 +1,15 @@
 name: Release
 
-# Publishes @certa/sdk and @certa/widget to npm and `certa` to PyPI (Phase 5, decision X13;
+# Publishes @certa-fx/sdk and @certa-fx/widget to npm and `certa` to PyPI (Phase 5, decision X13;
 # approved 2026-12-03). Runs only on a version tag pushed by a person, e.g. `v0.2.0`, and only
 # when the tag matches every package's version. Nothing publishes from a pull request.
 #
 # Before the first tag, the owner sets up:
-#   - npm: the `@certa` scope (an npm org you own) and an automation token as the repository
-#     secret NPM_TOKEN.
+#   - npm: the `@certa-fx` org (owned; `@certa` belongs to someone else) and, for the first
+#     publish only, a granular publish token as the repository secret NPM_TOKEN. After the
+#     first publish, each package gets a trusted publisher on npmjs.com (GitHub Actions,
+#     user parry22, repository certa, workflow release.yml) and NPM_TOKEN is deleted: with no
+#     token, `npm publish` authenticates through this job's OIDC token (npm 11.5.1 or later).
 #   - PyPI: a "trusted publisher" for the `certa` project pointing at this repository, this
 #     workflow file (release.yml) and the environment `pypi`. No PyPI token is stored.
 on:
@@ -42,7 +45,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write # npm provenance
+      id-token: write # npm provenance and trusted publishing (OIDC)
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -52,15 +55,21 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run build test --filter=@certa/sdk --filter=@certa/widget
+      - run: pnpm turbo run build test --filter=@certa-fx/sdk --filter=@certa-fx/widget
+      # npm 11.5.1+ publishes through OIDC (trusted publishing) when no token is set.
+      - run: npm install -g npm@11
+      # pnpm packs (it rewrites workspace: ranges); npm publishes, with a token or through OIDC.
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkgs"
+          pnpm --filter @certa-fx/sdk --filter @certa-fx/widget exec pnpm pack --pack-destination "$RUNNER_TEMP/pkgs"
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: "true"
         run: |
-          test -n "$NODE_AUTH_TOKEN" || { echo "NPM_TOKEN is not set"; exit 1; }
-          pnpm --filter @certa/sdk publish --access public --no-git-checks
-          pnpm --filter @certa/widget publish --access public --no-git-checks
+          for t in "$RUNNER_TEMP"/pkgs/*.tgz; do
+            npm publish "$t" --access public --provenance
+          done
 
   pypi:
     needs: versions

@@ -1,8 +1,8 @@
 // Handle webhooks safely: register an endpoint, then verify each delivery before parsing it.
 // The guide shows the regions of this file; `pnpm --filter @certa/docs-site typecheck` checks
-// them against @certa/sdk. The handler is Express; `app`, `express` and `queue` stand in for
+// them against @certa-fx/sdk. The handler is Express; `app`, `express` and `queue` stand in for
 // your own server and job queue below.
-import { Certa, type CertaEvent } from "@certa/sdk";
+import { Certa, type CertaEvent } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,
@@ -34,7 +34,7 @@ const hook = await certa.webhooks.create({
 console.log(`Endpoint ${hook.id} created; store its secret now.`);
 
 // #region verify
-import { constructEvent } from "@certa/sdk";
+import { constructEvent } from "@certa-fx/sdk";
 
 // prettier-ignore
 app.post("/certa/webhooks", express.raw({ type: "application/json" }), async (req, res) => {

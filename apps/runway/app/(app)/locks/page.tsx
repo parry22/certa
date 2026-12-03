@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Money } from "@certa/ui";
-import type { Lock } from "@certa/sdk";
+import type { Lock } from "@certa-fx/sdk";
 import { PageHead } from "../../../components/app-shell";
 import { ErrorNote } from "../../../components/error-note";
 import { LocalTime } from "../../../components/local-time";

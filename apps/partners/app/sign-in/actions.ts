@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { Certa } from "@certa/sdk";
+import { Certa } from "@certa-fx/sdk";
 import { apiUrl, clientFor, storeKey } from "../../lib/certa";
 import { explainError, formError, type UiError } from "../../lib/errors";
 import { keyInfo, safeNext } from "../../lib/format";

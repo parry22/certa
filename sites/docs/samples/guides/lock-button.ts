@@ -1,7 +1,7 @@
 // Add the Lock button: your server makes a customer token; the browser never sees your key.
 // The guide shows the region of this file; `pnpm --filter @certa/docs-site typecheck` checks
-// it against @certa/sdk.
-import { Certa } from "@certa/sdk";
+// it against @certa-fx/sdk.
+import { Certa } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,

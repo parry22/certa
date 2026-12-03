@@ -16,7 +16,7 @@
   "dependencies": {
     "@certa/config": "workspace:*",
     "@certa/money": "workspace:*",
-    "@certa/sdk": "workspace:*",
+    "@certa-fx/sdk": "workspace:*",
     "@certa/ui": "workspace:*",
     "@mdx-js/loader": "3.1.1",
     "@mdx-js/react": "3.1.1",

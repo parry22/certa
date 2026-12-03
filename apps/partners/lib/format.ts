@@ -200,7 +200,7 @@ const SRI_RE = /^sha(256|384|512)-[A-Za-z0-9+/]+={0,2}$/;
 /**
  * Where the Lock button's script is served from: `NEXT_PUBLIC_CERTA_WIDGET_URL` (an https URL,
  * or http on localhost), with `NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY` as its SRI hash if set.
- * Null until @certa/widget is published somewhere we control: no snippet points at a guess.
+ * Null until @certa-fx/widget is published somewhere we control: no snippet points at a guess.
  */
 export function widgetScript(
   env: Record<string, string | undefined> = {
@@ -225,7 +225,7 @@ export function widgetScript(
 
 /** Shown instead of the snippet while there is no widget script URL. */
 export const WIDGET_UNPUBLISHED_NOTE =
-  "The widget script URL is set when @certa/widget is published.";
+  "The widget script URL is set when @certa-fx/widget is published.";
 
 /**
  * The script-tag install of the Lock button, filled in for one customer token. Null when no
@@ -261,7 +261,7 @@ export function widgetSnippet(o: {
 }
 
 /** Verifying a webhook with the SDK, for the webhooks page. */
-export const VERIFY_SNIPPET = `import { constructEvent } from "@certa/sdk";
+export const VERIFY_SNIPPET = `import { constructEvent } from "@certa-fx/sdk";
 
 // A route handler: read the raw body before any JSON parsing.
 export async function POST(request: Request) {

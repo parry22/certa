@@ -1,8 +1,8 @@
 // Test every outcome in the sandbox. The guide shows the regions of this file;
-// `pnpm --filter @certa/docs-site typecheck` checks them against @certa/sdk. The last region
+// `pnpm --filter @certa/docs-site typecheck` checks them against @certa-fx/sdk. The last region
 // is refused with QUOTE_EXPIRED on purpose. Each region sits in a block that Prettier skips,
 // so its comments stay aligned as the guide shows them.
-import { Certa } from "@certa/sdk";
+import { Certa } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,

@@ -67,6 +67,6 @@ export function feeCopy(terms: Pick<CopyTerms, "feeBps">): {
   return {
     figure: fee,
     faqPricing: `Each EIP-712 signed quote reflects live spot liquidity, forward rate differentials, and a transparent fee starting from ${fee} shown up front.`,
-    comparison: `From ${fee}, zero settlement spread`,
+    comparison: `From ${fee}, zero settlement spread (partner markup may apply)`,
   };
 }

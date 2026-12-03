@@ -4,7 +4,7 @@
  * server; results are plain data with errors in plain words.
  */
 import { redirect } from "next/navigation";
-import { CertaError, Certa } from "@certa/sdk";
+import { CertaError, Certa } from "@certa-fx/sdk";
 import { productName } from "@certa/config";
 import { parseMoney } from "@certa/money";
 import {

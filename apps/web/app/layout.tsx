@@ -28,7 +28,7 @@ export function generateMetadata(): Metadata {
       template: `%s · ${name}`,
     },
     description:
-      "Institutional currency hedging for stablecoin payments. Lock USDC and EURC forward rates from 1 hour to 365 days with segregated on-chain escrow and 24/7 settlement.",
+      "Institutional currency hedging for stablecoin payments. Lock USDC and EURC forward rates from 1 hour to 365 days with segregated on-chain escrow and 24/7 settlement, on testnet.",
   };
 }
 

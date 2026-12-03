@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { Certa, CertaError } from "@certa/sdk";
+import { Certa, CertaError } from "@certa-fx/sdk";
 import { apiUrl, appOrigin, cookieOptions } from "../../../../lib/certa";
 import { safeNext } from "../../../../lib/format";
 import {
