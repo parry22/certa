@@ -15,6 +15,12 @@
     "@certa/tsconfig": "workspace:*"
   },
   "dependencies": {
-    "@certa/runtime": "workspace:*"
+    "@certa/adapters": "workspace:*",
+    "@certa/config": "workspace:*",
+    "@certa/db": "workspace:*",
+    "@certa/hedging": "workspace:*",
+    "@certa/runtime": "workspace:*",
+    "@certa/types": "workspace:*",
+    "ioredis": "6.1.0"
   }
 }

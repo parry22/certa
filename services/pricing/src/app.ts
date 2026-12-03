@@ -5,7 +5,14 @@ import { runHealthChecks, type HealthCheck } from "@certa/runtime";
 import { PAIRS, type Pair } from "@certa/types";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { Refusal, createQuote, present, type EngineDeps } from "./engine.js";
+import { Refusal, createQuote, hashKey, present, type EngineDeps } from "./engine.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function shortMessage(err: unknown): string {
+  if (err && typeof err === "object" && "shortMessage" in err) return String(err.shortMessage);
+  return err instanceof Error ? err.message.replace(/https?:\/\/\S+/g, "<url>") : String(err);
+}
 
 export interface PricingDeps {
   config: CertaConfig;
@@ -17,20 +24,41 @@ export interface PricingDeps {
   engine?: Omit<EngineDeps, "config" | "clock" | "priceFeeds">;
   /** Bearer token for parameter changes (PRICING_ADMIN_TOKEN). */
   adminToken?: string;
+  /**
+   * SHA-256 hashes (hex) of the API keys allowed to request quotes (PRICING_API_KEY_HASHES).
+   * `"any"` accepts every key and is only for the local environment; without either, no
+   * key is accepted. Phase 4 replaces this with partner keys in the database.
+   */
+  apiKeyHashes?: ReadonlySet<string> | "any";
 }
+
+/** A non-negative decimal string no larger than `max` (bounds catch typos, not policy). */
+const decimalUpTo = (max: number) =>
+  z
+    .string()
+    .regex(/^\d+(\.\d{1,18})?$/)
+    .refine((v) => Number(v) <= max, `at most ${max}`);
 
 const modelParams = z.object({
   model: z.object({
-    rateBase: z.string().regex(/^\d+(\.\d{1,18})?$/),
-    rateQuote: z.string().regex(/^\d+(\.\d{1,18})?$/),
-    venueFeeBps: z.string().regex(/^\d+(\.\d{1,18})?$/),
-    slippageAtDepthBps: z.string().regex(/^\d+(\.\d{1,18})?$/),
-    fundingBpsPerYear: z.string().regex(/^\d+(\.\d{1,18})?$/),
-    bufferK: z.string().regex(/^\d+(\.\d{1,18})?$/),
-    volatility: z.string().regex(/^\d+(\.\d{1,18})?$/),
+    rateBase: decimalUpTo(0.5), // annual rate as a fraction: 0.0403 = 4.03%
+    rateQuote: decimalUpTo(0.5),
+    venueFeeBps: decimalUpTo(100),
+    slippageAtDepthBps: decimalUpTo(500),
+    fundingBpsPerYear: decimalUpTo(2000),
+    bufferK: decimalUpTo(5),
+    volatility: decimalUpTo(1),
     depositBps: z.number().int().min(500).max(1000),
   }),
-  feeTiers: z.record(z.string(), z.number().int().min(0).max(100)),
+  feeTiers: z
+    .record(z.string().max(64), z.number().int().min(0).max(100))
+    .refine((t) => t.standard !== undefined, "a standard tier is required")
+    .refine((t) => Object.keys(t).length <= 50, "at most 50 tiers"),
+});
+
+const changeMeta = z.object({
+  actor: z.string().min(1).max(200),
+  reason: z.string().min(1).max(2000),
 });
 
 function sameToken(given: string | undefined, expected: string | undefined): boolean {
@@ -59,8 +87,21 @@ export function buildPricing({
   logger = false,
   engine,
   adminToken,
+  apiKeyHashes,
 }: PricingDeps): FastifyInstance {
   const app = Fastify({ logger });
+
+  /** The caller's key when it is allowed, else null. */
+  const apiKey = (headers: Record<string, unknown>): string | null => {
+    const key = headers["x-api-key"];
+    if (typeof key !== "string" || key.length < 8) return null;
+    if (apiKeyHashes === "any") return key;
+    return apiKeyHashes?.has(hashKey(key)) ? key : null;
+  };
+  const unauthenticated = {
+    error: "UNAUTHENTICATED",
+    message: "Send a valid API key in the X-Api-Key header.",
+  };
 
   if (engine) {
     const deps: EngineDeps = { ...engine, config, clock, priceFeeds };
@@ -71,25 +112,28 @@ export function buildPricing({
           .code(err.status)
           .send({ error: err.code, message: err.message, ...err.detail });
       }
-      app.log.error(err);
+      // Log the short message only: viem errors carry the RPC URL, which may hold a provider key.
+      app.log.error(
+        { name: err instanceof Error ? err.name : "Error", message: shortMessage(err) },
+        "quote request failed",
+      );
       return reply
         .code(500)
         .send({ error: "INTERNAL", message: "Something went wrong; no quote was given." });
     });
 
     app.post("/quotes", async (req, reply) => {
-      const key = req.headers["x-api-key"];
-      if (typeof key !== "string" || key.length < 8) {
-        return reply
-          .code(401)
-          .send({ error: "UNAUTHENTICATED", message: "Send an API key in the X-Api-Key header." });
-      }
+      const key = apiKey(req.headers);
+      if (!key) return reply.code(401).send(unauthenticated);
       return reply.code(201).send(await createQuote(deps, key, req.body));
     });
 
     app.get<{ Params: { id: string } }>("/quotes/:id", async (req, reply) => {
-      const q = await engine.quotes.get(req.params.id);
-      if (!q)
+      const key = apiKey(req.headers);
+      if (!key) return reply.code(401).send(unauthenticated);
+      const q = UUID.test(req.params.id) ? await engine.quotes.get(req.params.id) : undefined;
+      // A quote is visible only to the key that requested it.
+      if (!q || q.apiKeyHash !== hashKey(key))
         return reply.code(404).send({ error: "NOT_FOUND", message: "No quote with that id." });
       return present(q, engine.signer.address);
     });
@@ -107,13 +151,18 @@ export function buildPricing({
           });
         }
         const parsed = modelParams.safeParse(req.body?.params);
-        if (!parsed.success || !req.body?.reason || !req.body?.actor) {
+        const meta = changeMeta.safeParse(req.body);
+        if (!parsed.success || !meta.success) {
           return reply.code(400).send({
             error: "INVALID_REQUEST",
-            message: "Send params, actor and a reason for the change.",
+            message: "Send params within their bounds, an actor and a reason for the change.",
+            issues: [...(parsed.error?.issues ?? []), ...(meta.error?.issues ?? [])].map((i) => ({
+              path: i.path.join("."),
+              message: i.message,
+            })),
           });
         }
-        const version = await engine.params.set(parsed.data, req.body.actor, req.body.reason);
+        const version = await engine.params.set(parsed.data, meta.data.actor, meta.data.reason);
         return { version };
       },
     );

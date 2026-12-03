@@ -1,0 +1,32 @@
+{
+  "name": "@certa/hedging",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "chain:pause-and-settle": "tsx --env-file-if-exists=../../.env scripts/pause-and-settle.ts"
+  },
+  "dependencies": {
+    "@certa/adapters": "workspace:*",
+    "@certa/config": "workspace:*",
+    "@certa/db": "workspace:*",
+    "@certa/money": "workspace:*",
+    "@certa/types": "workspace:*",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@certa/contracts": "workspace:*",
+    "@certa/tsconfig": "workspace:*"
+  }
+}

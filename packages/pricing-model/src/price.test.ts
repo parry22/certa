@@ -32,9 +32,9 @@ function readExamples(): Row[] {
   return lines.map((l) => Object.fromEntries(l.split(",").map((v, i) => [cols[i]!, v])));
 }
 
-describe("the 20 hand-worked examples (examples/examples.csv)", () => {
+describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2 at the on-chain caps", () => {
   const rows = readExamples();
-  it("has 20 rows", () => expect(rows).toHaveLength(20));
+  it("has 22 rows", () => expect(rows).toHaveLength(22));
 
   for (const r of rows) {
     it(r.name!, () => {

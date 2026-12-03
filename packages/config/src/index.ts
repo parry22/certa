@@ -45,7 +45,7 @@ const configSchema = z.object({
   contracts: z.record(z.string(), address),
   fees: z.object({
     /** Certa fee in basis points (30 = 0.30%). */
-    defaultBps: z.number().int().min(0).max(1000),
+    defaultBps: z.number().int().min(0).max(100), // LockManager maxFeeBps
     /** Fee per customer tier, basis points; on-chain cap is 1% (100 bps). */
     tiers: z.record(z.string(), z.number().int().min(0).max(100)),
   }),
@@ -83,6 +83,48 @@ const configSchema = z.object({
     maxTenorSeconds: z.number().int().positive(),
     /** Quote requests per API key per minute. */
     quotesPerMinutePerKey: z.number().int().positive(),
+  }),
+  /** Hedger and margin manager (Phase 3; thresholds approved 2026-12-02, D3). */
+  hedging: z.object({
+    /** Trade when |target − hedge| on a pair is above this. */
+    rebalanceThresholdUsdcMinor: minor,
+    /** Largest single child order. */
+    maxChildOrderUsdcMinor: minor,
+    /** Limit price distance from the venue's mid, bps. */
+    slippageCapBps: z.number().int().positive().max(500),
+    /** Sweep every pair this often even without a lock event. */
+    sweepIntervalMs: z.number().int().positive(),
+    /** Venue margin as bps of hedge size: top up under floor, sweep over ceiling, to target. */
+    marginFloorBps: z.number().int().positive(),
+    marginTargetBps: z.number().int().positive(),
+    marginCeilingBps: z.number().int().positive(),
+    /** Working margin each venue keeps even when flat, so the next hedge can be placed. */
+    minVenueMarginUsdcMinor: minor,
+    /** Venue position snapshots for the ledger and reconciliation. */
+    snapshotIntervalMs: z.number().int().positive(),
+  }),
+  /** Risk monitor rules (Phase 3). Hard values are the brief's; soft ones are early warnings. */
+  riskMonitor: z.object({
+    intervalMs: z.number().int().positive(),
+    unhedgedSoftUsdcMinor: minor,
+    unhedgedSoftForMs: z.number().int().min(0),
+    unhedgedHardUsdcMinor: minor,
+    unhedgedHardForMs: z.number().int().min(0),
+    marginSoftBps: z.number().int().positive(),
+    marginHardBps: z.number().int().positive(),
+    venueDownSoftForMs: z.number().int().min(0),
+    venueDownHardForMs: z.number().int().min(0),
+    poolUtilisationSoftBps: z.number().int().min(0).max(10_000),
+    dailyLossSoftBps: z.number().int().positive(),
+    dailyLossHardBps: z.number().int().positive(),
+    marketMoveSoftBps: z.number().int().positive(),
+    marketMoveWindowMs: z.number().int().positive(),
+    /** Soft breach: multiply k by this (D4) until the cool-down passes with none open. */
+    bufferMultiplier: decimalString,
+    bufferCoolDownMs: z.number().int().min(0),
+    /** Soft alert: pool hedge money out exceeds the funded venues' equity by more than this. */
+    unbookedLossSoftUsdcMinor: minor,
+    unbookedLossForMs: z.number().int().min(0),
   }),
   adapters: z.record(z.enum(ADAPTERS), z.enum(["mock", "real"])),
   databaseUrl: z.string().min(1),
@@ -154,6 +196,38 @@ const DEFAULTS = {
     minTenorSeconds: 3600, // intraday and weekend locks (decision 2026-12-02)
     maxTenorSeconds: 365 * 24 * 3600,
     quotesPerMinutePerKey: 30,
+  },
+  hedging: {
+    rebalanceThresholdUsdcMinor: (5_000n * USDC_6).toString(), // $5K (brief)
+    maxChildOrderUsdcMinor: (250_000n * USDC_6).toString(),
+    slippageCapBps: 15,
+    sweepIntervalMs: 10_000,
+    marginFloorBps: 2_500, // 25% (brief)
+    marginTargetBps: 3_250,
+    marginCeilingBps: 4_000, // 40% (brief)
+    minVenueMarginUsdcMinor: (100_000n * USDC_6).toString(), // covers $1M of hedge at 10% initial margin
+    snapshotIntervalMs: 60_000,
+  },
+  riskMonitor: {
+    intervalMs: 10_000, // brief: every 10 seconds
+    unhedgedSoftUsdcMinor: (10_000n * USDC_6).toString(),
+    unhedgedSoftForMs: 30_000,
+    unhedgedHardUsdcMinor: (25_000n * USDC_6).toString(), // brief: $25K for 2 minutes
+    unhedgedHardForMs: 120_000,
+    marginSoftBps: 2_000,
+    marginHardBps: 1_500, // brief: under 15%
+    venueDownSoftForMs: 10_000,
+    venueDownHardForMs: 60_000, // brief: 60 seconds
+    poolUtilisationSoftBps: 5_000,
+    dailyLossSoftBps: 50,
+    dailyLossHardBps: 100, // brief: 1% of the pool
+    marketMoveSoftBps: 200,
+    marketMoveWindowMs: 300_000,
+    bufferMultiplier: "2", // D4: k × 2
+    bufferCoolDownMs: 900_000, // D4: 15 minutes
+    // Unrealised swings settle within the hour; a shortfall that lasts is a loss to book.
+    unbookedLossSoftUsdcMinor: (1_000n * USDC_6).toString(),
+    unbookedLossForMs: 3_600_000,
   },
   adapters: Object.fromEntries(ADAPTERS.map((a) => [a, "mock"])) as Record<
     AdapterName,

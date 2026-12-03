@@ -235,15 +235,28 @@ contract LockManagerTest is Base {
     function test_createLock_revertsWhenReserveRoundsToZero() public {
         // 9 minor units at a 10% reserve gives a zero reserve, which could never be
         // released: such a lock could never settle, cancel or default.
+        // v1.2: with the default 10% deposit cap a 9-unit lock already fails the deposit
+        // check (minimum rounds up to 1, cap rounds down to 0), so widen the cap to reach
+        // the reserve check.
+        LockManager.Params memory p = defaultParams();
+        p.maxDepositBps = 10_000;
+        vm.prank(admin);
+        lm.setParams(p);
         Quote memory q = _quote(alice, Side.SELL_BASE, 9, 30 days);
-        bytes memory sig = _sign(q);
+        bytes memory dustSig = _sign(q);
+        q.deposit = 0;
+        bytes memory zeroSig = _sign(q);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(LockManager.DepositOutOfBounds.selector, 0, 1, 9));
+        lm.createLock(q, zeroSig);
+        q.deposit = 1;
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(LockManager.ReserveTooSmall.selector, 9));
-        lm.createLock(q, sig);
+        lm.createLock(q, dustSig);
 
         // 10 minor units reserves 1 and works.
         q = _quote(alice, Side.SELL_BASE, 10, 30 days);
-        sig = _sign(q);
+        bytes memory sig = _sign(q);
         vm.prank(alice);
         uint256 id = lm.createLock(q, sig);
         assertEq(_lock(id).reserve, 1);
@@ -490,5 +503,33 @@ contract LockManagerTest is Base {
         bytes memory sig = _signCancel(c);
         vm.prank(_lock(id).customer);
         lm.cancelLock(id, c, sig);
+    }
+
+    // ---------------------------------------------------------------- v1.2 review fix 2
+
+    /// @dev The minimum deposit rounds up, so even a dust lock carries a deposit.
+    function test_createLock_dustLockNeedsADeposit() public {
+        // 19 minor units: reserve 1 (10%), minimum deposit 5% = 0.95, rounded up to 1.
+        Quote memory q = _quote(alice, Side.SELL_BASE, 19, 30 days);
+        assertEq(q.deposit, 1);
+        q.deposit = 0;
+        bytes memory sig = _sign(q);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(LockManager.DepositOutOfBounds.selector, 0, 1, 1));
+        lm.createLock(q, sig);
+
+        q.deposit = 1;
+        uint256 id = _create(q);
+        assertEq(_lock(id).deposit, 1);
+    }
+
+    function testFuzz_createLock_minimumDepositIsNeverZero(uint256 notional) public {
+        notional = bound(notional, 10, 50_000 * USDC);
+        Quote memory q = _quote(alice, Side.SELL_BASE, notional, 30 days);
+        q.deposit -= 1; // one unit under the rounded-up minimum
+        bytes memory sig = _sign(q);
+        vm.prank(alice);
+        vm.expectPartialRevert(LockManager.DepositOutOfBounds.selector);
+        lm.createLock(q, sig);
     }
 }

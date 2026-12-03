@@ -90,7 +90,9 @@ contract FeeRouter is IFeeRouter, AccessControl, PullPayer {
             toPartner = (toProtocol * p.shareBps) / BPS;
             toProtocol -= toPartner;
         }
-        if (toPool != 0) usdc.safeTransfer(pool, toPool);
+        // v1.2: owed instead of reverting if USDC ever blocked the pool, so createLock keeps
+        // working; the pool collects it with `collectDeferred`.
+        _pay(usdc, pool, toPool);
         _pay(usdc, treasury, toProtocol);
         _pay(usdc, p.payout, toPartner);
         emit FeeDistributed(lockId, partnerId, fee, toPool, toProtocol, toPartner);

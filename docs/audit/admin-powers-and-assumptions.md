@@ -1,7 +1,8 @@
 # Certa contracts: admin powers and assumptions
 
 Written for the smart contract audit (Phase 11). Covers every contract in `contracts/src` as
-of v1.1 (2026-12-02: partner markup, intraday and weekend locks). Every power below is
+of v1.2 (2026-12-02: HedgeVault and the four review fixes; v1.1 added partner markup and
+intraday and weekend locks). Every power below is
 enforced on-chain by OpenZeppelin `AccessControl`.
 
 ## Roles
@@ -16,10 +17,17 @@ enforced on-chain by OpenZeppelin `AccessControl`.
 | `COMPLIANCE`                 | Deployer EOA            | Backend compliance service    | Maintains the KYB allowlist                                                         |
 | `TREASURY`                   | Deployer EOA            | Treasury multisig             | Withdraws surplus settlement float                                                  |
 | `FEEDER` (PushedPriceFeed)   | Deployer EOA            | Keeper relaying StableFX      | Pushes prices into a PushedPriceFeed                                                |
-| `OPERATOR`                   | LockManager, Settlement | Same                          | Contract-to-contract calls only; never an EOA                                       |
+| `HEDGER` (HedgeVault)        | Deployer EOA            | Hedger service key            | Sends pool USDC to allowlisted venues as hedge margin, within the vault's caps      |
+| `OPERATOR`                   | LockManager, Settlement | Same                          | Meant for contract-to-contract calls only; see the ADMIN note below the wiring      |
 
 `OPERATOR` wiring: LockManager holds it on CertaPool, RiskManager, CollateralEscrow and
 FeeRouter. Settlement holds it on CollateralEscrow and LockManager.
+
+**ADMIN can grant OPERATOR to any address, an EOA included** (it is the role admin of every
+role). An address holding OPERATOR on CollateralEscrow can release any lock's deposit to any
+address (`release`); on LockManager it can close any active lock as Settled or Defaulted with
+no payout (`close`); on CertaPool it can release reserves. This is the strongest ADMIN power:
+it is bounded only by who holds ADMIN (a Safe on mainnet, decision 8).
 
 ## Admin powers, by contract
 
@@ -92,25 +100,54 @@ cover 1-hour and 72-hour locks through settle, cancel and default.
 
 ### Settlement
 
-| Function         | Role               | Power                         | Bound                                                                                                                            |
-| ---------------- | ------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `settle`         | Customer or KEEPER | Settle a matured lock         | Takes exactly `deliverAmount`; pays exactly `receiveAmount`, now or (float short) as an amount owed to the receiver              |
-| `settleDefault`  | KEEPER             | Seize the deposit to the pool | Only after maturity + the lock's grace; never once the customer has settled                                                      |
-| `withdrawFloat`  | TREASURY           | Withdraw any float not owed   | **Can withdraw float needed for upcoming maturities.** Those payouts then become owed (not reverted) until the float is refilled |
-| `setGracePeriod` | ADMIN              | Default grace                 | 0 < grace ≤ 30 days. Lowering it never shortens an existing lock's grace; raising it applies to existing locks                   |
+| Function         | Role               | Power                         | Bound                                                                                                                                                               |
+| ---------------- | ------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `settle`         | Customer or KEEPER | Settle a matured lock         | Takes exactly `deliverAmount`; pays exactly `receiveAmount`, now or (float short) as an amount owed to the receiver                                                 |
+| `settleDefault`  | KEEPER             | Seize the deposit to the pool | Only after maturity + the lock's grace; never once the customer has settled                                                                                         |
+| `withdrawFloat`  | TREASURY           | Withdraw any float not owed   | **Can withdraw float needed for upcoming maturities.** Those payouts then become owed (not reverted) until the float is refilled                                    |
+| `setGracePeriod` | ADMIN              | Default grace                 | 0 < grace ≤ 30 days. A lock's grace is never below the grace in force when it was created; a raise applies to existing locks, and a later lower can undo that raise |
 
 ### CertaPool
 
-| Function                     | Role     | Power                                      | Bound                                                                       |
-| ---------------------------- | -------- | ------------------------------------------ | --------------------------------------------------------------------------- |
-| `reserve` / `releaseReserve` | OPERATOR | Earmark capital per lock                   | Reserve ≤ total assets; one reserve per lock                                |
-| `setWithdrawalNotice`        | ADMIN    | Withdrawal notice                          | ≤ 90 days. Applies to new requests only                                     |
-| `setRiskManager`             | ADMIN    | Where claims read the utilisation cap from | Unset: claims are limited only by free assets. Wrong address: claims revert |
+| Function                                               | Role            | Power                                               | Bound                                                                              |
+| ------------------------------------------------------ | --------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `reserve` / `releaseReserve`                           | OPERATOR        | Earmark capital per lock                            | Reserve ≤ total assets; one reserve per lock                                       |
+| `setWithdrawalNotice`                                  | ADMIN           | Withdrawal notice                                   | ≤ 90 days. Applies to new requests only                                            |
+| `setRiskManager`                                       | ADMIN           | Where claims read the utilisation cap from          | Unset: claims are limited only by free assets. Wrong address: claims revert        |
+| `setHedgeVault` (v1.2)                                 | ADMIN           | Which contract may send hedge margin out            | Only while nothing is outstanding. `address(0)` switches draws off                 |
+| `sendToHedge`, `hedgeReturned`, `writeOffHedge` (v1.2) | HedgeVault only | Move margin out, book it back, book a realised loss | Out: only USDC held and not reserved (`liquidFreeAssets`). Write-off ≤ outstanding |
 
-The pool has no function that lets any role take investor assets. Assets leave only through
-`claim` (to the requester's chosen receiver, after notice, never above the utilisation cap,
-at the lower of the value at request and at claim). `collectDeferred` can only move USDC
-into the pool.
+No role can take investor assets for itself. Assets leave only through `claim` (to the
+requester's chosen receiver, after notice, never above the utilisation cap, at the lower of
+the value at request and at claim) and, from v1.2, as hedge margin through HedgeVault (only
+to an ADMIN-allowlisted venue, within its caps). `collectDeferred` can only move USDC into
+the pool. Hedge margin still counts in `totalAssets` (`hedgeOutstanding`) until it comes back
+or ADMIN books it as a loss; claims can only take USDC held in the pool and not reserved.
+
+v1.2: cancelling a withdrawal request returns only the shares worth its value at request
+time when the price rose while it was queued; the rest are burned for the LPs who stayed.
+
+### HedgeVault (v1.2)
+
+| Function                      | Role                   | Power                                          | Bound                                                                                                                                                     |
+| ----------------------------- | ---------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `draw`                        | HEDGER                 | Send pool USDC to a venue as margin            | Allowlisted venue only; outstanding ≤ `maxOutstandingBps` of pool assets (20%); gross draws per UTC day ≤ `dailyDrawBps` (5%); not while draws are paused |
+| `repay`                       | Anyone                 | Return margin (and profit) to the pool         | Pulls the caller's USDC straight into the pool; above what is outstanding counts as profit                                                                |
+| `recordLoss`                  | ADMIN                  | Book a realised hedge loss (share price falls) | ≤ outstanding                                                                                                                                             |
+| `setVenue`                    | ADMIN                  | Allowlist a venue deposit address              | ≠ 0                                                                                                                                                       |
+| `setCaps`                     | ADMIN                  | Total and daily caps                           | Total ≤ 50% (`MAX_OUTSTANDING_LIMIT_BPS`); 0 < daily ≤ total                                                                                              |
+| `pauseDraws` / `unpauseDraws` | PAUSER or RISK / ADMIN | Stop or restart draws                          | Repaying always works. RiskManager's new-locks pause does not stop draws (margin top-ups during a breach)                                                 |
+
+A compromised HEDGER key can move at most the daily cap per day, and only to venue accounts
+ADMIN allowlisted (accounts the protocol controls). ADMIN can raise the caps to 50% and
+allowlist any address, so a compromised ADMIN could send up to half the pool out over a few
+days; this is bounded only by who holds ADMIN (a Safe on mainnet). A loss is never booked
+automatically: until ADMIN calls `recordLoss`, money lost at a venue still counts as pool
+assets, so the share price can be too high in the meantime (see assumptions).
+
+ADMIN can, however, **freeze every claim**: `RiskManager.setLimits` with a utilisation cap
+near zero makes claims revert `UtilisationCapReached`, and `setRiskManager` pointing at a
+contract that reports a zero cap does the same. Nothing time-limits such a freeze.
 
 ### CollateralEscrow
 
@@ -128,10 +165,10 @@ into the pool.
 
 ### OracleAdapter and PushedPriceFeed
 
-| Function        | Role   | Power                                                                    |
-| --------------- | ------ | ------------------------------------------------------------------------ |
-| `setPairOracle` | ADMIN  | Choose the two sources, inversion, staleness and max disagreement (≤ 5%) |
-| `push`          | FEEDER | Set a pushed price (must be positive)                                    |
+| Function        | Role   | Power                                                                                                               |
+| --------------- | ------ | ------------------------------------------------------------------------------------------------------------------- |
+| `setPairOracle` | ADMIN  | Choose the two sources, inversion, staleness and max disagreement (≤ 5%). v1.2: the event carries both full sources |
+| `push`          | FEEDER | Set a pushed price (must be positive)                                                                               |
 
 ### FeeRouter
 
@@ -143,9 +180,12 @@ into the pool.
 | `distribute`      | OPERATOR (LockManager) | Split a funded fee; pay a funded markup to the partner  | `fee + markup` must be held and not owed; a non-zero markup needs an active partner (`InactivePartner`), checked again here |
 | `isActivePartner` | View                   | Whether a partner can receive a markup now              | Used by LockManager when it checks a quote                                                                                  |
 
-FeeRouter never keeps USDC: every fee and markup is paid out in the same call, and the only
-USDC it holds is what it owes to recipients whose transfer failed (an invariant test checks
-`balance == totalClaimable`).
+FeeRouter never keeps USDC of its own: every fee and markup is paid out in the same call, and
+the only USDC it holds is what it owes to recipients whose transfer failed (an invariant test
+checks `balance == totalClaimable` under the protocol's own calls). USDC that anyone sends
+straight to FeeRouter or CollateralEscrow is stuck: neither has a sweep function. v1.2: the
+pool's fee share uses the pull path too, so if USDC ever blocked the pool address `createLock`
+keeps working and the pool collects its share later with `collectDeferred`.
 
 ## Not upgradeable
 
@@ -168,7 +208,12 @@ change contract code.
    exact payout, paid at settlement or owed to the receiver until the float is refilled; they
    do not guarantee the float is full. A customer who delivers can never be defaulted.
 6. **The pool is the economic counterparty for losses on-chain.** Cancellation costs and
-   seized deposits go to the pool. Hedge P&L and venue margin are off-chain (Phase 3).
+   seized deposits go to the pool. Hedge margin is pool money too (v1.2): HEDGER draws it
+   through `HedgeVault` to ADMIN-allowlisted venue addresses, at most 20% of pool assets out
+   and 5% drawn per UTC day. While out it counts at cost in `totalAssets`; a venue loss lowers
+   the share price only when ADMIN books it with `recordLoss`, so until then the share price
+   can be overstated. The risk monitor alerts when vault-funded venue equity stays more than
+   $1,000 under what is out for an hour (rule `unbooked_hedge_loss`).
 7. **Early cancellation cost is never negative.** A customer exiting early at a favourable
    rate gets at most their deposit back.
 8. **Fees and partner markups are paid up front and not refunded** on cancel or default.
@@ -184,7 +229,10 @@ change contract code.
     one key. No EUR/USD feed from Chainlink, Pyth (Core) or RedStone was confirmed on Arc
     testnet on 2026-12-01. **An independent on-chain source is required before mainnet.**
 13. **Pool share price.** A claim pays the lower of the shares' value at request and at claim:
-    queued shares bear losses but earn nothing. A 6-decimal virtual share offset defends the
+    queued shares bear losses and a claim earns nothing while queued. A cancelled request
+    keeps no gain either (fixed in v1.2): if the shares rose while queued, the cancel returns
+    only enough of them to be worth the value at request and burns the rest for the LPs who
+    stayed; if they fell, every share comes back. A 6-decimal virtual share offset defends the
     first deposit against inflation attacks. Mature requests are not served in order; any can
     claim, up to the utilisation cap.
 14. **Arc-specific.** Arc rejects transactions from protocol-blocked sender addresses. Contracts
@@ -201,6 +249,11 @@ change contract code.
 
 ## Known limitations to resolve before mainnet
 
+- HedgeVault losses are booked by hand (`recordLoss`). Until then a venue loss is still in the
+  share price, so LPs who claim in that window are paid slightly too much. The hedging engine
+  marks venue equity daily; an alert should page ADMIN to book a realised loss the same day.
+- No venue is allowlisted on HedgeVault yet; testnet margin comes from a TREASURY-funded
+  wallet (decision D2) until a real venue adapter is approved.
 - Independent EUR/USD oracle on Arc (assumption 12).
 - ADMIN to a Safe; roles split across separate keys; PRICER key in HSM or MPC custody.
 - Pool depositor eligibility (KYC/KYB allowlist) is not enforced on-chain yet (Phase 8).

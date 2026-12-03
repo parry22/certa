@@ -4,6 +4,7 @@ import { loadConfig } from "@certa/config";
 import { MockVenue, SimClock, createAdapters } from "@certa/adapters";
 import { parseMoney } from "@certa/money";
 import { buildPricing } from "./app.js";
+import { hashKey } from "./engine.js";
 import { MemoryRateLimiter } from "./limits.js";
 import { MemoryRiskReader } from "./risk.js";
 import { createSigner } from "./signer.js";
@@ -17,7 +18,14 @@ const LOCK_MANAGER = "0xC02E072328C2469Dee00E07AF5585E76322bd2b4" as Address;
 const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const CUSTOMER = "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E";
 
-function setup(opts: { scenario?: string[]; depth?: string; perMinute?: number } = {}) {
+function setup(
+  opts: {
+    scenario?: string[];
+    depth?: string;
+    perMinute?: number;
+    keys?: ReadonlySet<string> | "any";
+  } = {},
+) {
   const clock = new SimClock(new Date("2026-12-02T12:00:00Z"));
   const { priceFeeds, scenario } = createAdapters(config, { clock, scenario: opts.scenario ?? [] });
   const venue = new MockVenue(scenario, priceFeeds[0]!, {
@@ -32,6 +40,7 @@ function setup(opts: { scenario?: string[]; depth?: string; perMinute?: number }
     priceFeeds,
     clock,
     adminToken: "admin-token-123",
+    apiKeyHashes: opts.keys ?? "any",
     engine: {
       venue,
       risk,
@@ -43,7 +52,9 @@ function setup(opts: { scenario?: string[]; depth?: string; perMinute?: number }
   });
   const post = (body: object, key = "test-key-0001") =>
     app.inject({ method: "POST", url: "/quotes", headers: { "x-api-key": key }, payload: body });
-  return { app, clock, risk, params, quotes, signer, post };
+  const get = (id: string, key = "test-key-0001") =>
+    app.inject({ method: "GET", url: `/quotes/${id}`, headers: { "x-api-key": key } });
+  return { app, clock, risk, params, quotes, signer, post, get, priceFeeds, scenario };
 }
 
 const body = {
@@ -56,12 +67,13 @@ const body = {
 
 describe("POST /quotes", () => {
   it("returns a 30-second quote signed by the PRICER key, every component stored", async () => {
-    const { post, signer, quotes, app } = setup();
+    const { post, get, signer, quotes } = setup();
     const res = await post(body);
     expect(res.statusCode).toBe(201);
     const q = res.json();
     expect(q.expiry - Math.floor(new Date("2026-12-02T12:00:00Z").getTime() / 1000)).toBe(30);
-    expect(q.maturity - q.expiry).toBe(30 * 86400 - 30);
+    // The tenor counts from the quote's expiry, the latest moment the lock can be created.
+    expect(q.maturity - q.expiry).toBe(30 * 86400);
     expect(BigInt(q.receiveAmount)).toBeLessThan(10_000_000_000n);
     expect(q.fee).toEqual({ amount: "30000000", bps: 30 });
     expect(q.deposit).toBe("500000000");
@@ -94,9 +106,22 @@ describe("POST /quotes", () => {
     });
     expect(recovered).toBe(signer.address);
     expect(quotes.quotes.size).toBe(1);
-    const again = await app.inject({ method: "GET", url: `/quotes/${q.quoteId}` });
+    const again = await get(q.quoteId);
     expect(again.json().eip712.signature).toBe(q.eip712.signature);
-    expect((await app.inject({ method: "GET", url: "/quotes/nope" })).statusCode).toBe(404);
+    expect((await get("nope")).statusCode).toBe(404);
+    // Only the key that asked for a quote can read it back.
+    expect((await get(q.quoteId, "another-key-02")).statusCode).toBe(404);
+  });
+
+  it("charges the venue's funding on the hedge only when the hedge pays it", async () => {
+    // The mock venue's funding is -1.5%/year: shorts pay longs. A sell_base lock is hedged
+    // short USDC, so it pays; a buy_base hedge is long and receives, which is not passed on.
+    const { post } = setup();
+    const sell = (await post(body)).json();
+    // 150 bps × (30 days + the 30-second quote window) / 365 days, rounded up
+    expect(sell.components.fundingBps).toBe("12.32891");
+    const buy = (await post({ ...body, side: "buy_base" })).json();
+    expect(buy.components.fundingBps).toBe("0");
   });
 
   it("prices weekend and intraday locks and an exact maturity date", async () => {
@@ -106,6 +131,36 @@ describe("POST /quotes", () => {
     const at = Math.floor(new Date("2027-01-15T00:00:00Z").getTime() / 1000);
     const res = await post({ ...body, tenorSeconds: undefined, maturity: at });
     expect(res.json().maturity).toBe(at);
+  });
+
+  it("never signs a tenor LockManager would reject when the lock is created at expiry", async () => {
+    const { post } = setup();
+    const now = Math.floor(new Date("2026-12-02T12:00:00Z").getTime() / 1000);
+    // One hour after the quote's expiry is the shortest lock.
+    const hour = (await post({ ...body, tenorSeconds: 3600 })).json();
+    expect(hour.maturity - hour.expiry).toBe(3600);
+    // An exact maturity one hour from now would be under an hour at expiry.
+    const short = await post({ ...body, tenorSeconds: undefined, maturity: now + 3600 });
+    expect(short.json().error).toBe("TENOR_OUT_OF_RANGE");
+    // 365 days is capped so the tenor is never above the maximum, even if created at once.
+    const year = (await post({ ...body, tenorSeconds: 365 * 86400 })).json();
+    expect(year.maturity - now).toBe(365 * 86400);
+  });
+
+  it("refuses an amount too small for the pool to reserve", async () => {
+    const { post } = setup();
+    const res = await post({ ...body, usdcNotional: "9" });
+    expect(res.json()).toMatchObject({ error: "INVALID_REQUEST" });
+    expect((await post({ ...body, usdcNotional: "10" })).statusCode).toBe(201);
+  });
+
+  it("keeps a 5% markup within LockManager's floor cap", async () => {
+    const { post } = setup();
+    const partnerId = `0x${"ab".repeat(32)}`;
+    const q = (
+      await post({ ...body, usdcNotional: "1234567891", partnerId, spreadPercent: "5" })
+    ).json();
+    expect(BigInt(q.partnerMarkup)).toBe((1_234_567_891n * 500n) / 10_000n);
   });
 
   it("adds a partner markup to the upfront amount without touching the rate", async () => {
@@ -178,6 +233,24 @@ describe("POST /quotes", () => {
     const res = await app.inject({ method: "POST", url: "/quotes", payload: body });
     expect(res.statusCode).toBe(401);
   });
+
+  it("accepts only listed API keys outside local runs", async () => {
+    const { post } = setup({ keys: new Set([hashKey("listed-key-0001")]) });
+    expect((await post(body, "listed-key-0001")).statusCode).toBe(201);
+    const unknown = await post(body, "random-key-9999");
+    expect(unknown.statusCode).toBe(401);
+    // No keys configured: closed, not open.
+    const closed = setup({ keys: new Set() });
+    expect((await closed.post(body, "listed-key-0001")).statusCode).toBe(401);
+  });
+
+  it("needs two price sources", async () => {
+    const one = setup();
+    one.priceFeeds.splice(1);
+    const res = await one.post(body);
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error).toBe("STALE_PRICE");
+  });
 });
 
 describe("pricing parameters", () => {
@@ -210,6 +283,18 @@ describe("pricing parameters", () => {
       payload: { params: { ...next, feeTiers: { standard: 500 } }, actor: "a", reason: "b" },
     });
     expect(bad.statusCode).toBe(400);
+    const put = (p: object) =>
+      app.inject({
+        method: "PUT",
+        url: "/params",
+        headers: { authorization: "Bearer admin-token-123" },
+        payload: { params: p, actor: "a", reason: "b" },
+      });
+    // Typos that would break every quote are refused.
+    expect((await put({ ...next, model: { ...next.model, rateBase: "4.03" } })).statusCode).toBe(
+      400,
+    );
+    expect((await put({ ...next, feeTiers: { partner: 20 } })).statusCode).toBe(400);
   });
 });
 

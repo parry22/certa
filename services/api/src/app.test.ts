@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "@certa/config";
 import { createAdapters, type FxVenue } from "@certa/adapters";
+import { MemoryReconciliationStore, MemoryRiskEventStore } from "@certa/hedging";
 import { buildApi } from "./app.js";
 
 const env = { DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x" };
@@ -64,5 +65,127 @@ describe("GET /health", { timeout: 15_000 }, () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().adapters.fxVenue).toBe("real");
+  });
+});
+
+describe("admin: reconciliation review", { timeout: 15_000 }, () => {
+  const TOKEN = "t".repeat(40);
+  const auth = { authorization: `Bearer ${TOKEN}` };
+  const AT = new Date("2026-12-03T09:00:00.000Z");
+
+  async function setup(adminToken: string | null = TOKEN) {
+    const events = new MemoryRiskEventStore();
+    const reviews = new MemoryReconciliationStore(events);
+    const event = await events.open({
+      rule: "reconciliation",
+      subject: "run-1",
+      severity: "hard",
+      value: "1 mismatch",
+      threshold: "none",
+      action: "pause, page; review required",
+      openedAt: AT,
+      details: {},
+    });
+    await reviews.save({
+      id: "run-1",
+      startedAt: AT,
+      finishedAt: AT,
+      ok: false,
+      checked: { locks: 1, pairs: 1, venues: 2 },
+      mismatches: [
+        { kind: "pool_reserve", subject: "CertaPool", field: "x", expected: "1", actual: "2" },
+      ],
+      riskEventId: event.id,
+    });
+    await reviews.save({
+      id: "run-ok",
+      startedAt: AT,
+      finishedAt: AT,
+      ok: true,
+      checked: { locks: 1, pairs: 1, venues: 2 },
+      mismatches: [],
+      riskEventId: null,
+    });
+    const app = buildApi({
+      config,
+      adapters: createAdapters(config),
+      checks: up,
+      reviews,
+      ...(adminToken === null ? {} : { adminToken }),
+      now: () => AT,
+    });
+    return { app, reviews, events };
+  }
+
+  it("refuses without the admin token, or when none is configured", async () => {
+    const { app } = await setup();
+    const none = await app.inject({ method: "GET", url: "/admin/reconciliation/unreviewed" });
+    expect(none.statusCode).toBe(401);
+    const wrong = await app.inject({
+      method: "GET",
+      url: "/admin/reconciliation/unreviewed",
+      headers: { authorization: "Bearer nope" },
+    });
+    expect(wrong.statusCode).toBe(401);
+
+    const off = (await setup(null)).app;
+    const res = await off.inject({
+      method: "GET",
+      url: "/admin/reconciliation/unreviewed",
+      headers: auth,
+    });
+    expect(res.statusCode).toBe(503);
+  });
+
+  it("lists runs that need review", async () => {
+    const { app } = await setup();
+    const res = await app.inject({
+      method: "GET",
+      url: "/admin/reconciliation/unreviewed",
+      headers: auth,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().runs.map((r: { id: string }) => r.id)).toEqual(["run-1"]);
+  });
+
+  it("reviews a run: closes its risk event, writes the audit log, leaves the pause to ADMIN", async () => {
+    const { app, reviews, events } = await setup();
+    const res = await app.inject({
+      method: "POST",
+      url: "/admin/reconciliation/run-1/review",
+      headers: auth,
+      payload: { actor: "ops@certa", reason: "Indexer was behind; rerun clean." },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      run: { id: "run-1", reviewedBy: "ops@certa", reviewedAt: AT.toISOString() },
+      note: expect.stringContaining("unpause"),
+    });
+    expect(await events.openEvents()).toEqual([]);
+    expect(reviews.audit).toEqual([
+      expect.objectContaining({ actor: "ops@certa", action: "reconciliation.review" }),
+    ]);
+
+    const again = await app.inject({
+      method: "POST",
+      url: "/admin/reconciliation/run-1/review",
+      headers: auth,
+      payload: { actor: "ops@certa", reason: "Indexer was behind; rerun clean." },
+    });
+    expect(again.statusCode).toBe(409);
+  });
+
+  it("validates the body and the run", async () => {
+    const { app } = await setup();
+    const post = (url: string, payload: object) =>
+      app.inject({ method: "POST", url, headers: auth, payload });
+    expect((await post("/admin/reconciliation/run-1/review", { actor: "a" })).statusCode).toBe(400);
+    expect(
+      (await post("/admin/reconciliation/run-1/review", { actor: "a", reason: "short" }))
+        .statusCode,
+    ).toBe(400);
+    const body = { actor: "ops@certa", reason: "A reason long enough." };
+    expect((await post("/admin/reconciliation/nope/review", body)).statusCode).toBe(404);
+    expect((await post("/admin/reconciliation/run-ok/review", body)).statusCode).toBe(409);
   });
 });

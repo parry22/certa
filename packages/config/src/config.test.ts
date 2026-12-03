@@ -66,8 +66,10 @@ describe("loadConfig", () => {
   it("loads deployed contract addresses for the environment's chain", () => {
     const c = loadConfig({ ...base, CERTA_ENV: "sandbox" });
     expect(c.contracts.Hello).toBe("0x1e27507B4a0CB0C1b39938f7bF2bb244BdFD5ABC");
-    expect(c.contracts.LockManager).toBe("0x5Cd8B56936DDeD580ecE2294b49981FE23757eCA");
-    expect(c.contracts.Settlement).toBe("0x145d6e23a81bc6dB2540a1bB1509245364c39adc");
+    // v1.2 testnet deploy (2026-12-02).
+    expect(c.contracts.LockManager).toBe("0x617F906e5Cbf1481af3Ac1c295672dB3e5E28FeD");
+    expect(c.contracts.Settlement).toBe("0xE549BB68c122789c2951feD2c55AECAD8cFeeED4");
+    expect(c.contracts.HedgeVault).toBe("0x636c008F47aed46550A4B2183ae33411c423371B");
     expect(loadConfig(base, { localDeploymentsFile: null }).contracts).toEqual({});
   });
 

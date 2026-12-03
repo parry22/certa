@@ -252,7 +252,10 @@ export async function startWorker(opts: WorkerOptions) {
     }),
   );
 
+  // Services add their own resources (timers, DB, queues) with onClose; those close first.
+  const cleanups: Array<() => Promise<void> | void> = [];
   onShutdown(log, async () => {
+    for (const fn of cleanups.reverse()) await fn();
     await Promise.all([closeServer(health), worker.close()]);
     healthRedis.disconnect();
   });
@@ -262,5 +265,8 @@ export async function startWorker(opts: WorkerOptions) {
     { queue: opts.name, health: `http://127.0.0.1:${opts.healthPort}/health` },
     "worker ready",
   );
-  return { config, log, worker, healthRedis, health };
+  const onClose = (fn: () => Promise<void> | void) => {
+    cleanups.push(fn);
+  };
+  return { config, log, worker, healthRedis, health, onClose };
 }

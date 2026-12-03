@@ -253,4 +253,55 @@ contract CertaPoolTest is Base {
         assertEq(pool.totalAssets() - before, 500 * USDC);
         assertEq(escrow.claimable(address(usdc), address(pool)), 0);
     }
+
+    // ---------------------------------------------------------------- v1.2 review fix 1
+
+    /// @dev A cancelled request gets back only the shares worth its value at request; gains
+    ///      earned while queued go to the LPs who stayed.
+    function test_cancelWithdrawal_afterGain_returnsValueAtRequest_burnsTheRest() public {
+        address lp2 = makeAddr("lp2");
+        _mintAndApprove(lp2, address(pool), 1_000_000 * USDC, 0);
+        vm.startPrank(lp2);
+        uint256 shares = pool.deposit(1_000_000 * USDC, lp2);
+        uint256 rid = pool.requestRedeem(shares, lp2);
+        vm.stopPrank();
+        (,,, uint256 atRequest,,) = pool.requests(rid);
+
+        // A fee arrives while the request is queued.
+        uint256 lpValueBefore = pool.previewRedeem(pool.balanceOf(lp));
+        usdc.mint(address(pool), 20_000 * USDC);
+        uint256 supplyBefore = pool.totalSupply();
+
+        vm.expectEmit(address(pool));
+        emit CertaPool.WithdrawalCancelled(rid);
+        vm.prank(lp2);
+        pool.cancelWithdrawal(rid);
+
+        uint256 back = pool.balanceOf(lp2);
+        assertLt(back, shares);
+        assertEq(pool.queuedShares(), 0);
+        assertEq(pool.balanceOf(address(pool)), 0);
+        assertEq(pool.totalSupply(), supplyBefore - (shares - back));
+        // lp2 keeps what the shares were worth when queued (to within one minor unit)...
+        assertApproxEqAbs(pool.previewRedeem(back), atRequest, 1);
+        // ...and the staying LP gets the whole fee.
+        assertApproxEqAbs(pool.previewRedeem(pool.balanceOf(lp)) - lpValueBefore, 20_000 * USDC, 2);
+    }
+
+    function test_cancelWithdrawal_afterLoss_returnsAllShares() public {
+        uint256 shares = pool.balanceOf(lp) / 2;
+        vm.prank(lp);
+        uint256 rid = pool.requestRedeem(shares, lp);
+        // A hedge loss lowers the share price while the request is queued.
+        vm.prank(hedger);
+        vault.draw(venueA, 10_000 * USDC);
+        vm.prank(admin);
+        vault.recordLoss(10_000 * USDC, "loss");
+
+        uint256 supplyBefore = pool.totalSupply();
+        vm.prank(lp);
+        pool.cancelWithdrawal(rid);
+        assertEq(pool.balanceOf(lp), shares * 2);
+        assertEq(pool.totalSupply(), supplyBefore);
+    }
 }

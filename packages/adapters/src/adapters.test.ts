@@ -4,8 +4,12 @@ import { formatRate, parseMoney, parseRate } from "@certa/money";
 import {
   AdapterNotConfiguredError,
   AdapterUnavailableError,
+  MOCK_BASE_RATES,
   MockKyb,
+  MockPriceFeed,
+  MockVenue,
   MockYieldSource,
+  Scenario,
   SimClock,
   adapterKind,
   createAdapters,
@@ -155,7 +159,7 @@ describe("mock venue", () => {
 
   it("fills orders, tracks position and charges fees from margin", async () => {
     const { venue } = setup();
-    await venue.addMargin(parseMoney("1000", "USDC"));
+    await venue.addMargin(parseMoney("2000", "USDC"));
     const order = await venue.placeOrder({
       pair: PAIR,
       side: "sell",
@@ -164,26 +168,156 @@ describe("mock venue", () => {
     expect(order.status).toBe("filled");
     expect(order.fee).toEqual(parseMoney("2", "USDC"));
     expect((await venue.getPosition(PAIR)).sizeMinor).toBe(-10_000_000_000n);
-    expect(await venue.getMargin()).toEqual(parseMoney("998", "USDC"));
+    expect(await venue.getMargin()).toEqual(parseMoney("1998", "USDC"));
   });
 
-  it("fails orders beyond depth or past the limit", async () => {
+  it("refuses an order that grows the position past initial margin, but not one that reduces it", async () => {
     const { venue } = setup();
+    const none = await venue.placeOrder({
+      pair: PAIR,
+      side: "sell",
+      size: parseMoney("10000", "USDC"),
+    });
+    expect(none.status).toBe("failed");
+    expect((await venue.getPosition(PAIR)).sizeMinor).toBe(0n);
+    await venue.addMargin(parseMoney("1100", "USDC")); // 10% of $10K plus the fee
     expect(
-      (await venue.placeOrder({ pair: PAIR, side: "buy", size: parseMoney("3000000", "USDC") }))
+      (await venue.placeOrder({ pair: PAIR, side: "sell", size: parseMoney("10000", "USDC") }))
+        .status,
+    ).toBe("filled");
+    expect(
+      (await venue.placeOrder({ pair: PAIR, side: "sell", size: parseMoney("1000", "USDC") }))
         .status,
     ).toBe("failed");
-    const limit = parseRate("0.9", "USDC", "EURC");
     expect(
-      (
-        await venue.placeOrder({
-          pair: PAIR,
-          side: "buy",
-          size: parseMoney("1", "USDC"),
-          limitRate: limit,
-        })
-      ).status,
-    ).toBe("failed");
+      (await venue.placeOrder({ pair: PAIR, side: "buy", size: parseMoney("4000", "USDC") }))
+        .status,
+    ).toBe("filled");
+  });
+
+  it("fills orders beyond depth only up to the depth, and nothing past the limit", async () => {
+    const { venue } = setup();
+    await venue.addMargin(parseMoney("1000000", "USDC"));
+    const big = await venue.placeOrder({
+      pair: PAIR,
+      side: "buy",
+      size: parseMoney("3000000", "USDC"),
+    });
+    expect(big.status).toBe("cancelled");
+    expect(big.filled).toEqual(parseMoney("2000000", "USDC"));
+    const limit = parseRate("0.9", "USDC", "EURC");
+    const none = await venue.placeOrder({
+      pair: PAIR,
+      side: "buy",
+      size: parseMoney("1", "USDC"),
+      limitRate: limit,
+    });
+    expect(none.status).toBe("cancelled");
+    expect(none.filled.minor).toBe(0n);
+  });
+
+  it("walks a linear book: average fill moves half the impact, a limit fills part", async () => {
+    const clock = new SimClock();
+    const scenario = new Scenario(clock);
+    const feed = new MockPriceFeed(scenario, "f", MOCK_BASE_RATES);
+    const venue = new MockVenue(scenario, feed, {
+      depth: parseMoney("1000000", "USDC"),
+      slippageAtDepthBps: 10n,
+      feeBps: 0n,
+      initialMargin: parseMoney("1000000", "USDC"),
+    });
+    // 1M at full depth: 10 bps impact at the end, 5 bps on average.
+    const all = await venue.placeOrder({
+      pair: PAIR,
+      side: "buy",
+      size: parseMoney("1000000", "USDC"),
+    });
+    expect(all.fillRate!.scaled).toBe(918_459_000_000_000_000n); // 0.918 × 1.0005
+    // A limit 2 bps above mid fills a fifth of the depth.
+    const venue2 = new MockVenue(scenario, feed, {
+      depth: parseMoney("1000000", "USDC"),
+      feeBps: 0n,
+      initialMargin: parseMoney("1000000", "USDC"),
+    });
+    const part = await venue2.placeOrder({
+      pair: PAIR,
+      side: "sell",
+      size: parseMoney("500000", "USDC"),
+      limitRate: { scaled: 917_816_400_000_000_000n, base: "USDC", quote: "EURC" }, // mid − 2 bps
+    });
+    expect(part.status).toBe("cancelled");
+    expect(part.filled).toEqual(parseMoney("200000", "USDC"));
+  });
+
+  it("keeps a size-weighted entry and realises P&L in USDC when a position closes", async () => {
+    const clock = new SimClock();
+    const scenario = new Scenario(clock, ["USDC/EURC +1% at minute 1"]);
+    const feed = new MockPriceFeed(scenario, "f", MOCK_BASE_RATES);
+    const venue = new MockVenue(scenario, feed, {
+      depth: parseMoney("100000000", "USDC"),
+      slippageAtDepthBps: 0n,
+      feeBps: 0n,
+      fundingBps: 0,
+    });
+    await venue.addMargin(parseMoney("10000", "USDC"));
+    await venue.placeOrder({ pair: PAIR, side: "buy", size: parseMoney("100000", "USDC") });
+    clock.advanceMinutes(1);
+    // Long 100,000 USDC from 0.918 to 0.92718: worth 100,000 × 0.00918 / 0.92718 USDC.
+    const acct = await venue.getAccount();
+    expect(acct.unrealisedPnlMinor).toBe(990_099_009n);
+    await venue.placeOrder({ pair: PAIR, side: "sell", size: parseMoney("100000", "USDC") });
+    const closed = await venue.getAccount();
+    expect(closed.totals.realisedPnlMinor).toBe(990_099_009n);
+    expect(closed.margin.minor).toBe(10_000_000_000n + 990_099_009n);
+    expect((await venue.getPosition(PAIR)).sizeMinor).toBe(0n);
+  });
+
+  it("pays funding into margin every hour (positive rate: longs pay)", async () => {
+    const clock = new SimClock("2026-01-01T00:00:00Z");
+    const scenario = new Scenario(clock);
+    const feed = new MockPriceFeed(scenario, "f", MOCK_BASE_RATES);
+    const venue = new MockVenue(scenario, feed, {
+      fundingBps: 876,
+      feeBps: 0n,
+      slippageAtDepthBps: 0n,
+    });
+    await venue.addMargin(parseMoney("100000", "USDC"));
+    await venue.placeOrder({ pair: PAIR, side: "buy", size: parseMoney("1000000", "USDC") });
+    clock.advance(2 * 3_600_000);
+    const payments = await venue.getFundingPayments(new Date(0));
+    // 1M × 8.76% a year = 10 USDC an hour.
+    expect(payments.map((p) => p.amountMinor)).toEqual([-10_000_000n, -10_000_000n]);
+    expect((await venue.getAccount()).totals.fundingMinor).toBe(-20_000_000n);
+  });
+
+  it("refuses margin withdrawals below the initial margin and liquidates under maintenance", async () => {
+    const clock = new SimClock();
+    const scenario = new Scenario(clock, ["USDC/EURC -6% at minute 1"]);
+    const feed = new MockPriceFeed(scenario, "f", MOCK_BASE_RATES);
+    const venue = new MockVenue(scenario, feed, {
+      depth: parseMoney("100000000", "USDC"),
+      slippageAtDepthBps: 0n,
+      feeBps: 0n,
+      fundingBps: 0,
+    });
+    await venue.addMargin(parseMoney("10000", "USDC"));
+    await venue.placeOrder({ pair: PAIR, side: "buy", size: parseMoney("100000", "USDC") });
+    await expect(venue.withdrawMargin(parseMoney("1", "USDC"))).rejects.toThrow(
+      /too little margin/,
+    );
+    clock.advanceMinutes(1);
+    expect((await venue.getPosition(PAIR)).sizeMinor).toBe(0n);
+    expect(venue.liquidations).toBe(1);
+  });
+
+  it("takes one venue down by name", async () => {
+    const clock = new SimClock();
+    const scenario = new Scenario(clock, ["venue alpha down at second 0 for 60 seconds"]);
+    const feed = new MockPriceFeed(scenario, "f", MOCK_BASE_RATES);
+    const alpha = new MockVenue(scenario, feed, { name: "alpha" });
+    const beta = new MockVenue(scenario, feed, { name: "beta" });
+    await expect(alpha.getMargin()).rejects.toThrow(AdapterUnavailableError);
+    await expect(beta.getMargin()).resolves.toBeDefined();
   });
 
   it("goes down and comes back on schedule", async () => {
