@@ -6,7 +6,7 @@ import type { FastifyError, FastifyInstance } from "fastify";
 import type { PrismaClient } from "@certa/db";
 import type { CertaConfig } from "@certa/config";
 import type { EmailSender, WalletScreening } from "@certa/adapters";
-import type { KybChecks, RequestLimiter, SecretBox } from "@certa/platform";
+import type { GoogleIdTokens, KybChecks, RequestLimiter, SecretBox } from "@certa/platform";
 import { registerAccount } from "./account.js";
 import { registerCustomers } from "./customers.js";
 import { registerCancel, registerLimits, registerLocks, type LockChain } from "./locks.js";
@@ -17,6 +17,7 @@ import {
   type SandboxChain,
   type SignupLimiter,
 } from "./sandbox.js";
+import { memoryIpLimiter, registerSite, type IpLimiter } from "./site.js";
 import { registerWebhooks } from "./webhooks.js";
 import { ApiError, errorBody } from "./errors.js";
 import { V1Router } from "./router.js";
@@ -33,6 +34,10 @@ export interface V1Deps {
   docsBase: string;
   /** Base of the sign-in link in emails (CERTA_APP_URL). */
   appUrl: string;
+  /** Checks Google ID tokens for sign-in (GOOGLE_CLIENT_IDS). Unset: that route answers 503. */
+  google?: GoogleIdTokens | null;
+  /** Magic-link sign-in (CERTA_MAGIC_LINK=1). Default off: its two routes answer 503. */
+  magicLink?: boolean;
   now?: () => Date;
   /** The quote engine. Null: quote and rate routes answer 503 (no signer or LockManager). */
   quoting: QuotingDeps | null;
@@ -50,6 +55,8 @@ export interface V1Deps {
   corsOrigins?: string[];
   /** Sandbox sign-ups per address (default: 5 an hour, in memory). */
   signups?: SignupLimiter;
+  /** Waitlist and demo requests per address (default: 10 an hour, in memory). */
+  siteInterests?: IpLimiter;
   /** Fail start-up when a spec operation has no handler (on once every group is in). */
   requireComplete?: boolean;
 }
@@ -114,6 +121,8 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     email: d.email,
     appUrl: d.appUrl,
     secureCookies,
+    google: d.google ?? null,
+    magicLink: d.magicLink ?? false,
   });
 
   registerQuotes(router, d.quoting);
@@ -140,6 +149,7 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     quoting: d.quoting,
     signups: d.signups ?? memorySignupLimiter(),
   });
+  registerSite(router, { interests: d.siteInterests ?? memoryIpLimiter() });
 
   if (d.requireComplete) {
     const missing = router.missing();
@@ -148,19 +158,24 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
   return router;
 }
 
-/** Routes the Lock button widget calls with a customer token, from the partner's own site. */
-const CUSTOMER_TOKEN_PATHS = /^\/v1\/(quotes|locks)(\/[0-9a-f-]{36})?$|^\/v1\/rates$/;
+/**
+ * Routes any web origin may call: the ones the Lock button widget calls with a customer token,
+ * from the partner's own site, and the public waitlist and demo form (the website and apps).
+ */
+const ANY_ORIGIN_PATHS =
+  /^\/v1\/(quotes|locks)(\/[0-9a-f-]{36})?$|^\/v1\/rates$|^\/v1\/site\/interest$/;
 
 /**
  * CORS without a plugin: the trusted origins (the docs site) may call any route; any origin
- * may call the customer-token routes, where the token's own origin check decides. Browsers
+ * may call the customer-token routes, where the token's own origin check decides, and the
+ * public site form. Browsers
  * send no cookies cross-site here (no Allow-Credentials), so sessions stay first-party.
  */
 function installCors(app: FastifyInstance, trusted: string[]) {
   const allowed = (origin: string | undefined, url: string) => {
     if (!origin) return false;
     const path = url.split("?")[0]!;
-    return trusted.includes(origin) || CUSTOMER_TOKEN_PATHS.test(path);
+    return trusted.includes(origin) || ANY_ORIGIN_PATHS.test(path);
   };
   app.addHook("onRequest", async (req, reply) => {
     const origin = req.headers.origin;

@@ -1,5 +1,11 @@
 {
   "extends": "@certa/tsconfig/nextjs.json",
+  "compilerOptions": {
+    "paths": {
+      "@certa-fx/sdk": ["../../packages/sdk/src/index.ts"],
+      "@certa-fx/widget/react": ["../../packages/widget/src/react.ts"]
+    }
+  },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
   "exclude": ["node_modules"]
 }

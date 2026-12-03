@@ -114,6 +114,12 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       body: { token },
     });
     const cookie = String(session.res.headers["set-cookie"]).split(";")[0]!;
+    await call("createGoogleSession", {
+      method: "POST",
+      url: "/v1/auth/google",
+      headers: {},
+      body: { idToken: await h.googleIdToken() },
+    });
     await call("getMe", { method: "GET", url: "/v1/me", headers: { cookie } });
     const org = await call("createOrganisation", {
       method: "POST",
@@ -212,11 +218,23 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       headers: {},
       body: { email: `dev+${randomUUID()}@example.com` },
     });
+    await call("createSiteInterest", {
+      method: "POST",
+      url: "/v1/site/interest",
+      headers: {},
+      body: { kind: "demo", email: `dev+${randomUUID()}@example.com`, company: "Acme" },
+    });
     await call("sandboxFaucet", {
       method: "POST",
       url: "/v1/sandbox/faucet",
       headers: auth,
       body: { customerId },
+    });
+    await call("activateSandboxPartner", {
+      method: "POST",
+      url: "/v1/sandbox/partner/activate",
+      headers: auth,
+      body: {},
     });
     await call("createScenario", {
       method: "POST",

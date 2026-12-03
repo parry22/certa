@@ -1,10 +1,16 @@
+import { Queue } from "bullmq";
 import { loadConfig } from "@certa/config";
 import { createAdapters } from "@certa/adapters";
 import { createDb, pingDb, requireAppRole } from "@certa/db";
 import { PrismaReconciliationStore } from "@certa/hedging";
-import { RedisRequestLimiter, secretBoxFor } from "@certa/platform";
+import {
+  GoogleIdTokens,
+  RedisRequestLimiter,
+  googleClientIds,
+  secretBoxFor,
+} from "@certa/platform";
 import { createHealthRedis, createRedis, onShutdown, pingRedis } from "@certa/runtime";
-import { buildApi } from "./app.js";
+import { buildApi, trustProxyFrom } from "./app.js";
 import { lockChainFromConfig, quotingFromEnv, sandboxChainFromConfig } from "./v1/wiring.js";
 
 const config = loadConfig();
@@ -23,18 +29,32 @@ const adapters = createAdapters(
   mockKybDelay ? { mockKybApproveAfterMs: Number(mockKybDelay) * 1000 } : {},
 );
 const quoting = quotingFromEnv(config, adapters, db, limits);
+// Google sign-in for the apps: the OAuth client ids whose ID tokens are accepted.
+const googleIds = googleClientIds(process.env.GOOGLE_CLIENT_IDS);
+// On-demand reconciliation runs go to the risk worker (it forwards to the hedger while venues
+// are mocks).
+const riskQueue = new Queue("risk", { connection: { url: config.redisUrl } });
 const app = buildApi({
   config,
   adapters,
   checks: { db: () => pingDb(db), redis: () => pingRedis(redis) },
   logger: true,
+  // Behind Coolify's proxy, so rate limits and sign-up limits count the client, not the proxy.
+  trustProxy: trustProxyFrom(process.env.API_TRUST_PROXY),
   reviews: new PrismaReconciliationStore(db),
+  requestReconciliation: async () => {
+    const job = await riskQueue.add("reconcile", {}, { removeOnComplete: 100, removeOnFail: 100 });
+    return job.id ?? "";
+  },
   ...(process.env.ADMIN_API_TOKEN ? { adminToken: process.env.ADMIN_API_TOKEN } : {}),
   v1: {
     db,
     limiter: new RedisRequestLimiter(limits),
     docsBase: process.env.CERTA_DOCS_URL || "https://docs.certa.example",
     appUrl: process.env.CERTA_APP_URL || "http://localhost:3000",
+    google: googleIds.length > 0 ? new GoogleIdTokens({ clientIds: googleIds }) : null,
+    // Off unless asked for: Google sign-in replaced it, and nothing sends its email.
+    magicLink: process.env.CERTA_MAGIC_LINK === "1",
     quoting,
     chain: lockChainFromConfig(config),
     sandbox: sandboxChainFromConfig(config),
@@ -44,6 +64,9 @@ const app = buildApi({
     secretBox: secretBoxFor(config.env, process.env.CERTA_ENCRYPTION_KEY ?? ""),
   },
 });
+if (googleIds.length === 0) {
+  app.log.warn("Google sign-in disabled: set GOOGLE_CLIENT_IDS to the apps' OAuth client ids.");
+}
 if (!quoting) {
   app.log.warn(
     "Quotes disabled: set PRICER_PRIVATE_KEY and deploy LockManager (contracts/deployments) to enable them.",
@@ -52,6 +75,7 @@ if (!quoting) {
 
 onShutdown(app.log, async () => {
   await app.close();
+  await riskQueue.close();
   await db.$disconnect();
   redis.disconnect();
   limits.disconnect();

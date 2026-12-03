@@ -1,4 +1,4 @@
-# @certa/widget
+# @certa-fx/widget
 
 The Certa Lock button: shows your customer a guaranteed USDC/EURC amount for one payment and
 locks it on a click. A web component (`<certa-lock-button>`) with a React wrapper and a
@@ -19,7 +19,7 @@ const { token } = await certa.customerTokens.create({
 ## Script tag
 
 ```html
-<script src="https://unpkg.com/@certa/widget@0.1.0/dist/certa-widget.js"></script>
+<script src="https://unpkg.com/@certa-fx/widget@0.2.0/dist/certa-widget.js"></script>
 <certa-lock-button
   api-url="https://sandbox-api.example.com"
   token="ct_test_…"
@@ -38,7 +38,7 @@ const { token } = await certa.customerTokens.create({
 ## React
 
 ```tsx
-import { LockButton } from "@certa/widget/react";
+import { LockButton } from "@certa-fx/widget/react";
 
 <LockButton
   apiUrl={apiUrl}

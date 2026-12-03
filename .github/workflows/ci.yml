@@ -131,12 +131,14 @@ jobs:
         working-directory: sdks/python
     strategy:
       matrix:
-        python: ["3.9", "3.12"]
+        python: ["3.9", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
       - name: Lint and format
         run: uvx ruff check . && uvx ruff format --check .
+      - name: Docs guide snippets compile (Python)
+        run: uv run --python ${{ matrix.python }} --no-project python -m py_compile ../../sites/docs/samples/guides/*.py
       - name: Test
         run: uv run --python ${{ matrix.python }} --with pytest --with httpx --no-project pytest -q
 
@@ -153,8 +155,47 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build (includes the 30 KB size budget)
-        run: pnpm turbo run build --filter=@certa/widget
+        run: pnpm turbo run build --filter=@certa-fx/widget
       - name: Browsers
-        run: pnpm --filter @certa/widget exec playwright install --with-deps chromium
+        run: pnpm --filter @certa-fx/widget exec playwright install --with-deps chromium
       - name: Accessibility (axe, light and dark) and keyboard
-        run: pnpm --filter @certa/widget test:a11y
+        run: pnpm --filter @certa-fx/widget test:a11y
+
+  web-checks:
+    # Marketing site (apps/web), Phase 6 acceptance 1: axe on every page and Lighthouse on
+    # mobile (performance and accessibility at least 0.9), against the production build.
+    # Pinned like widget-a11y: Playwright 1.57 has no Chromium build for ubuntu-latest yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Placeholder app URLs, so the build has no localhost link and the link check runs.
+    env:
+      NEXT_PUBLIC_CERTA_RUNWAY_URL: https://runway.example.test
+      NEXT_PUBLIC_CERTA_POOL_URL: https://pool.example.test
+      NEXT_PUBLIC_CERTA_PARTNERS_URL: https://partners.example.test
+      NEXT_PUBLIC_CERTA_DOCS_URL: https://docs.example.test
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the site
+        run: pnpm turbo run build --filter=@certa/web
+      - name: Browsers
+        run: pnpm --filter @certa/web exec playwright install --with-deps chromium
+      - name: Accessibility (axe on every page, desktop and phone), links, calculator fallback
+        run: pnpm --filter @certa/web test:a11y
+      - name: Lighthouse CI (mobile; performance and accessibility at least 0.9)
+        working-directory: apps/web
+        run: |
+          export CHROME_PATH="$(node -e 'import("@playwright/test").then(m => console.log(m.chromium.executablePath()))')"
+          pnpm lighthouse
+      - name: Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-web
+          path: apps/web/test-results/lighthouse
+          if-no-files-found: ignore

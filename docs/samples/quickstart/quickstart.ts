@@ -1,6 +1,7 @@
 // Quickstart: from a sandbox key to a settled lock.
-// Run: CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… npx tsx quickstart.ts
-import { Certa } from "@certa/sdk";
+// Save as quickstart.mts (it uses top-level await), then run:
+// CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… npx tsx quickstart.mts
+import { Certa } from "@certa-fx/sdk";
 
 const certa = new Certa({
   apiKey: process.env.CERTA_API_KEY!,
@@ -16,7 +17,7 @@ const customer = await certa.customers.create({
 await certa.customers.startKyb(customer.id, { company: "Acme GmbH", country: "DE" });
 await certa.customers.waitForKyb(customer.id); // about 5 seconds in the sandbox
 
-// 2. Test USDC for the wallet (25 USDC, once a day).
+// 2. Test USDC for the wallet (15 USDC, once a day).
 await certa.sandbox.faucet({ customerId: customer.id });
 
 // 3. A quote: sell 10 USDC for EURC in one hour, at a guaranteed rate.

@@ -4,12 +4,14 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "@certa/db";
+import { PrismaBufferControl, toScaled } from "./buffers.js";
 import { Hedger } from "./hedger.js";
 import { Ledger } from "./ledger.js";
 import {
   PrismaHedgeStore,
   PrismaLedgerStore,
   PrismaLockSource,
+  PrismaPnlDayStore,
   PrismaReconciliationStore,
   PrismaRiskEventStore,
   type Db,
@@ -262,6 +264,88 @@ describe.skipIf(!url)("Postgres stores", { timeout: 30_000 }, () => {
       expect(
         await runs.review("00000000-0000-4000-8000-000000000000", { actor: "b", reason: "x", at }),
       ).toEqual({ status: "not_found" });
+    });
+  });
+  it("buffer widening survives a restart: no second widening, and restore still undoes it", async () => {
+    await inTx(async (tx) => {
+      const base = { model: CONFIG.pricing.model, feeTiers: CONFIG.fees.tiers };
+      const latestK = async () => {
+        const row = await tx.pricingParamVersion.findFirst({ orderBy: { version: "desc" } });
+        return row
+          ? (row.params as { model: { bufferK: string } }).model.bufferK
+          : base.model.bufferK;
+      };
+      // A known starting point: the local database may already hold a widening from a run
+      // of the risk worker, which this control would adopt. Rolled back with the test.
+      await tx.pricingParamVersion.create({
+        data: { params: base as unknown as object, actor: "test", reason: "test baseline" },
+      });
+      const k0 = await latestK();
+      const first = new PrismaBufferControl(tx, base, "2");
+      const widened = await first.widen("soft breach");
+      expect(widened).not.toBeNull();
+      const wide = await latestK();
+      expect(toScaled(wide)).toBe(toScaled(k0) * 2n);
+
+      // A restart: a fresh control knows nothing in memory.
+      const again = new PrismaBufferControl(tx, base, "2");
+      expect(await again.widen("another soft breach")).toBeNull();
+      expect(await latestK()).toBe(wide);
+      const restored = await again.restore();
+      expect(restored).not.toBeNull();
+      expect(toScaled(await latestK())).toBe(toScaled(k0));
+
+      // Each change wrote its audit row, found by the version it names (ids are random UUIDs
+      // and every row in one transaction has the same created_at, so neither orders them).
+      const reasonOf = async (version: number | null) =>
+        (
+          await tx.auditLog.findFirst({
+            where: { action: "pricing.params.set", target: `pricing_param_version:${version}` },
+          })
+        )?.reason?.split(" ")[0];
+      expect(await reasonOf(widened)).toBe("widen");
+      expect(await reasonOf(restored)).toBe("restore");
+    });
+  });
+  it("stores one P&L day start per chain and day, and the day's close so far", async () => {
+    await inTx(async (tx) => {
+      const chainId = 999_003;
+      const store = new PrismaPnlDayStore(tx, chainId);
+      const start = {
+        day: "2026-03-02",
+        basis: "first_snapshot" as const,
+        recordedAt: new Date("2026-03-02T09:00:00.000Z"),
+        startMarks: new Map<string, bigint | null>([
+          ["999003:1", -12_345_678_901_234_567_890n],
+          ["999003:2", null],
+        ]),
+        startVenues: { trading: -5n, fees: -1n, funding: 2n },
+      };
+      const first = await store.start(start);
+      expect(first.created).toBe(true);
+      expect(first.day).toEqual({ ...start, close: null });
+
+      // A second process: the unique (chain, day) key keeps the first start.
+      const second = await store.start({
+        ...start,
+        recordedAt: new Date("2026-03-02T09:00:05.000Z"),
+        startVenues: { trading: 0n, fees: 0n, funding: 0n },
+      });
+      expect(second).toEqual({ day: first.day, created: false });
+      expect(await tx.pnlDay.count({ where: { chainId } })).toBe(1);
+      // Another chain has its own day.
+      expect((await new PrismaPnlDayStore(tx, 999_004).start(start)).created).toBe(true);
+
+      const close = {
+        at: new Date("2026-03-02T23:59:00.000Z"),
+        marks: new Map([["999003:1", 7n]]),
+        venues: { trading: 3n, fees: -2n, funding: 0n },
+        feesToday: 300_000_000n,
+        feeLocks: ["999003:9"],
+      };
+      await store.checkpoint("2026-03-02", close);
+      expect(await store.latest("2026-03-05")).toEqual({ ...start, close });
+      expect(await store.latest("2026-03-01")).toBeNull();
     });
   });
 });

@@ -1,7 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
-import { LOCAL_ENCRYPTION_KEY, SecretBox, emit, type EventType } from "@certa/platform";
+import { loadSpec, specValidator } from "@certa/api-spec";
+import {
+  EVENT_TYPES,
+  LOCAL_ENCRYPTION_KEY,
+  SecretBox,
+  customerView,
+  emit,
+  eventView,
+  lockData,
+  quoteData,
+  sign,
+  type EventType,
+} from "@certa/platform";
 import { conforms, harness, type Harness } from "./testing.js";
 import { urlPolicyFor } from "./webhooks.js";
 
@@ -14,6 +26,100 @@ describe("webhook URL policy", () => {
     for (const env of ["sandbox", "staging", "production"]) {
       expect(urlPolicyFor(env)).toEqual({ allowLocal: false });
     }
+  });
+});
+
+describe("webhooks in the spec", () => {
+  const spec = loadSpec();
+  const v = specValidator(spec);
+  const T = new Date("2026-12-03T10:00:00.000Z");
+  const A = "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E";
+  const dec = (s: string) => ({ toFixed: () => s });
+  const quote = {
+    id: randomUUID(),
+    mode: "test",
+    pair: "USDC/EURC",
+    side: "sell_base",
+    customerId: randomUUID(),
+    customer: A,
+    receiver: A,
+    usdcNotional: dec("1000000"),
+    deliverAmount: dec("1000000"),
+    receiveAmount: dec("918000"),
+    rate: dec("918000000000000000"),
+    fee: dec("100"),
+    partnerMarkup: dec("0"),
+    deposit: dec("50000"),
+    maturity: T,
+    expiry: T,
+    createdAt: T,
+    digest: `0x${"ab".repeat(32)}`,
+    signature: `0x${"cd".repeat(65)}`,
+    nonce: dec("1"),
+  };
+  const apiLock = (reference: string | null) => ({
+    id: randomUUID(),
+    mode: "test",
+    status: "active",
+    quoteId: quote.id,
+    customerId: quote.customerId,
+    reference,
+    createdAt: T,
+  });
+  const mirror = {
+    chainId: 5042002,
+    onchainId: dec("7"),
+    maturity: T,
+    openedAt: T,
+    closedAt: null,
+    createTx: `0x${"ef".repeat(32)}`,
+    closeTx: null,
+  };
+  const customer = {
+    id: quote.customerId,
+    organisationId: randomUUID(),
+    mode: "test",
+    externalId: null,
+    name: "Acme",
+    country: "DE",
+    wallets: [A],
+    managedWallet: null,
+    kybStatus: "approved",
+    createdAt: T,
+  };
+  /** The object each event type carries, as the keeper, indexer and KYB job build it. */
+  const dataOf = (type: EventType): Record<string, unknown> =>
+    type === "quote.expired"
+      ? quoteData(quote as never, "expired", A)
+      : type === "customer.kyb_updated"
+        ? customerView(customer)
+        : lockData(apiLock(type === "lock.created" ? "Payroll Jan 2027" : null), quote, mirror, 1);
+
+  it("has one webhook per event type the code emits", () => {
+    expect(Object.keys(spec.webhooks as object).sort()).toEqual([...EVENT_TYPES].sort());
+  });
+
+  it("describes the body the delivery worker signs and sends, for every event type", () => {
+    for (const type of EVENT_TYPES) {
+      const body = eventView({
+        id: randomUUID(),
+        organisationId: customer.organisationId,
+        mode: "test",
+        type,
+        data: dataOf(type),
+        createdAt: T,
+      } as never);
+      expect(v.webhook(type, JSON.parse(JSON.stringify(body))), type).toEqual([]);
+    }
+  });
+
+  it("documents the Certa-Signature header the worker sends", () => {
+    const param = (
+      spec.components as { parameters: Record<string, { schema: { pattern: string } }> }
+    ).parameters.CertaSignature!;
+    const header = sign(["whsec_a", "whsec_b"], "{}", T);
+    expect(header).toMatch(new RegExp(param.schema.pattern));
+    expect(sign(["whsec_a"], "{}", T)).toMatch(new RegExp(param.schema.pattern));
   });
 });
 

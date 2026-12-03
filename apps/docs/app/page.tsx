@@ -1,82 +1,24 @@
 import { productName } from "@certa/config";
+import { EVENT_TYPES, EXAMPLES, curl, pretty } from "./examples";
 
-const ENDPOINTS = [
-  {
-    method: "POST",
-    path: "/v1/quotes",
-    summary: "Generate an EIP-712 signed forward FX quote with optional partner spread.",
-    request: `curl -X POST https://api.certa.finance/v1/quotes \\
-  -H "Authorization: Bearer ck_live_..." \\
-  -H "Idempotency-Key: 9b2c1a04-4e11-4d89-9a41" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "pair": "USDC/EURC",
-    "side": "SELL_BASE",
-    "deliverMinor": "10000000000",
-    "maturitySeconds": 2592000,
-    "clientSpreadBps": 25
-  }'`,
-    response: `{
-  "quoteId": "qt_01J9XK8M4Z2P",
-  "rateScaled": "918000000000000000",
-  "receiveMinor": "9180000000",
-  "depositMinor": "500000000",
-  "feeMinor": "30000000",
-  "clientSpreadMinor": "25000000",
-  "expiresAt": "2026-12-02T15:30:30Z",
-  "signature": "0xddb3f2a8...486e0a1b"
-}`,
-  },
-  {
-    method: "POST",
-    path: "/v1/locks",
-    summary: "Execute a signed quote on-chain and isolate collateral in CollateralEscrow.",
-    request: `{
-  "quoteId": "qt_01J9XK8M4Z2P",
-  "customerAddress": "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E",
-  "signature": "0xddb3f2a8...486e0a1b"
-}`,
-    response: `{
-  "lockId": "1",
-  "status": "ACTIVE",
-  "txHash": "0x6a559e92c8a25fa3c3553bae6858122ac66619aba727d72b4a781a6ad17a3923",
-  "maturityAt": "2027-01-01T15:30:00Z"
-}`,
-  },
-  {
-    method: "GET",
-    path: "/v1/locks/:id/settlement-preview",
-    summary: "Read-only settlement preview at any hypothetical spot rate prior to maturity.",
-    request: `GET /v1/locks/1/settlement-preview?spotScaled=910000000000000000`,
-    response: `{
-  "lockId": "1",
-  "lockedReceiveMinor": "9180000000",
-  "unhedgedAtSpotMinor": "9100000000",
-  "hedgeProtectionMinor": "80000000",
-  "varianceMinor": "0"
-}`,
-  },
-  {
-    method: "POST",
-    path: "/v1/locks/:id/settle",
-    summary: "Settle a matured lock and deliver the exact guaranteed EURC payout on Arc.",
-    request: `{
-  "lockId": "1"
-}`,
-    response: `{
-  "lockId": "1",
-  "status": "SETTLED",
-  "lockedMinor": "9180000000",
-  "paidMinor": "9180000000",
-  "varianceMinor": "0",
-  "txHash": "0xa62bc04aed10ad60ece1918a85ebba761b41fffe6ad7e1b1fb7e100e0d0f3458"
-}`,
-  },
-];
+const label = "font-mono text-[11px] tracking-[0.12em] text-[#737373] uppercase";
+const pre =
+  "mt-2 overflow-x-auto rounded-xl border border-white/[0.06] bg-[#0a0a0a] p-4 font-mono text-xs leading-relaxed text-white/85";
+const code = "font-mono text-white";
 
 export default function DocsHome() {
   const name = productName();
   const webUrl = process.env.NEXT_PUBLIC_CERTA_WEB_URL ?? "http://localhost:3000";
+  // The sandbox API (Arc testnet). Live keys and mainnet come later.
+  const apiUrl = (process.env.NEXT_PUBLIC_CERTA_API_URL ?? "http://localhost:4000").replace(
+    /\/+$/,
+    "",
+  );
+  // The full developer docs (sites/docs): reference, guides, errors and sandbox sign-up.
+  const docsUrl = (process.env.NEXT_PUBLIC_CERTA_DOCS_URL ?? "http://localhost:3010").replace(
+    /\/+$/,
+    "",
+  );
 
   return (
     <div className="min-h-dvh bg-[#0a0a0a] text-white">
@@ -91,23 +33,23 @@ export default function DocsHome() {
             </span>
           </div>
           <nav className="flex items-center gap-6 text-sm text-[#8c8c8c]">
-            <a href="#concepts" className="hover:text-white">
-              Concepts
-            </a>
             <a href="#endpoints" className="hover:text-white">
               Endpoints
             </a>
-            <a href="#spread" className="hover:text-white">
-              Client Spread
+            <a href="#markup" className="hover:text-white">
+              Partner markup
             </a>
             <a href="#webhooks" className="hover:text-white">
               Webhooks
             </a>
+            <a href={`${docsUrl}/reference`} className="hover:text-white">
+              Full reference
+            </a>
             <a
-              href={`${webUrl}/demo`}
+              href={`${docsUrl}/signup`}
               className="inline-flex h-8 items-center rounded-full bg-white px-4 text-xs font-medium text-[#0a0a0a] hover:bg-[#e8e8e8]"
             >
-              Get API Keys ›
+              Get API keys ›
             </a>
           </nav>
         </div>
@@ -123,8 +65,22 @@ export default function DocsHome() {
             <span className="block text-[#8c8c8c]">for stablecoin platforms</span>
           </h1>
           <p className="mt-5 text-[15px] leading-relaxed text-[#8c8c8c]">
-            Quote, Lock, Preview, and Settle USDC/EURC rate locks with exact integer minor-unit
-            strings (6 decimals), 18-decimal fixed-point rates, and idempotent REST endpoints.
+            Quote, lock, preview, cancel and settle USDC/EURC rate locks on Arc. Amounts are strings
+            of integer minor units (6 decimals), rates are decimal strings of EURC per USDC, and
+            every POST takes an <code className={code}>Idempotency-Key</code>. This page is a tour;
+            the{" "}
+            <a href={`${docsUrl}/reference`} className="text-white underline underline-offset-4">
+              full API reference
+            </a>
+            ,{" "}
+            <a href={`${docsUrl}/guides`} className="text-white underline underline-offset-4">
+              guides
+            </a>{" "}
+            and{" "}
+            <a href={`${docsUrl}/errors`} className="text-white underline underline-offset-4">
+              error codes
+            </a>{" "}
+            are in the developer docs.
           </p>
         </section>
 
@@ -133,30 +89,32 @@ export default function DocsHome() {
           className="mt-12 grid gap-4 rounded-2xl border border-white/[0.09] bg-[#131313] p-6 sm:grid-cols-3"
         >
           <div>
-            <p className="font-mono text-[11px] tracking-[0.12em] text-[#737373] uppercase">
-              Base URL
-            </p>
-            <p className="mt-1.5 font-mono text-sm text-white">https://api.certa.finance/v1</p>
+            <p className={label}>Base URL (sandbox, Arc testnet)</p>
+            <p className="mt-1.5 font-mono text-sm break-all text-white">{apiUrl}/v1</p>
           </div>
           <div>
-            <p className="font-mono text-[11px] tracking-[0.12em] text-[#737373] uppercase">
-              Authentication
+            <p className={label}>Authentication</p>
+            <p className="mt-1.5 font-mono text-sm text-white">
+              Bearer sk_test_… (sandbox) or sk_live_… (mainnet)
             </p>
-            <p className="mt-1.5 font-mono text-sm text-white">Bearer ck_live_... + Idempotency</p>
           </div>
           <div>
-            <p className="font-mono text-[11px] tracking-[0.12em] text-[#737373] uppercase">
-              Precision
+            <p className={label}>Precision</p>
+            <p className="mt-1.5 font-mono text-sm text-white">
+              Integer minor-unit strings, never floats
             </p>
-            <p className="mt-1.5 font-mono text-sm text-white">6-dec integer strings (no floats)</p>
           </div>
         </section>
 
         <section id="endpoints" className="mt-16 space-y-6">
-          <h2 className="text-2xl font-normal tracking-tight text-white">Core Endpoints</h2>
-          {ENDPOINTS.map((ep) => (
+          <h2 className="text-2xl font-normal tracking-tight text-white">Core endpoints</h2>
+          <p className="text-sm text-[#8c8c8c]">
+            One sandbox lock, from customer to settlement. Long calldata and signatures are
+            shortened here.
+          </p>
+          {EXAMPLES.map((ep) => (
             <article
-              key={ep.path}
+              key={`${ep.method} ${ep.path}`}
               className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#131313]"
             >
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-6 py-4">
@@ -169,44 +127,63 @@ export default function DocsHome() {
                 <p className="text-sm text-[#8c8c8c]">{ep.summary}</p>
               </div>
               <div className="grid gap-6 p-6 md:grid-cols-2">
-                <div>
-                  <p className="font-mono text-[11px] tracking-[0.12em] text-[#737373] uppercase">
-                    Request
-                  </p>
-                  <pre className="mt-2 overflow-x-auto rounded-xl border border-white/[0.06] bg-[#0a0a0a] p-4 font-mono text-xs leading-relaxed text-white/85">
-                    {ep.request}
-                  </pre>
+                <div className="min-w-0">
+                  <p className={label}>Request</p>
+                  <pre className={pre}>{curl(ep, apiUrl)}</pre>
                 </div>
-                <div>
-                  <p className="font-mono text-[11px] tracking-[0.12em] text-[#737373] uppercase">
-                    Response
-                  </p>
-                  <pre className="mt-2 overflow-x-auto rounded-xl border border-white/[0.06] bg-[#0a0a0a] p-4 font-mono text-xs leading-relaxed text-white/85">
-                    {ep.response}
-                  </pre>
+                <div className="min-w-0">
+                  <p className={label}>Response {ep.status}</p>
+                  <pre className={`${pre} max-h-[28rem]`}>{pretty(ep.response)}</pre>
+                  {ep.terms && (
+                    <p className="mt-3 text-xs leading-relaxed text-[#8c8c8c]">{ep.terms}</p>
+                  )}
                 </div>
               </div>
             </article>
           ))}
+          <p className="text-sm text-[#8c8c8c]">
+            Lock statuses: <code className={code}>pending</code>,{" "}
+            <code className={code}>active</code>, <code className={code}>settled</code>,{" "}
+            <code className={code}>cancelled</code>, <code className={code}>defaulted</code> and{" "}
+            <code className={code}>expired</code>. Every operation, with its errors, is in the{" "}
+            <a href={`${docsUrl}/reference`} className="text-white underline underline-offset-4">
+              API reference
+            </a>
+            .
+          </p>
         </section>
 
-        <section id="spread" className="mt-16 grid gap-6 md:grid-cols-2">
-          <div className="rounded-2xl border border-white/[0.09] bg-[#131313] p-7">
-            <h2 className="text-xl font-medium text-white">Client Spread (0–5% Markup)</h2>
+        <section className="mt-16 grid gap-6 md:grid-cols-2">
+          <div id="markup" className="rounded-2xl border border-white/[0.09] bg-[#131313] p-7">
+            <h2 className="text-xl font-medium text-white">Partner markup (0–5%)</h2>
             <p className="mt-3 text-sm leading-relaxed text-[#8c8c8c]">
-              Platforms pass <code className="font-mono text-white">clientSpreadBps</code> (0 to
-              500) on quote requests. The partner markup is included in the quote breakdown and
-              settled directly in USDC to your partner fee address when the lock is funded.
+              Pass <code className={code}>markupBps</code> (0 to 500) on a quote; without it, your
+              organisation&apos;s default applies. The amount is fixed on the quote as{" "}
+              <code className={code}>partnerMarkup</code>, paid up front with the fee, and sent to
+              you in the lock&apos;s own transaction. The locked <code className={code}>rate</code>,
+              the <code className={code}>deposit</code> and the settlement amount do not change. A
+              customer token cannot set it.
             </p>
           </div>
           <div id="webhooks" className="rounded-2xl border border-white/[0.09] bg-[#131313] p-7">
-            <h2 className="text-xl font-medium text-white">Signed Lifecycle Webhooks</h2>
+            <h2 className="text-xl font-medium text-white">Signed webhooks</h2>
             <p className="mt-3 text-sm leading-relaxed text-[#8c8c8c]">
-              Subscribe to <code className="font-mono text-white">lock.created</code>,{" "}
-              <code className="font-mono text-white">lock.matured</code>,{" "}
-              <code className="font-mono text-white">lock.settled</code>, and{" "}
-              <code className="font-mono text-white">lock.exited</code>. Verify deliveries with{" "}
-              <code className="font-mono text-white">X-Certa-Signature</code> (HMAC-SHA256).
+              Subscribe to{" "}
+              {EVENT_TYPES.map((t, i) => (
+                <span key={t}>
+                  <code className={code}>{t}</code>
+                  {i < EVENT_TYPES.length - 2 ? ", " : i === EVENT_TYPES.length - 2 ? " and " : ""}
+                </span>
+              ))}
+              . Each delivery carries <code className={code}>Certa-Signature: t=…,v1=…</code>, an
+              HMAC-SHA256 of the timestamp and the raw body. See{" "}
+              <a
+                href={`${docsUrl}/guides/webhooks`}
+                className="text-white underline underline-offset-4"
+              >
+                Handle webhooks safely
+              </a>
+              .
             </p>
           </div>
         </section>

@@ -8,6 +8,9 @@
  *   4. POSTs claim their Idempotency-Key, run in one transaction with the stored response,
  *      and replay that response for 24 hours.
  *   5. Errors leave in one shape.
+ *   6. A platform admin's request for another organisation (Certa-On-Behalf-Of) is audited:
+ *      one row per read, whatever it answered; a write is audited by its handler where it
+ *      audits, else by the router, and a refused write by the router.
  */
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -18,8 +21,11 @@ import {
   AuthError,
   Idempotency,
   SESSION_COOKIE,
+  addressKey,
+  audit,
   requestHash,
   requireScope,
+  safeError,
   type Db,
   type Principal,
   type RequestLimiter,
@@ -145,9 +151,47 @@ export class V1Router {
 
   sendError(reply: FastifyReply, e: unknown, requestId: string) {
     const err = toApiError(e);
-    if (err.status >= 500) reply.log.error({ err: e }, "request failed");
+    // The short message only: viem errors carry the RPC URL, which may hold a provider key.
+    if (err.status >= 500) reply.log.error({ error: safeError(e) }, "request failed");
     for (const [k, v] of Object.entries(err.headers)) void reply.header(k, v);
     return reply.code(err.status).send(errorBody(err, requestId, this.d.docsBase));
+  }
+
+  /** One audit row for a request made on behalf of another organisation (decision P4). */
+  #recordOnBehalf(
+    db: Db,
+    action: "on_behalf_of.read" | "on_behalf_of.write",
+    op: SpecOperation,
+    p: Principal,
+    req: FastifyRequest,
+    status: number,
+  ) {
+    return audit(db, p, action, `organisation:${p.organisationId}${req.url.split("?")[0]}`, {
+      after: { operationId: op.operationId, query: req.query ?? {}, status, requestId: req.id },
+    });
+  }
+
+  /**
+   * Run a read made on behalf of another organisation, then audit it (decision P4): the admin
+   * as actor, the resource read as target, what it answered. One row per request, refusals
+   * included, never one per item listed.
+   */
+  async #auditedRead(
+    op: SpecOperation,
+    p: Principal,
+    req: FastifyRequest,
+    run: () => Promise<Reply>,
+  ): Promise<Reply> {
+    const record = (status: number) =>
+      this.#recordOnBehalf(this.d.db, "on_behalf_of.read", op, p, req, status);
+    try {
+      const out = await run();
+      await record(out.status);
+      return out;
+    } catch (e) {
+      await record(toApiError(e).status);
+      throw e;
+    }
   }
 
   async #run(
@@ -229,7 +273,7 @@ export class V1Router {
         ? `key:${principal.actor.id}`
         : user
           ? `user:${user.id}`
-          : `ip:${req.ip}`;
+          : `ip:${addressKey(req.ip)}`; // a whole IPv6 /64 counts as one client
     const taken = await this.d.limiter.take(who, now.getTime());
     if (!taken.ok) {
       throw new ApiError(
@@ -255,7 +299,10 @@ export class V1Router {
       req,
     });
 
-    if (op.method !== "post") return handler(call(this.d.db));
+    if (op.method !== "post") {
+      if (principal === NO_PRINCIPAL || !principal.onBehalfOf) return handler(call(this.d.db));
+      return this.#auditedRead(op, principal, req, () => handler(call(this.d.db)));
+    }
 
     // POST: claim the key, run in one transaction with the stored response.
     const key = header(req, "idempotency-key")!;
@@ -292,15 +339,32 @@ export class V1Router {
       );
     }
     const stored = (out: Reply) => ("replayBody" in out ? out.replayBody : out.body);
+    const onBehalf = principal !== NO_PRINCIPAL && principal.onBehalfOf;
+    /**
+     * Every write made on behalf of another organisation is audited once (decision P4). Most
+     * handlers audit their change themselves, with more detail than the router has; for one
+     * that does not (a quote, a sandbox quote expiry) the router writes `on_behalf_of.write`,
+     * in the same transaction. Watching the handler's audit_log writes, instead of listing
+     * which handlers audit, keeps a new handler from slipping through or writing two rows.
+     */
+    const runHandler = async (db: Db): Promise<Reply> => {
+      if (!onBehalf) return handler(call(db));
+      const watched = watchAuditWrites(db);
+      const out = await handler(call(watched.db));
+      if (!watched.audited()) {
+        await this.#recordOnBehalf(db, "on_behalf_of.write", op, principal, req, out.status);
+      }
+      return out;
+    };
     try {
       if (!transaction) {
-        const out = await handler(call(this.d.db));
+        const out = await runHandler(this.d.db);
         await idem.finish(scope, key, out.status, stored(out));
         return out;
       }
       return await this.d.db.$transaction(
         async (tx: Prisma.TransactionClient) => {
-          const out = await handler(call(tx));
+          const out = await runHandler(tx);
           // Headers are not stored, so a replayed sign-in never hands out the session again,
           // and a one-time secret is stored only as its replayBody (without the secret).
           await new Idempotency(tx, () => now).finish(scope, key, out.status, stored(out));
@@ -316,9 +380,37 @@ export class V1Router {
       } else {
         await idem.release(scope, key);
       }
+      // A refused write on behalf of another organisation is audited too, outside the
+      // transaction that rolled back: the attempt is what matters, as for reads.
+      if (onBehalf) {
+        await this.#recordOnBehalf(this.d.db, "on_behalf_of.write", op, principal, req, err.status);
+      }
       throw e;
     }
   }
+}
+
+/**
+ * `db` as seen by one handler, noting whether the handler wrote to audit_log through it (the
+ * `audit` helper and anything else call `auditLog.create`). Methods are bound to the real
+ * client, so Prisma never sees the proxy as `this`.
+ */
+function watchAuditWrites(db: Db): { db: Db; audited: () => boolean } {
+  let audited = false;
+  const bind = (target: object, k: string | symbol) => {
+    const v: unknown = Reflect.get(target, k);
+    return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+  };
+  const auditLog = new Proxy(db.auditLog, {
+    get(t, k) {
+      if (k === "create" || k === "createMany" || k === "createManyAndReturn") audited = true;
+      return bind(t, k);
+    },
+  });
+  const watched = new Proxy(db, {
+    get: (t, k) => (k === "auditLog" ? auditLog : bind(t, k)),
+  });
+  return { db: watched, audited: () => audited };
 }
 
 /** Map anything thrown to the public error shape. */

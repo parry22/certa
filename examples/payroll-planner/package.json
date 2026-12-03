@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@certa/sdk": "workspace:*"
+    "@certa-fx/sdk": "workspace:*"
   },
   "devDependencies": {
     "@certa/tsconfig": "workspace:*",

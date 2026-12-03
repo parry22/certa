@@ -178,16 +178,16 @@ has no contract addresses when it doesn't.
 
 ### Decisions approved
 
-| #   | Decision              | Choice                                                                                                                                           |
-| --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Upgradeability        | **None in v1.** No proxies. Fix by pause, redeploy, migrate                                                                                      |
-| 2   | Deposit and fee       | Both in USDC at creation. Deposit 5–10% of the USDC notional (set by the quote, bounded on-chain). Fee bounded at 1%                             |
-| 3   | EURC at maturity      | Settlement holds a USDC/EURC float, topped up by TREASURY (buying EURC through StableFX). Exact payout; a short float is owed (Q1 below)         |
-| 4   | Pool reserve per lock | 10% of the USDC notional, inside the 60% utilisation cap                                                                                         |
-| 5   | Default grace         | 48 hours after maturity; then KEEPER seizes the deposit to the pool                                                                              |
-| 6   | Fee split             | 50% pool / 50% protocol; partner share comes out of the protocol half                                                                            |
-| 7   | Min tenor             | ~~7 days on mainnet~~ 1 hour on mainnet since 2026-12-02 (weekend and intraday locks); 10 minutes on testnet and local (deploy-time `MIN_TENOR`) |
-| 8   | ADMIN                 | Deployer EOA on testnet; a Safe on mainnet                                                                                                       |
+| #   | Decision              | Choice                                                                                                                                                              |
+| --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Upgradeability        | **None in v1.** No proxies. Fix by pause, redeploy, migrate                                                                                                         |
+| 2   | Deposit and fee       | Both in USDC at creation. Deposit 5–10% of the USDC notional (set by the quote, bounded on-chain). Fee capped at 1% (`maxFeeBps` 100; `setParams` refuses over 10%) |
+| 3   | EURC at maturity      | Settlement holds a USDC/EURC float, topped up by TREASURY (buying EURC through StableFX). Exact payout; a short float is owed (Q1 below)                            |
+| 4   | Pool reserve per lock | 10% of the USDC notional, inside the 60% utilisation cap                                                                                                            |
+| 5   | Default grace         | 48 hours after maturity; then KEEPER seizes the deposit to the pool                                                                                                 |
+| 6   | Fee split             | 50% pool / 50% protocol; partner share comes out of the protocol half                                                                                               |
+| 7   | Min tenor             | ~~7 days on mainnet~~ 1 hour on mainnet since 2026-12-02 (weekend and intraday locks); 10 minutes on testnet and local (deploy-time `MIN_TENOR`)                    |
+| 8   | ADMIN                 | Deployer EOA on testnet; a Safe on mainnet                                                                                                                          |
 
 Also decided while building (within the approved plan):
 
@@ -807,3 +807,293 @@ Made while building Phase 5, inside the approved decisions. Each can be changed 
   is 20 minutes old (a third of OracleAdapter's 1-hour staleness limit) or 5 bps away from the
   mock price (inside the oracle's 15 bps feed agreement and LockManager's 300 bps quote
   check). A real feed adapter still needs approval before it replaces this.
+
+## Gaps closed before Phase 6 (2026-12-03)
+
+A review of Phases 1–5 (contracts, engine, API, keeper, SDKs, widget, docs, deploy) before
+planning Phase 6. No contract, fee, buffer, limit or lock-lifecycle change; nothing on mainnet.
+The contracts review found no fund-loss, access-control or rounding defect. Uncommitted.
+
+| Item                             | What changed and why                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A failed pause was never retried | The risk monitor set an event's id before sending the pause, so after one failed pause transaction every later tick skipped it and new locks stayed open for the whole hard breach. A failed pause is now tried again every tick until it goes through or the condition clears. Events adopted after a restart are not re-paused: ADMIN may have unpaused on purpose (D8) |
+| Reconciliation raced the indexer | The chain was read at the latest block while the mirror trails by the confirmations and a poll, so a lock created or settled just before the daily run was a hard mismatch and paused new locks. The chain is now read at the LockManager indexer cursor's block, with the mirror read between two equal cursor reads                                                     |
+| Buffer widening after a restart  | `PrismaBufferControl.resume()` was never called, so after a restart a widened k was never restored (D4 says 15 minutes after) and a new soft breach widened it a second time. The control adopts an earlier widening on first use. The params version and its audit row are now one transaction                                                                           |
+| Indexer covers every contract    | FeeRouter (fees, partner markups, deferred payments), CollateralEscrow (deposit releases) and OracleAdapter (`PairOracleSet`) are recorded into `chain_event`. The ABI drift test now checks every streamed contract                                                                                                                                                      |
+| Webhook SSRF guard               | `[::ffff:169.254.169.254]` (which Node rewrites to `::ffff:a9fe:a9fe`) passed as public. IPv4-mapped and -translated addresses are checked as the IPv4 inside; `::/96`, 6to4, NAT64 and Teredo ranges are refused outright                                                                                                                                                |
+| Customer tokens and markup       | A `ct_` token could send `markupBps: 0` (skipping the partner's markup) or its own `receiver`. Both now get 403 `FORBIDDEN`; the organisation's default markup applies and the payout goes to the customer's wallet                                                                                                                                                       |
+| Client IP behind a proxy         | `API_TRUST_PROXY` (unset: none; a comma list of IPs or CIDRs, or `loopback`, `linklocal`, `uniquelocal`; `true`, `*` and hop counts refused). Without it every caller behind Coolify shared one IP: 5 sandbox sign-ups an hour for everyone, and one unauthenticated rate-limit bucket                                                                                    |
+| `Retry-After` on every 429 (P11) | The per-customer quote cap now sends it                                                                                                                                                                                                                                                                                                                                   |
+| Secrets in logs                  | `safeError` (`@certa/platform`) logs viem's short message with every URL replaced by `<url>`; the API and keeper use it. An RPC URL can carry a provider key                                                                                                                                                                                                              |
+| KYB sync                         | One case that throws no longer stops every later case; failures come back as `failed`                                                                                                                                                                                                                                                                                     |
+| Customer token audit             | Creating a token writes `customer_token.created` to `audit_log` (never the token)                                                                                                                                                                                                                                                                                         |
+| Keeper paging                    | Settlement at maturity tried only the first 200 matured locks, and locks waiting for a person in production stayed first for ever. Each pass now continues where the last stopped and wraps round; waiting locks are rechecked hourly. `lock.maturing` and `deposit.low` page through every lock, not the first 500                                                       |
+| Keeper intervals                 | An empty `KEEPER_*_INTERVAL_S` read as 0 ms; empty now means the default, and anything not positive stops the keeper at start                                                                                                                                                                                                                                             |
+| SDKs                             | Both retry `409 IDEMPOTENCY_KEY_IN_USE` with the same key; a replayed create without its one-time secret throws `SECRET_NOT_REPLAYED` instead of returning an object without it; Python imports on 3.13+ (CI runs 3.9, 3.12, 3.13); Python webhook checks return false on non-ASCII input; TS needs Node 20 and no longer relies on `URLSearchParams.size`                |
+| Widget                           | The locked state shows the guaranteed amount with its currency                                                                                                                                                                                                                                                                                                            |
+| Docs and samples                 | The TS Quickstart runs as `quickstart.mts` (top-level await); the faucet's once-a-day limit is explained; the payroll planner's fee column includes the partner markup like its total; `packages/sdk` has a README                                                                                                                                                        |
+| Hosted sandbox                   | The hedger had no `RISK_PRIVATE_KEY` and would crash-loop (with mock venues it runs the risk loop). Added to `deploy/compose.sandbox.yml` and the README. `.env.example` gains the Phase 5 variables and `API_TRUST_PROXY`                                                                                                                                                |
+| Flaky test                       | The quote engine's "reads together" test used a 140 ms wall-clock bound and failed when every suite ran at once. It now counts reads in flight                                                                                                                                                                                                                            |
+| Docs                             | Phase 1 decision 2 now says the fee is capped at 1% (`setParams` refuses over 10%); the audit notes mark the Postgres-owner issue fixed                                                                                                                                                                                                                                   |
+
+### Still open (proposed, not built)
+
+Nine rows were closed on 2026-12-03; see "Discrepancies closed after the Phase 6 build" and
+"Your decisions on the open items" below.
+
+| Item                                               | Why it is not fixed yet                                                                         | Proposed            |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------- |
+| Reconciliation compares fewer fields than it could | Maturity, deposit, customer, receiver, escrow totals and per-customer exposure are not compared | With the item above |
+
+## Phase 6: Marketing website (2026-12-03)
+
+### Decisions approved
+
+Approved 2026-12-03 as recommended in [phase-6-plan.md](phase-6-plan.md) (W1–W14). In short:
+build on the uncommitted `apps/web` redesign once its author agrees, after fixing its wrong
+claims (W1); keep the competitor-review headline with the brief's subline (W2); the brief's
+three paths as the hero's actions, "Lock your runway" opening a waitlist until Phase 7 (W3); a
+site server route calling the sandbox `/v1/rates` with a server-only `sk_test_` key and a
+labelled fallback (W4, W5); the brief's routes (W6); only approved prices, no volume tiers (W7);
+`POST /v1/site/interest` for waitlists and demo requests, no email sent (W8); a booking link
+from config (W9); self-hosted Umami on the Alpha VPS (W10); legal, security and compliance pages
+as structure marked "Draft: for counsel" (W11); two MDX blog posts published only after you
+approve the text (W12); English only, ready for more locales (W13); hosted with Coolify on the
+Alpha VPS, no domain bought, status link hidden until X16 (W14).
+
+### One design system for the site and every app (2026-12-03)
+
+The site's look from `ed44063` (near-black field, white ink, hairline borders, a white pill as
+the only accent, Geist and Geist Mono, tabular figures) now lives in `@certa/ui/styles.css`, so
+the site, Runway Lock, Pool, Partners, Admin and both docs apps share one source. The teal
+accent and the light theme are gone: apps are dark only, like the site.
+
+- **Tokens:** `paper`, `surface`, `surface-2/3`, `ink`, `ink-muted`, `ink-dim`, `line`,
+  `line-strong`; the accent scale is tints of white, with `accent-ink` for text on the pill.
+  Status colours stay, for badges and alerts only.
+- **Shared classes:** `fyn-wrap`, `fyn-h1`, `fyn-h2`, `fyn-card`, `fyn-pill-light`,
+  `fyn-pill-dark`, `fyn-link-underline`, the entrance motion and an `eyebrow` utility. The site's
+  stylesheet keeps only its own motion (charts, reveals, module motifs).
+- **Components:** Button, Badge, Table and Input restyled to match; new `BrandMark`, `Wordmark`,
+  `AppHeader`, `AppFooter` and `LockSummary`. `LockSummary` requires the fee, deposit,
+  settlement date and counterparty beside the rate (the brief's rule).
+- **App shells** (runway, pool, partners, admin) restyled. Figures are labelled examples or come
+  from approved config (0.30% fee, 5% deposit, risk limits); counterparty "<name> (testnet)".
+  The Scalar reference on the docs site is forced dark with the same colours.
+
+### Website offers built into the apps (2026-12-03)
+
+You confirmed every claim on the website is yours and asked for each offer to exist in the apps.
+Four stay website-only by your choice: Spot & Target strikes, volume fee tiers, pool treasury
+yield and hedging on Circle StableFX. Everything else is built on the sandbox (Arc testnet).
+
+| Item                | What changed                                                                                                                                                                                                                                                                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-lock max        | **$100,000** (was $50,000), your decision. `risk.maxPerLockUsdcMinor` in `@certa/config` and `DeployCerta.s.sol`. Live on Arc testnet: `SetLimits.s.sol` set it on RiskManager `0xBD74…8bBa` in tx `0xf8df7848…ad2fbe` (block 75348317); read back as 100,000 USDC                                       |
+| Waitlists and demos | W8 built: `POST /v1/site/interest` (public, every mode, 10 an hour per address, needs an Idempotency-Key like every POST), table `site_interest` (no IP stored; `certa_app` may insert and read, not update), read through `GET /admin/site-interest`                                                    |
+| Runway Lock app     | Sign in with a sandbox key or create a sandbox account; locks from 1 hour to 365 days at an exact date and hour or presets, with the weekend bridge; payment schedules (one lock per date, retry-safe idempotency keys); exposure map; mark-to-market and early exit; sandbox faucet, advance and settle |
+| Partners dashboard  | Overview with markup earned; customers, KYB and customer tokens with the Lock-button snippet; quotes with 0–5% markup; locks; webhooks (secret shown once, rotate, delete); events with replay. API-key management waits for session sign-in (keys cannot mint keys)                                     |
+| Pool app            | Live on-chain pool figures and limits; deposit (exact approve), withdrawal request, claim, partial claim and cancel from an injected wallet; mainnet waitlist. No yield claimed                                                                                                                          |
+| Admin console       | Operator signs in with `ADMIN_API_TOKEN`; reconciliation review with a required note (never unpauses); waitlist and demo requests with paging and a CSV export guarded against formula injection                                                                                                         |
+| Docs                | `apps/docs` examples rewritten from `openapi.yaml` and checked by a test; new guides on weekend and intraday locks, payment schedules and early exit; changelog 0.2.0                                                                                                                                    |
+
+Gaps found while building: the early-exit price and the missing lock label are fixed below;
+still open: the sandbox faucet (25 USDC a day) funds only small managed locks; long schedules can
+outlive their 30 s quotes and are requoted; the apps sign in with a sandbox key because
+magic-link email has no sender yet.
+
+### Discrepancies closed after the Phase 6 build (2026-12-03)
+
+The six "Still open" rows from before Phase 6 that had a proposed fix, the gaps found while
+building the apps, and two CI failures. No contract, fee or buffer change.
+
+| Item                            | What changed                                                                                                                                                                                                                                                                     |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Early exit priced again (new)   | `POST /v1/locks/{id}/cancel` takes `maxCost`: send the previewed cost and the call is refused with `422 PRICE_MOVED` (`detail.cost` has the new cost) if it went up. Runway Lock sends it and shows the new price                                                                |
+| Lock reference (new)            | Locks take an optional `reference` (your invoice or schedule label, up to 100 characters) and `GET /v1/locks?reference=` filters on it. Runway Lock keeps schedule labels; Partners shows it                                                                                     |
+| Sandbox partner activation      | `POST /v1/sandbox/partner/activate` calls `FeeRouter.setPartner` so markups work, and sign-up tries it once. It works only where the API holds FeeRouter's admin key: a local run of the sandbox contracts. The hosted sandbox answers 422 and partners quote with `markupBps` 0 |
+| Webhooks in the spec            | `openapi.yaml` has a `webhooks:` section (8 events) with the `Certa-Signature` header; the TS SDK types are generated from it                                                                                                                                                    |
+| Spec error descriptions         | The three wordings now match the code, checked by a test. A customer token from the wrong origin stays `401` (the docs said 403)                                                                                                                                                 |
+| On-behalf-of reads audited (P4) | Reads made with `On-Behalf-Of` write an audit row naming the acting key or member; `startKyb` records who asked, not only the customer                                                                                                                                           |
+| P&L day survives restarts       | Table `pnl_day` stores each day's start and a close checkpoint. A restart within the day carries on; across midnight the new day starts from the stored close, so a loss while the process was down counts today. Kept in Phase 6 rather than Phase 8                            |
+| Config vs chain                 | The risk worker compares the config's risk limits, pool utilisation, reserve, withdrawal notice and feed staleness with the deployed contracts at start and hourly: one soft risk event per field that differs (never a pause), shown in `/health`                               |
+| Guide snippets run in CI (X14)  | Every guide snippet is a file under `sites/docs/samples/guides` that typechecks (TS) or compiles (Python) in CI; the guide pages read the files                                                                                                                                  |
+| Widget focus on re-quote        | The widget updates its shadow DOM in place, so focus stays on "Lock rate" through each re-quote; an axe and keyboard test covers it                                                                                                                                              |
+| Client address from the apps    | The site and Pool forward the caller's address in `X-Forwarded-For`; the API reads it only from addresses in `API_TRUST_PROXY`, so app servers no longer share one rate limit                                                                                                    |
+| Flaky audit test                | `packages/hedging/src/prisma.test.ts` read "the latest" audit row, but rows written in one transaction share `created_at`; it now looks rows up by their params version                                                                                                          |
+| Phase 5 CI                      | The Phase 5 site imported `BrandMark` and the shared site classes from Phase 6's `@certa/ui`; the Phase 5 branch now defines them in the web app                                                                                                                                 |
+
+API changelog: `reference` on locks and the `reference` list filter, `maxCost` and `PRICE_MOVED`
+on cancel, `POST /v1/sandbox/partner/activate`, and the `webhooks:` section. All additive.
+
+### Your decisions on the open items (2026-12-03)
+
+| Item                            | Your decision                               | What changed                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reconciliation with mock venues | Run it without the venue check              | The hedger (which holds the mock venues) runs it daily after UTC midnight: chain vs mirror, exposure and pool reserves. The venue-vs-fills check is skipped while venues are mocks (`checked.venues` is 0). A mismatch still opens a hard event and pauses. The risk worker runs it as before with real venues; both share `dailyReconciliation`                                                                                                                             |
+| Sandbox routes outside sandbox  | Keep the code if right; make the docs match | Confirmed: every `/v1/sandbox` route answers `422 NOT_AVAILABLE_IN_MODE` outside the sandbox, now tested route by route. 422 is right: the route exists and the environment refuses, the same code the API uses for other mode limits. The Phase 5 plan, spec, guide and both SDKs now say 422, never 404                                                                                                                                                                    |
+| Magic-link email                | Use Google sign-in instead                  | See "Google sign-in" below. No email sender is needed                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Faucet                          | You add testnet USDC; keep consumption low  | 15 test USDC per grant (was 25 USDC and 25 EURC), EURC only on request (`eurc: true`), and at most 300 USDC a day across all organisations (`503 FAUCET_EMPTY` with `Retry-After` past it). All three can be changed in the hosted sandbox's env. The Quickstart (a 10 USDC lock) still fits in one grant                                                                                                                                                                    |
+| Markups in the hosted sandbox   | Make it work, at no cost                    | `SANDBOX_PARTNER_ADMIN_PRIVATE_KEY` holds FeeRouter's admin role on the sandbox contracts only (granted by `DeploySandbox` from `SANDBOX_PARTNER_ADMIN`, or `GrantSandboxPartnerAdmin.s.sol` for an existing deployment). Activation is then automatic at sign-up and from Partners. Test gas only; never on the main deployment                                                                                                                                             |
+| Phase 5 acceptance 1 and 4      | Accepted                                    | The timed Quickstart is accepted. Publishing 0.1.0: `.github/workflows/release.yml` publishes `@certa/sdk`, `@certa/widget` and `certa` on a `v*` tag that matches every version. It needs, from you: an npm automation token as `NPM_TOKEN` and ownership of the `@certa` npm scope (the name exists on npm; if it is not yours, the fallback is `@certa-fx/*`), and a PyPI trusted publisher for `certa` (environment `pypi`). Nothing is published until you push the tag |
+| Local database                  | Reset as needed                             | Reset so the indexer mirrors the current local contracts                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| W6, W10, W12, W13               | Build them                                  | See "Website routes, blog, analytics and locales" below                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+### Google sign-in (2026-12-03)
+
+| Item                      | What changed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sign-in for the apps (P4) | Google replaces the magic-link email, so no email sender is needed (free OAuth client, no paid service). `POST /v1/auth/google` takes the ID token from the app's server-side code flow (PKCE, `state` cookie), checks Google's RS256 signature (cached JWKS), issuer, audience (`GOOGLE_CLIENT_IDS`), expiry and `email_verified`, then finds or creates the user by lower-cased email and answers like `POST /v1/auth/session`. Runway and Partners show "Continue with Google" when `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` are set; sandbox-key sign-in stays. Partners manages API keys for Google-signed-in owners and admins. The magic-link routes and code stay, unused |
+
+### Website routes, blog, analytics and locales (2026-12-03)
+
+W6, W10, W12 and W13, built from the site's existing copy and config only; no new claims.
+
+| Item            | What changed                                                                                                                                                                                                                                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Routes (W6)     | `/crypto-companies` (was `/hedging`) and `/platforms` (was `/treasury`), content unchanged, with permanent redirects from the old paths; new `/agencies`, `/pool` (risk limits from config, waitlist link, no yield claim), `/security` (every section "Draft — for counsel"), `/blog`; a sitemap; header and footer link every route |
+| Locales (W13)   | English only: `apps/web/messages/en.ts` for shared strings, `lang` from the locale, a switcher that renders nothing until a second locale exists                                                                                                                                                                                      |
+| Blog (W12)      | MDX (`@next/mdx`). Two drafts from decisions.md, "Why stablecoin businesses need FX certainty" and "How Certa hedges your lock", in `apps/web/content/blog`. **Waiting for your approval**: drafts are not listed, 404 and stay out of the sitemap until `published: true` in `content/blog/posts.ts`                                 |
+| Analytics (W10) | Umami 3.5.1 self-hosted (`deploy/compose.analytics.yml`), loaded only when `NEXT_PUBLIC_UMAMI_SRC` and `NEXT_PUBLIC_UMAMI_WEBSITE_ID` are set, honouring Do Not Track. Events: `calculator_used`, `cta_clicked` (which CTA), `signup_started`, `sandbox_key_created`; none carries an email, company or key                           |
+
+## Review of Phases 1–6 (2026-12-04)
+
+A full review of contracts, engine, workers, API, apps, SDKs, docs, deploy and CI. The contracts
+review again found no fund-loss, access-control or rounding defect. No contract, fee, buffer,
+limit or lock-lifecycle change; nothing deployed or published. Uncommitted.
+
+### Bugs fixed
+
+| Area                     | What was wrong, and the fix                                                                                                                                                                                                                                                                                          |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CI (PR #9)               | `@certa/db`'s `test` and `build` both ran `prisma generate` at once, so `tsc` read a half-written folder. Only `build` generates; `test`, `lint` and `typecheck` wait for it (`packages/db/turbo.json`)                                                                                                              |
+| Open redirect (security) | `?next=/%09/evil.com` passed the apps' check and the Google callback sent the user to evil.com. Runway, Partners and Admin now refuse control characters and backslashes (raw or encoded), resolve against a throwaway origin, require the same origin and refuse a `//` path                                        |
+| Webhook delivery         | One slow-drip receiver could hang delivery for every organisation (the timeout was an idle timeout) and let leases expire into double sends. One hard deadline now covers the whole exchange, and at most 64 KB of the answer is read                                                                                |
+| Faucet and managed locks | The chain send happened inside the idempotent database transaction, so a failed commit after the send let a retry send again. The faucet commits its grant before sending; a managed lock checks the quote's nonce before sending again and leaves the row for the indexer to link                                   |
+| Reconciliation pause     | A pause a run could not send was never retried (the risk monitor leaves reconciliation events alone). The daily scheduler retries it every minute until it goes through                                                                                                                                              |
+| Missed daily run         | A hedger down or restarted across UTC midnight skipped that day's reconciliation. At start it runs at once when today has no stored run                                                                                                                                                                              |
+| On-demand reconciliation | Approved in Phase 3 but nothing could trigger it, and with mock venues the risk worker threw. `POST /admin/reconciliation/run` (admin token) queues it; the risk worker forwards it to the hedger while venues are mocks; the Admin console has "Run reconciliation now"                                             |
+| Buffer after restart     | A restart inside the 15-minute cool-down left k widened for good, and a failed restore write was forgotten. The monitor checks for a widening at start and restores it after the cool-down; the widening is forgotten only once the restore is written                                                               |
+| Hedge sweeps overlapped  | A sweep slower than 10 s (vault draws wait for receipts) overlapped the next, which could draw margin twice. Sweeps and snapshots never overlap                                                                                                                                                                      |
+| Ledger day lost          | If posting a finished day's ledger failed, that day was never posted (the new day was already stored) and the risk rules skipped that tick. The day is kept and retried every tick; the rules run regardless                                                                                                         |
+| Indexer env              | `INDEXER_CONFIRMATIONS=` (as `.env.example` ships it) meant 0 confirmations; an empty `INDEXER_BATCH_BLOCKS` looped forever. Empty now means the default; bad values stop the indexer at start                                                                                                                       |
+| Quote expiry paging      | Only the first 200 pending locks were looked at, so stuck rows hid expired ones. Every pending lock is paged through                                                                                                                                                                                                 |
+| Magic link               | Still public while unused, and the mock email outbox grew without limit. The routes answer 503 `UNAVAILABLE` unless `CERTA_MAGIC_LINK=1`; the outbox keeps the last 100                                                                                                                                              |
+| On-behalf-of writes      | Quotes and quote expiry made with `On-Behalf-Of` wrote no audit row. Every such POST is audited exactly once, refusals included                                                                                                                                                                                      |
+| Customer tokens          | The origin was compared verbatim (`https://Shop.example.com:443` never matched the browser's); a token outlived the revoked key that made it. Origins are normalised; a revoked key's tokens are refused                                                                                                             |
+| Per-IP limits            | An IPv6 client rotated freely inside its /64, and the sign-up limiter never pruned. Addresses are keyed by /64 (IPv4-mapped by the IPv4); the limiter prunes                                                                                                                                                         |
+| Admin review             | A non-UUID run id answered 500. It answers 404                                                                                                                                                                                                                                                                       |
+| Pool waitlist            | A new idempotency key per call recorded a retry twice, and the page promised an email nothing sends. One key per submission; the copy says the request is saved                                                                                                                                                      |
+| Site and apps            | "Our desk will reply within one business day" (unagreed) removed; hero figures labelled "Example" with fee, deposit, date and counterparty beside the rate; calculator figures say "Indicative payout"; fee and deposit text comes from config with a test; product name from `productName()` in Runway and Partners |
+| Widget snippet           | Partners showed an unpkg URL for an unpublished package under a scope we may not own. The URL comes from `NEXT_PUBLIC_CERTA_WIDGET_URL` (optional SRI hash); unset, no snippet is shown                                                                                                                              |
+
+### Discrepancies closed
+
+| Item                              | What changed                                                                                                                                                                                                                                                    |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reconciliation fields (open item) | Also compares each lock's deposit, rate, maturity, customer and receiver; `CollateralEscrow.totalHeld` against the active deposits; and `RiskManager.customerExposure` per customer against their active locks, on-chain and in the mirror. Admin explains each |
+| Indexer stall (new rule)          | Nothing noticed a stopped indexer: new locks went unhedged and reconciliation still passed. Soft risk event `indexer_lag` when the cursor is more than 600 blocks behind the head for 2 minutes (alert and widen; never pauses). Defaults in code, not config   |
+| Release versions                  | `CHANGELOG.md` says 0.2.0 but every package said 0.1.0, so the release check could never pass for 0.2.0. All four (npm, PyPI, `__version__`) are 0.2.0; the release check covers `__version__`                                                                  |
+| Python SDK                        | `request(..., on_behalf_of=)` sends `Certa-On-Behalf-Of`, like the TS SDK                                                                                                                                                                                       |
+| Hosted sandbox env                | `ADMIN_API_TOKEN`, `GOOGLE_CLIENT_IDS` (API) and `SLACK_WEBHOOK_URL`, `SLACK_ONCALL_GROUP` (hedger) were not passed through, so review, Google sign-in and paging could not work there                                                                          |
+| `.env.example`                    | `KEEPER_FEED_INTERVAL_S` comment corrected (empty means the default); `SANDBOX_PARTNER_ADMIN` added (without it the deploy skips the markup grant); widget URL variables added                                                                                  |
+| Guide snippets                    | Python guide snippets are now compiled in CI on 3.9, 3.12 and 3.13 (they were only matched against SDK names)                                                                                                                                                   |
+| Website deploy (W14)              | `output: "standalone"`, a `web` target in `deploy/Dockerfile`, `deploy/compose.site.yml` and a "Website" section in `deploy/README.md`                                                                                                                          |
+| CTA links                         | A test fails on any hard-coded or localhost href in the site's source; CI builds with placeholder app URLs so the rendered-link check runs                                                                                                                      |
+| Webhook event count               | This log said 12 events in the spec; it is 8                                                                                                                                                                                                                    |
+
+### Still open
+
+| Item                                       | Why                                                                                                         |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Licence placeholder (W11)                  | None in the footer or on `/legal`                                                                           |
+| Nightly samples against the hosted sandbox | Needs the hosted sandbox deployed first                                                                     |
+| Faucet low-balance alert                   | The Phase 5 plan's alert below a floor was never built                                                      |
+| Managed lock retry after the indexer links | Answers 409 `QUOTE_USED`; the lock is linked, but as `unsigned` and without its `reference`                 |
+| Ledger with no lock open                   | A day's hedge result, funding and fees are dropped when no lock was open that day                           |
+| Sandbox partner key                        | Holds FeeRouter's full admin role on the sandbox contracts (approved); a narrower role is a contract change |
+
+The home page order and the website caveats were closed the same day: see the next section.
+
+## Owner decisions after the review (2026-12-04)
+
+| #   | Decision                                                                                                                                                                                                                                 |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Review fixes committed and pushed to `phase-6` (PR #9)                                                                                                                                                                                   |
+| D2  | #6, #7 and #8 merged into `main` by the owner; #9 targets `main` and Claude merges it (merge commit) once every check is green                                                                                                           |
+| D3  | **The plan's three paths in the hero**, in the redesign's look: "Lock your runway", "Get a sandbox key", "Join the pool waitlist". The calculator takes 1–365 days (7, 30 and 60 as quick picks) and the home page shows the swing chart |
+| D4  | **Caveats added:** "on testnet" beside "24/7" and "1 hour to 365 days"; "partner markup may apply" beside "zero spread"                                                                                                                  |
+| D5  | **0.2.0** for every package; the first tag is `v0.2.0`, pushed only after #9 is merged and the owner says "publish 0.2.0"                                                                                                                |
+| D6  | **Sandbox contracts deployed** to Arc testnet (below)                                                                                                                                                                                    |
+| D7  | Both blog drafts approved as written and published. The stablecoin post says "from 1 hour to 365 days" without the testnet caveat; the text is the owner's and was left as written                                                       |
+| D8  | No status page for now                                                                                                                                                                                                                   |
+
+### npm scope: `@certa-fx`
+
+`@certa` on npm belongs to someone else. The packages are now `@certa-fx/sdk` and
+`@certa-fx/widget` (org `certa-fx`, owner npm user `parry22`). Older entries in this log keep the
+old name. The PyPI name stays `certa`.
+
+**Publishing:** the first publish uses the granular `NPM_TOKEN` repository secret (expires
+2027-03-04; npm revokes bypass-2FA tokens from January 2027). `release.yml` packs with pnpm and
+publishes with npm 11, which uses the token when set and the job's OIDC token when it is not.
+After the first publish, each package gets a trusted publisher on npmjs.com (package → Settings
+→ Trusted publishing → GitHub Actions: organisation or user `parry22`, repository `certa`,
+workflow `release.yml`, no environment), then `NPM_TOKEN` is deleted. PyPI uses a pending
+trusted publisher (project `certa`, owner `parry22`, repository `certa`, workflow `release.yml`,
+environment `pypi`).
+
+### Sandbox deployment on Arc testnet (2026-12-04)
+
+`DeploySandbox.s.sol` from the deployer `0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E`: 35
+transactions, all successful, from block 75450146 (the sandbox `INDEXER_START_BLOCK`). Recorded
+in `contracts/deployments/5042002-sandbox.json` and `packages/config/src/deployments.json`.
+
+| Contract                      | Address                                      |
+| ----------------------------- | -------------------------------------------- |
+| LockManager (Sandbox)         | `0xE6adCC50102252F49f5fE09ACb0A9FAA322D1d60` |
+| Settlement                    | `0xD7D2f0FA6284F67C8Dbb82788E0e11b3a72527C7` |
+| CertaPool                     | `0x11A5A112EBFfa7B5A64DeF3D854eB2E71BdbbBfA` |
+| CollateralEscrow              | `0x4d4aBc99c86e9990Bec11319f96910f7Ff3D2B3f` |
+| RiskManager                   | `0x0cf72A4A07e0f410b7c02541E94e249A988be280` |
+| OracleAdapter                 | `0x955CD4d5443A4828c1D47787e2B189858A450125` |
+| FeeRouter                     | `0xAbDcf06fDb539E0eBe50EbA48c9d9571db309446` |
+| HedgeVault                    | `0x3eFF8774A3391bF01554E19fAA30D1D933f5E078` |
+| PriceFeedPrimary (stand-in)   | `0x71566c32B60a992029a0c6eeC832D02878BFcce4` |
+| PriceFeedSecondary (stand-in) | `0x6f2FD1a9519b73881e45D1Ab3f2912645336274e` |
+
+**Service keys.** Fresh testnet-only keys, one per job, in the git-ignored `.env.sandbox`
+(`<ROLE>_PRIVATE_KEY` and `<ROLE>_ADDRESS`). The deployer key never goes to the VPS.
+
+| Key                   | Address                                      | Role                                     |
+| --------------------- | -------------------------------------------- | ---------------------------------------- |
+| PRICER                | `0xC84C4741a8d57CD4e0503dFCf89714B9f25b362B` | PRICER on LockManager (signs; no gas)    |
+| KEEPER                | `0x29A0de6D7371a7F9368224dc2337f1b7f06cf72d` | KEEPER on Settlement                     |
+| COMPLIANCE            | `0x4d40573E84701313C4649F33b936340098f8413C` | COMPLIANCE on LockManager                |
+| FEEDER                | `0xB9fFd84f11b843B00d2Ce714Cf895098AD5a086B` | FEEDER on both stand-in feeds            |
+| SANDBOX_TIME_TRAVEL   | `0xD6017DE460bBcD253cf8124d3F9d145C280F9c27` | TIME_TRAVEL on SandboxLockManager        |
+| RISK                  | `0x2452277Ee904B871C1faF02d820432A86dCF1691` | RISK on RiskManager                      |
+| SANDBOX_PARTNER_ADMIN | `0xCe65dF06D01acE104eea7557484B6A2C8C8d471B` | FeeRouter admin (sandbox only, approved) |
+| FAUCET                | `0x3Ed3613483bb2e45A7E7a4Ccae4A366ab508Ba9c` | None: holds the test USDC and EURC       |
+
+`script/GrantSandboxRoles.s.sol` grants the roles (idempotent). `script/FundSandbox.s.sol`
+tops up 2 USDC of gas per service key, 30 USDC and 20 EURC to the faucet wallet, and a 40 USDC
+first deposit in the sandbox CertaPool (also idempotent). The faucet hands out 15 USDC a grant,
+so it needs refilling from faucet.circle.com (20 per asset per address every 2 hours).
+
+**Verification:** nine of ten verified on the explorer through the Blockscout v2 endpoint.
+SandboxLockManager was submitted twice and is not verified yet (the v1 API answers "Too many
+requests"); retry later with the same v2 call.
+
+### Hosting on the Alpha VPS (2026-12-04, proposed)
+
+The VPS (Ubuntu 24.04, 4 vCPU, 8 GB, x86_64) already serves TryPost: the container
+`trypost-caddy` (Caddy 2, from `/opt/trypost/compose.prod.yaml`) owns ports 80 and 443 and
+reads `/opt/trypost/Caddyfile`; TryPost's app publishes 127.0.0.1:8000 and 8080, which are
+also Coolify's default ports. 17 GB of disk is free (another service uses 40 GB), and the 1 GB
+swap is full. Coolify is not installed.
+
+Proposed: run the sandbox with plain `docker compose` behind TryPost's Caddy rather than
+install Coolify. Adding a site block and `caddy reload` does not interrupt TryPost; Coolify
+would need 80/443 (its own proxy) and 8000, and about 2 GB more disk and 1 GB of memory.
+Waiting for the owner's choice.

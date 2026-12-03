@@ -8,11 +8,13 @@
     "build": "next build",
     "start": "next start --port 3001",
     "typecheck": "next typegen && tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@certa/config": "workspace:*",
     "@certa/money": "workspace:*",
+    "@certa-fx/sdk": "workspace:*",
     "@certa/ui": "workspace:*",
     "next": "16.4.6",
     "react": "19.3.1",

@@ -11,11 +11,12 @@ import {
   type MockVenueOptions,
   type ScenarioStep,
 } from "@certa/adapters";
-import { loadConfig } from "@certa/config";
+import { loadConfig, type CertaConfig } from "@certa/config";
 import { parseMoney } from "@certa/money";
 import type { Pair } from "@certa/types";
 import type { Address, Hex } from "viem";
 import type { HedgeVaultPort } from "./chain.js";
+import type { ChainParams, ChainParamsReader } from "./config-check.js";
 import type { LockSide, LockView } from "./exposure.js";
 import type { RiskActions } from "./risk-monitor.js";
 import type { RiskEventRecord } from "./stores.js";
@@ -95,6 +96,8 @@ export class RecordingActions implements RiskActions {
   paused = false;
   widened = false;
   pauseFails = false;
+  /** Every call to pause, including failed ones and calls when already paused. */
+  pauseAttempts = 0;
   async alert(e: RiskEventRecord, opts: { page: boolean }) {
     this.calls.push({
       kind: opts.page ? "page" : "alert",
@@ -110,6 +113,7 @@ export class RecordingActions implements RiskActions {
     this.widened = false;
   }
   async pause(reason: string) {
+    this.pauseAttempts += 1;
     if (this.pauseFails) throw new Error("pause transaction failed");
     if (!this.paused) this.calls.push({ kind: "pause", detail: reason });
     this.paused = true;
@@ -147,5 +151,30 @@ export class FakeHedgeVault implements HedgeVaultPort {
     this.out -= amount < this.out ? amount : this.out;
     this.repays.push(amount);
     return "0x02";
+  }
+}
+
+/** The contracts' limits and parameters, matching `config` until a test changes them. */
+export class FakeChainParams implements ChainParamsReader {
+  readonly params: ChainParams;
+  fail = false;
+  constructor(config: Pick<CertaConfig, "risk" | "pricing">) {
+    const r = config.risk;
+    const staleness = config.pricing.onchainMaxFeedStalenessSeconds;
+    this.params = {
+      limits: {
+        maxPerLock: BigInt(r.maxPerLockUsdcMinor),
+        maxPerCustomer: BigInt(r.maxPerCustomerUsdcMinor),
+        maxNetPerPair: BigInt(r.maxNetPerPairUsdcMinor),
+        maxUtilisationBps: r.maxPoolUtilisationBps,
+      },
+      withdrawalNoticeSeconds: BigInt(r.poolWithdrawNoticeDays) * 86_400n,
+      reserveBps: r.poolReserveBps,
+      oracles: [{ pair: PAIR, primaryMaxStaleness: staleness, secondaryMaxStaleness: staleness }],
+    };
+  }
+  async read(): Promise<ChainParams> {
+    if (this.fail) throw new Error("rpc down");
+    return structuredClone(this.params);
   }
 }

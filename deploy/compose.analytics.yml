@@ -1,0 +1,43 @@
+# Self-hosted Umami for the website and the docs (W10), as its own Coolify "Docker Compose"
+# resource on the Alpha VPS. MIT licensed, no cookies, no consent banner. Coolify fills ${…}
+# from the resource's environment variables, which hold every secret. Nothing secret lives
+# in this file. Setup: deploy/README.md, "Analytics (Umami)".
+name: certa-analytics
+
+services:
+  umami:
+    # Pinned: postgresql-latest pointed at 3.5.1 (same image digest) on 2026-12-03.
+    image: ghcr.io/umami-software/umami:3.5.1
+    environment:
+      DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:?umami database password}@umami-db:5432/umami
+      APP_SECRET: ${UMAMI_APP_SECRET:?random secret, e.g. openssl rand -hex 32}
+      # Encrypts two-factor secrets for Umami logins.
+      TWO_FACTOR_ENCRYPTION_KEY: ${UMAMI_TWO_FACTOR_KEY:?64 hex characters, e.g. openssl rand -hex 32}
+      DISABLE_TELEMETRY: "1"
+    init: true
+    expose:
+      - "3000"
+    depends_on:
+      umami-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3000/api/heartbeat || exit 1"]
+      interval: 10s
+      retries: 10
+    restart: unless-stopped
+
+  umami-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: ${UMAMI_DB_PASSWORD:?umami database password}
+      POSTGRES_DB: umami
+    volumes:
+      - umami-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  umami-data:

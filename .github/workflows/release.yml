@@ -1,0 +1,94 @@
+name: Release
+
+# Publishes @certa-fx/sdk and @certa-fx/widget to npm and `certa` to PyPI (Phase 5, decision X13;
+# approved 2026-12-03). Runs only on a version tag pushed by a person, e.g. `v0.2.0`, and only
+# when the tag matches every package's version. Nothing publishes from a pull request.
+#
+# Before the first tag, the owner sets up:
+#   - npm: the `@certa-fx` org (owned; `@certa` belongs to someone else) and, for the first
+#     publish only, a granular publish token as the repository secret NPM_TOKEN. After the
+#     first publish, each package gets a trusted publisher on npmjs.com (GitHub Actions,
+#     user parry22, repository certa, workflow release.yml) and NPM_TOKEN is deleted: with no
+#     token, `npm publish` authenticates through this job's OIDC token (npm 11.5.1 or later).
+#   - PyPI: a "trusted publisher" for the `certa` project pointing at this repository, this
+#     workflow file (release.yml) and the environment `pypi`. No PyPI token is stored.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag matches every package version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          sdk=$(node -p "require('./packages/sdk/package.json').version")
+          widget=$(node -p "require('./packages/widget/package.json').version")
+          py=$(sed -n 's/^version = "\(.*\)"/\1/p' sdks/python/pyproject.toml)
+          pyinit=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sdks/python/certa/__init__.py)
+          echo "tag=$tag sdk=$sdk widget=$widget python=$py certa.__version__=$pyinit"
+          test "$tag" = "$sdk" && test "$tag" = "$widget" && test "$tag" = "$py" && test "$tag" = "$pyinit"
+
+  npm:
+    needs: versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # npm provenance and trusted publishing (OIDC)
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build test --filter=@certa-fx/sdk --filter=@certa-fx/widget
+      # npm 11.5.1+ publishes through OIDC (trusted publishing) when no token is set.
+      - run: npm install -g npm@11
+      # pnpm packs (it rewrites workspace: ranges); npm publishes, with a token or through OIDC.
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkgs"
+          pnpm --filter @certa-fx/sdk --filter @certa-fx/widget exec pnpm pack --pack-destination "$RUNNER_TEMP/pkgs"
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for t in "$RUNNER_TEMP"/pkgs/*.tgz; do
+            npm publish "$t" --access public --provenance
+          done
+
+  pypi:
+    needs: versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # PyPI trusted publishing
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Test
+        run: uv run --python 3.12 --with pytest --with httpx --no-project pytest -q
+      - name: Build
+        run: uv build
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdks/python/dist

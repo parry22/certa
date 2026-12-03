@@ -107,6 +107,8 @@ export interface SnapshotDeps {
   pool: PoolReader;
   locks: LockSource;
   pnl: PnlTracker;
+  /** Blocks the lock mirror is behind the chain head (null when unknown). */
+  indexerLag?: () => Promise<bigint | null>;
   /** Set when margin comes from the pool through HedgeVault: the vault and the venues it funds. */
   hedgeVault?: { vault: Pick<HedgeVaultPort, "outstanding">; venues: readonly string[] };
 }
@@ -142,6 +144,12 @@ export async function collectSnapshot(
   const hedgeVault = d.hedgeVault
     ? await hedgeVaultFigures(d.hedgeVault.vault, d.hedgeVault.venues, margins)
     : null;
+  let indexerLagBlocks: bigint | null = null;
+  try {
+    indexerLagBlocks = d.indexerLag ? await d.indexerLag() : null;
+  } catch {
+    // Unknown lag: the rule is skipped this tick (an RPC outage shows up elsewhere).
+  }
   return {
     snapshot: {
       at,
@@ -153,6 +161,7 @@ export async function collectSnapshot(
       dailyPnl: pnl,
       failedTopUps,
       hedgeVault,
+      indexerLagBlocks,
     },
     finishedDay: finished,
   };

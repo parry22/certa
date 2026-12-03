@@ -1,0 +1,36 @@
+# The marketing website (W14) on the Alpha VPS, as its own Coolify "Docker Compose" resource,
+# beside the sandbox. Coolify builds it from deploy/Dockerfile (target `web`) and fills ${…}
+# from the resource's environment variables. Nothing secret lives in this file.
+# Setup: deploy/README.md, "Website".
+name: certa-site
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: web
+      args:
+        CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+        # Inlined into the pages at build time: every link to the apps and the docs. Unset, a
+        # link falls back to a localhost development port, so set every one for a real site.
+        NEXT_PUBLIC_CERTA_WEB_URL: ${NEXT_PUBLIC_CERTA_WEB_URL:?the site's own public URL}
+        NEXT_PUBLIC_CERTA_RUNWAY_URL: ${NEXT_PUBLIC_CERTA_RUNWAY_URL:?Runway Lock app URL}
+        NEXT_PUBLIC_CERTA_POOL_URL: ${NEXT_PUBLIC_CERTA_POOL_URL:?Pool app URL}
+        NEXT_PUBLIC_CERTA_PARTNERS_URL: ${NEXT_PUBLIC_CERTA_PARTNERS_URL:?Partners dashboard URL}
+        NEXT_PUBLIC_CERTA_DOCS_URL: ${NEXT_PUBLIC_CERTA_DOCS_URL:?docs site URL}
+        # Optional: the demo booking link (W9); unset, /demo shows only the form.
+        NEXT_PUBLIC_CERTA_BOOKING_URL: ${NEXT_PUBLIC_CERTA_BOOKING_URL:-}
+        # Optional: Umami (deploy/compose.analytics.yml); unset, no analytics script.
+        NEXT_PUBLIC_UMAMI_SRC: ${NEXT_PUBLIC_UMAMI_SRC:-}
+        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}
+    environment:
+      CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+      # The sandbox API, server to server: the calculator (/api/indicative) and the forms.
+      CERTA_API_URL: ${CERTA_API_URL:?sandbox API URL}
+      # A sandbox-only sk_test_ key for /v1/rates (W4). Unset or refused: the calculator shows
+      # its labelled ECB fallback. Never a live key; it stays on the server.
+      CERTA_SITE_API_KEY: ${CERTA_SITE_API_KEY:-}
+    expose:
+      - "3000"
+    restart: unless-stopped

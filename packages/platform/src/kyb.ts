@@ -4,9 +4,10 @@
  * (`setKyb`, COMPLIANCE role) and only then is the customer marked approved and
  * `customer.kyb_updated` sent, so the API never offers a lock the chain would refuse.
  */
-import type { Db } from "./auth.js";
+import type { Db, Principal } from "./auth.js";
 import { audit, emit } from "./events.js";
 import type { Mode } from "./keys.js";
+import { safeError } from "./safe-error.js";
 
 /** The slice of the KYB adapter used here (structurally the @certa/adapters KybProvider). */
 export interface KybChecks {
@@ -58,7 +59,8 @@ export const kybAddresses = (c: Pick<CustomerRow, "wallets" | "managedWallet">) 
 
 /**
  * Start a check for the customer, or return where it stands. Never restarts a decided check:
- * a rejected customer needs a person to look at it.
+ * a rejected customer needs a person to look at it. `by` is who asked (the API's principal, so
+ * the audit log names the key, member or admin acting on behalf); the customer by default.
  */
 export async function startKyb(
   db: Db,
@@ -66,6 +68,7 @@ export async function startKyb(
   customer: CustomerRow,
   input: { company: string; country: string },
   now: Date,
+  by: Principal | { actor: string } = { actor: `customer:${customer.id}` },
 ): Promise<{ status: KybStatus; updatedAt: Date }> {
   if (customer.kybStatus !== "not_started") {
     const last = await db.kybCase.findFirst({
@@ -86,7 +89,7 @@ export async function startKyb(
     },
   });
   await db.customer.update({ where: { id: customer.id }, data: { kybStatus: "pending" } });
-  await audit(db, { actor: `customer:${customer.id}` }, "kyb.started", `customer:${customer.id}`, {
+  await audit(db, by, "kyb.started", `customer:${customer.id}`, {
     after: { company: input.company, country: input.country, case: c.caseId },
   });
   return { status: "pending", updatedAt: now };
@@ -98,45 +101,69 @@ export interface KybSyncDeps {
   /** Approve the addresses on LockManager (setKyb). Must be idempotent; returns the tx hash. */
   approveOnChain(addresses: string[]): Promise<string>;
   now: () => Date;
+  /** Where a case that failed this pass is reported (the keeper's logger). */
+  log?: { warn(detail: object, message: string): void };
+}
+
+export interface KybSyncResult {
+  decided: number;
+  onchain: number;
+  /** Cases that failed this pass (provider or chain error); the next pass retries them. */
+  failed: string[];
 }
 
 /**
  * One pass of the keeper's KYB job: poll pending cases, then put approved ones on-chain.
  * Restart-safe: a case is marked on-chain only after setKyb succeeded, and setKyb is
- * idempotent, so a crash in between repeats the call harmlessly.
+ * idempotent, so a crash in between repeats the call harmlessly. A case that fails (the
+ * provider or the chain throws) is reported and skipped, so it never holds up the cases after it.
  */
-export async function syncKyb(d: KybSyncDeps): Promise<{ decided: number; onchain: number }> {
+export async function syncKyb(d: KybSyncDeps): Promise<KybSyncResult> {
   let decided = 0;
   let onchain = 0;
+  const failed: string[] = [];
+  const attempt = async (caseId: string, step: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (e) {
+      failed.push(caseId);
+      d.log?.warn(
+        { caseId, step, error: safeError(e).message },
+        "KYB case failed; retrying next pass",
+      );
+    }
+  };
   const pending = await d.db.kybCase.findMany({ where: { status: "pending" }, take: 100 });
   for (const k of pending) {
-    const status = kybStatusOf((await d.checks.getCase(k.providerCaseId)).status);
-    if (status === "pending") continue;
-    const now = d.now();
-    await d.db.$transaction(async (tx) => {
-      const n = await tx.kybCase.updateMany({
-        where: { id: k.id, status: "pending" },
-        data: { status },
-      });
-      if (n.count === 0) return; // another keeper got there first
-      decided++;
-      if (status === "rejected") {
-        const c = await tx.customer.update({
-          where: { id: k.customerId },
-          data: { kybStatus: "rejected" },
+    await attempt(k.id, "poll", async () => {
+      const status = kybStatusOf((await d.checks.getCase(k.providerCaseId)).status);
+      if (status === "pending") return;
+      const now = d.now();
+      await d.db.$transaction(async (tx) => {
+        const n = await tx.kybCase.updateMany({
+          where: { id: k.id, status: "pending" },
+          data: { status },
         });
-        await audit(tx, { actor: "keeper" }, "kyb.rejected", `customer:${c.id}`);
-        await emit(
-          tx,
-          {
-            organisationId: c.organisationId,
-            mode: c.mode as Mode,
-            type: "customer.kyb_updated",
-            data: customerView(c),
-          },
-          now,
-        );
-      }
+        if (n.count === 0) return; // another keeper got there first
+        decided++;
+        if (status === "rejected") {
+          const c = await tx.customer.update({
+            where: { id: k.customerId },
+            data: { kybStatus: "rejected" },
+          });
+          await audit(tx, { actor: "keeper" }, "kyb.rejected", `customer:${c.id}`);
+          await emit(
+            tx,
+            {
+              organisationId: c.organisationId,
+              mode: c.mode as Mode,
+              type: "customer.kyb_updated",
+              data: customerView(c),
+            },
+            now,
+          );
+        }
+      });
     });
   }
 
@@ -145,34 +172,36 @@ export async function syncKyb(d: KybSyncDeps): Promise<{ decided: number; onchai
     take: 100,
   });
   for (const k of approved) {
-    const customer = await d.db.customer.findUniqueOrThrow({ where: { id: k.customerId } });
-    const tx = await d.approveOnChain(kybAddresses(customer));
-    const now = d.now();
-    await d.db.$transaction(async (db) => {
-      const n = await db.kybCase.updateMany({
-        where: { id: k.id, onchainAt: null },
-        data: { onchainAt: now },
+    await attempt(k.id, "approve", async () => {
+      const customer = await d.db.customer.findUniqueOrThrow({ where: { id: k.customerId } });
+      const tx = await d.approveOnChain(kybAddresses(customer));
+      const now = d.now();
+      await d.db.$transaction(async (db) => {
+        const n = await db.kybCase.updateMany({
+          where: { id: k.id, onchainAt: null },
+          data: { onchainAt: now },
+        });
+        if (n.count === 0) return;
+        onchain++;
+        const c = await db.customer.update({
+          where: { id: customer.id },
+          data: { kybStatus: "approved" },
+        });
+        await audit(db, { actor: "keeper" }, "kyb.approved", `customer:${c.id}`, {
+          after: { addresses: kybAddresses(c), tx },
+        });
+        await emit(
+          db,
+          {
+            organisationId: c.organisationId,
+            mode: c.mode as Mode,
+            type: "customer.kyb_updated",
+            data: customerView(c),
+          },
+          now,
+        );
       });
-      if (n.count === 0) return;
-      onchain++;
-      const c = await db.customer.update({
-        where: { id: customer.id },
-        data: { kybStatus: "approved" },
-      });
-      await audit(db, { actor: "keeper" }, "kyb.approved", `customer:${c.id}`, {
-        after: { addresses: kybAddresses(c), tx },
-      });
-      await emit(
-        db,
-        {
-          organisationId: c.organisationId,
-          mode: c.mode as Mode,
-          type: "customer.kyb_updated",
-          data: customerView(c),
-        },
-        now,
-      );
     });
   }
-  return { decided, onchain };
+  return { decided, onchain, failed };
 }

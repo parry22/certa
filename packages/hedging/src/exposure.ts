@@ -24,6 +24,11 @@ export interface LockView {
   fee: bigint;
   /** Pool capital the lock reserves, USDC minor units (reconciliation checks it). */
   reserve?: bigint;
+  /** Set by the mirror; reconciliation compares them with the chain. */
+  deposit?: bigint;
+  rate?: bigint;
+  customer?: string;
+  receiver?: string;
   openedAt: Date;
   maturity: Date;
   closedAt: Date | null;

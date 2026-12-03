@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { errorDocs } from "../../lib/content";
+import { errorDocs, sample } from "../../lib/content";
 
 export const metadata: Metadata = { title: "Errors" };
 export const dynamic = "force-static";
@@ -16,7 +16,7 @@ export default function Errors() {
   const errors = errorDocs();
   return (
     <article className="prose-docs max-w-3xl">
-      <h1 className="text-3xl font-semibold tracking-tight">Errors</h1>
+      <h1 className="text-4xl font-normal tracking-[-0.035em]">Errors</h1>
       <p>
         Every error has the same shape: <code>code</code>, <code>message</code>, <code>field</code>{" "}
         (the request field at fault, or null), <code>docsUrl</code> (a link to its entry here),{" "}
@@ -24,17 +24,11 @@ export default function Errors() {
         Branch on <code>code</code>, not on the message.
       </p>
       <pre className="code">
-        <code>{`{
-  "code": "QUOTE_EXPIRED",
-  "message": "The quote expired. Get a new quote.",
-  "field": "quoteId",
-  "docsUrl": "…/errors#quote_expired",
-  "requestId": "req_…"
-}`}</code>
+        <code>{sample("errors/error.json").trimEnd()}</code>
       </pre>
       <p>
-        Retry 429 and 5xx with backoff (the SDKs do), reusing the same <code>Idempotency-Key</code>.
-        Do not retry other 4xx unchanged.
+        Retry 429, 5xx and 409 <code>IDEMPOTENCY_KEY_IN_USE</code> with backoff (the SDKs do),
+        reusing the same <code>Idempotency-Key</code>. Do not retry other 4xx unchanged.
       </p>
       <table>
         <thead>

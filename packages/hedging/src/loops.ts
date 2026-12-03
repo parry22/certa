@@ -16,6 +16,7 @@ import type { LockSource } from "./exposure.js";
 import type { Hedger, RebalanceResult } from "./hedger.js";
 import type { Ledger } from "./ledger.js";
 import type { MarginAction, MarginManager } from "./margin.js";
+import type { VenueTotals } from "./pnl.js";
 import type { RiskActions, RiskMonitor, TickResult } from "./risk-monitor.js";
 import { collectSnapshot, type SnapshotDeps } from "./snapshot.js";
 import type { RiskEventRecord } from "./stores.js";
@@ -121,8 +122,15 @@ export class HedgeLoop {
   }
 
   start(): void {
+    // A sweep can outlast its interval (each vault draw or repay waits for a receipt). The next
+    // one must not start meanwhile: it would read the same low equity and draw margin again.
+    const running = new Set<string>();
     const guard = (name: string, fn: () => Promise<unknown>) => () => {
-      fn().catch((err) => this.d.log.error({ err }, `${name} failed`));
+      if (running.has(name)) return;
+      running.add(name);
+      fn()
+        .catch((err) => this.d.log.error({ err }, `${name} failed`))
+        .finally(() => running.delete(name));
     };
     this.#timers.push(
       setInterval(
@@ -190,6 +198,11 @@ export interface RiskLoopDeps {
 export class RiskLoop {
   #timer: NodeJS.Timeout | null = null;
   #running = false;
+  /**
+   * Finished days whose ledger has not been posted yet. The P&L tracker reports a finished day
+   * once (the new day is stored first), so a failed post is kept and retried every tick.
+   */
+  readonly #unposted: Array<{ day: string; venues: VenueTotals }> = [];
 
   constructor(private readonly d: RiskLoopDeps) {}
 
@@ -201,15 +214,29 @@ export class RiskLoop {
         this.d.snapshot,
         await this.d.failedTopUps(),
       );
-      if (finishedDay) {
-        const from = new Date(`${finishedDay.day}T00:00:00.000Z`);
-        const locks = await this.d.locks.openDuring(from, new Date(from.getTime() + 86_400_000));
-        const rows = await this.d.ledger.closeDay(finishedDay.day, locks, finishedDay.venues);
-        this.d.log.info({ day: finishedDay.day, rows: rows.length }, "ledger day closed");
-      }
+      if (finishedDay) this.#unposted.push(finishedDay);
+      // A ledger failure must not stop the risk rules from running this tick.
+      await this.#postLedger();
       return await this.d.monitor.tick(snapshot);
     } finally {
       this.#running = false;
+    }
+  }
+
+  async #postLedger(): Promise<void> {
+    while (this.#unposted.length > 0) {
+      const { day, venues } = this.#unposted[0]!;
+      try {
+        const from = new Date(`${day}T00:00:00.000Z`);
+        const locks = await this.d.locks.openDuring(from, new Date(from.getTime() + 86_400_000));
+        // Posting is idempotent, so a retry after a partial failure posts nothing twice.
+        const rows = await this.d.ledger.closeDay(day, locks, venues);
+        this.d.log.info({ day, rows: rows.length }, "ledger day closed");
+        this.#unposted.shift();
+      } catch (err) {
+        this.d.log.error({ err, day }, "ledger day not posted; retrying next tick");
+        return;
+      }
     }
   }
 

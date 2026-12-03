@@ -16,6 +16,7 @@ export type ErrorCode =
   | "KYB_REQUIRED"
   | "QUOTE_EXPIRED"
   | "QUOTE_USED"
+  | "PRICE_MOVED"
   | "WRONG_STATE"
   | "NOT_AVAILABLE_IN_MODE"
   | "PARTNER_NOT_ACTIVE"

@@ -15,9 +15,10 @@
     "load:quotes": "tsx scripts/load-quotes.ts"
   },
   "devDependencies": {
+    "@certa-fx/sdk": "workspace:*",
     "@certa/tsconfig": "workspace:*",
     "dotenv": "^18.0.10",
-    "@certa/sdk": "workspace:*"
+    "jose": "6.2.18"
   },
   "dependencies": {
     "@certa/adapters": "workspace:*",
@@ -31,6 +32,7 @@
     "@certa/quoting": "workspace:*",
     "@certa/runtime": "workspace:*",
     "@certa/types": "workspace:*",
+    "bullmq": "6.7.10",
     "fastify": "5.12.8",
     "ioredis": "6.1.0",
     "viem": "2.58.8",

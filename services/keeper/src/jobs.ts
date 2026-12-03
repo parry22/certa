@@ -17,6 +17,7 @@ import {
 } from "@certa/platform";
 import { depositAlarm, markToMarket, shiftedFeeds, type MarkDeps } from "@certa/quoting";
 import type { PAIRS } from "@certa/types";
+import { safeError } from "@certa/platform";
 
 export const DAY_MS = 86_400_000;
 
@@ -44,6 +45,31 @@ export interface Log {
   error(o: object, msg: string): void;
 }
 
+/** Rows read at a time by the jobs that visit every candidate in a pass. */
+export const PAGE_SIZE = 500;
+
+/** How a job reads its candidates: `pageSize` rows at a time (tests use a small one). */
+export interface PageOptions {
+  pageSize?: number;
+}
+
+/**
+ * Every row `page` returns, read `pageSize` at a time in id order, each page after the last id
+ * seen, so a pass visits every candidate even when rows change under it.
+ */
+async function* pages<T extends { id: string }>(
+  page: (after: string | undefined, take: number) => Promise<T[]>,
+  pageSize = PAGE_SIZE,
+): AsyncGenerator<T[]> {
+  let after: string | undefined;
+  for (;;) {
+    const rows = await page(after, pageSize);
+    if (rows.length > 0) yield rows;
+    if (rows.length < pageSize) return;
+    after = rows[rows.length - 1]!.id;
+  }
+}
+
 /**
  * A /v1 lock still pending this long after its quote expired never reached the chain:
  * LockManager refuses an expired quote, and the margin covers a chain clock a little behind
@@ -62,12 +88,32 @@ export async function expireQuotes(
   chain: Pick<KeeperChain, "quoteNonceUsed">,
   now: Date,
   organisationId?: string,
+  opts: PageOptions = {},
 ): Promise<number> {
-  const pending = await db.apiLock.findMany({
-    where: { status: "pending", organisationId },
-    orderBy: { createdAt: "asc" },
-    take: 200,
-  });
+  // Every pending lock, page by page: rows that stay pending (a lock the indexer has not linked
+  // yet) must not hide the ones behind them.
+  const pendingPages = pages(
+    (after, take) =>
+      db.apiLock.findMany({
+        where: { status: "pending", organisationId, id: after ? { gt: after } : undefined },
+        orderBy: { id: "asc" },
+        take,
+      }),
+    opts.pageSize,
+  );
+  let expired = 0;
+  for await (const pending of pendingPages) {
+    expired += await expirePage(db, chain, now, pending);
+  }
+  return expired;
+}
+
+async function expirePage(
+  db: PrismaClient,
+  chain: Pick<KeeperChain, "quoteNonceUsed">,
+  now: Date,
+  pending: Array<{ id: string; quoteId: string; organisationId: string; mode: string }>,
+): Promise<number> {
   if (pending.length === 0) return 0;
   const quotes = new Map(
     (await db.quote.findMany({ where: { id: { in: pending.map((a) => a.quoteId) } } })).map((q) => [
@@ -112,24 +158,47 @@ export const MATURING_NOTICES = [
 /**
  * lock.maturing, 3 days and 1 day before maturity. A lock already inside both windows when
  * first seen (a short tenor, or a keeper that was down) gets one event, not two; each notice
- * is recorded in maturingSent so it goes out once.
+ * is recorded in maturingSent so it goes out once. Only locks with a notice still to send are
+ * read, every one of them each pass.
  */
 export async function sendMaturing(
   db: PrismaClient,
   chainId: number,
   now: Date,
   organisationId?: string,
+  opts: PageOptions = {},
 ): Promise<number> {
-  const widest = Math.max(...MATURING_NOTICES.map((n) => n.beforeMs));
-  const due = await db.apiLock.findMany({
-    where: {
-      organisationId,
-      status: "active",
-      maturity: { gt: now, lte: new Date(now.getTime() + widest) },
-    },
-    take: 500,
-  });
+  // A lock inside a notice's window that has not had that notice yet.
+  const unsent = MATURING_NOTICES.map((n) => ({
+    maturity: { gt: now, lte: new Date(now.getTime() + n.beforeMs) },
+    NOT: { maturingSent: { has: n.tag } },
+  }));
   let sent = 0;
+  const due = pages(
+    (after, take) =>
+      db.apiLock.findMany({
+        where: {
+          organisationId,
+          status: "active",
+          OR: unsent,
+          id: after ? { gt: after } : undefined,
+        },
+        orderBy: { id: "asc" },
+        take,
+      }),
+    opts.pageSize,
+  );
+  for await (const page of due) await sendMaturingPage(db, chainId, now, page, () => sent++);
+  return sent;
+}
+
+async function sendMaturingPage(
+  db: PrismaClient,
+  chainId: number,
+  now: Date,
+  due: { id: string; maturity: Date; maturingSent: string[] }[],
+  onSent: () => void,
+) {
   for (const a of due) {
     const left = a.maturity.getTime() - now.getTime();
     const crossed = MATURING_NOTICES.filter((n) => left <= n.beforeMs).map((n) => n.tag);
@@ -142,17 +211,17 @@ export async function sendMaturing(
         data: { maturingSent: next },
       });
       if (n.count === 0) return;
-      sent++;
+      onSent();
       await emit(tx, await lockEvent(tx, a.id, "lock.maturing", chainId), now);
     });
   }
-  return sent;
 }
 
 /**
  * deposit.low (decision P7): the lock's mark-to-market against the customer has reached 80%
  * of its deposit. Fires once, re-arms below 60%. A warning only: deposits are fixed in v1.
- * A lock whose price cannot be read this pass (a stale feed) is skipped, not failed.
+ * A lock whose price cannot be read this pass (a stale feed) is skipped, not failed. Every open
+ * lock is marked each pass, a page at a time.
  */
 export async function markDeposits(
   db: PrismaClient,
@@ -161,19 +230,9 @@ export async function markDeposits(
   now: Date,
   log: Log,
   organisationId?: string,
+  opts: PageOptions = {},
 ): Promise<{ fired: number; rearmed: number; skipped: number }> {
-  const open = await db.apiLock.findMany({
-    where: { organisationId, status: "active", lockId: { not: null }, maturity: { gt: now } },
-    take: 500,
-  });
   const out = { fired: 0, rearmed: 0, skipped: 0 };
-  if (open.length === 0) return out;
-  const quotes = new Map(
-    (await db.quote.findMany({ where: { id: { in: open.map((a) => a.quoteId) } } })).map((q) => [
-      q.id,
-      q,
-    ]),
-  );
   // A sandbox rate move (decision X8) shifts one organisation's marks; never outside the sandbox.
   const sandbox = sandboxToolsAllowed(mark.config.env);
   const moves = new Map<string, number>();
@@ -182,6 +241,49 @@ export async function markDeposits(
     if (!moves.has(org)) moves.set(org, await rateMoveBps(db, org, now));
     return moves.get(org)!;
   };
+  const open = pages(
+    (after, take) =>
+      db.apiLock.findMany({
+        where: {
+          organisationId,
+          status: "active",
+          lockId: { not: null },
+          maturity: { gt: now },
+          id: after ? { gt: after } : undefined,
+        },
+        orderBy: { id: "asc" },
+        take,
+      }),
+    opts.pageSize,
+  );
+  for await (const page of open) {
+    await markDepositsPage(db, mark, chainId, now, log, page, moveOf, out);
+  }
+  return out;
+}
+
+async function markDepositsPage(
+  db: PrismaClient,
+  mark: MarkDeps,
+  chainId: number,
+  now: Date,
+  log: Log,
+  open: {
+    id: string;
+    quoteId: string;
+    organisationId: string;
+    maturity: Date;
+    depositLowArmed: boolean;
+  }[],
+  moveOf: (org: string) => Promise<number>,
+  out: { fired: number; rearmed: number; skipped: number },
+) {
+  const quotes = new Map(
+    (await db.quote.findMany({ where: { id: { in: open.map((a) => a.quoteId) } } })).map((q) => [
+      q.id,
+      q,
+    ]),
+  );
   for (const a of open) {
     const q = quotes.get(a.quoteId);
     if (!q) continue;
@@ -204,7 +306,7 @@ export async function markDeposits(
       ).customerLoss;
     } catch (err) {
       out.skipped++;
-      log.warn({ err, lock: a.id }, "cannot mark lock this pass");
+      log.warn({ err: safeError(err), lock: a.id }, "cannot mark lock this pass");
       continue;
     }
     const action = depositAlarm(loss, BigInt(q.deposit.toFixed()), a.depositLowArmed);
@@ -223,7 +325,31 @@ export async function markDeposits(
       await emit(tx, await lockEvent(tx, a.id, "deposit.low", chainId), now);
     });
   }
-  return out;
+}
+
+/** Matured locks a settlement pass tries at most, and reads at a time. */
+export const SETTLE_TRIES_PER_PASS = 200;
+/** How long a production lock waiting for a person is left out of settlement passes. */
+export const PERSON_RECHECK_MS = 3_600_000;
+
+/** What settlement passes keep between them, in memory: a restart begins at the oldest lock. */
+export interface SettleState {
+  /** The last lock tried, when the previous pass stopped at its budget. */
+  after?: { maturity: Date; id: string };
+  /** Production locks waiting for a person, by mirror id: left out until this time (ms). */
+  parked: Map<string, number>;
+}
+
+export function settleState(): SettleState {
+  return { parked: new Map() };
+}
+
+export interface SettleOptions {
+  pageSize?: number;
+  maxTries?: number;
+  personRecheckMs?: number;
+  /** Shared by the passes of one keeper; without it each pass starts at the oldest lock. */
+  state?: SettleState;
 }
 
 /**
@@ -233,6 +359,12 @@ export async function markDeposits(
  * mirrors the close and sends lock.settled. Once the lock's grace has passed on the chain's
  * clock and it still cannot settle, it defaults: automatically outside production, and in
  * production only after a person confirms (logged here, never sent).
+ *
+ * Locks that cannot settle stay active and mature first, so a pass tries at most `maxTries`
+ * locks, oldest first, and the next pass carries on after the last one tried (`state`), coming
+ * back to the oldest once it has reached the newest: every matured lock is tried in turn,
+ * however many cannot settle. In production a lock waiting for a person is left out until
+ * `personRecheckMs` has passed, then tried again (the customer may have paid since).
  */
 export async function settleMatured(
   db: PrismaClient,
@@ -240,45 +372,84 @@ export async function settleMatured(
   env: string,
   now: Date,
   log: Log,
+  opts: SettleOptions = {},
 ): Promise<{ settled: number; defaulted: number; waiting: number; needsPerson: number }> {
-  const matured = await db.lock.findMany({
-    where: { chainId: chain.chainId, status: "active", maturity: { lte: now } },
-    orderBy: { maturity: "asc" },
-    take: 200,
-  });
+  const state = opts.state ?? settleState();
+  const pageSize = opts.pageSize ?? SETTLE_TRIES_PER_PASS;
+  const maxTries = opts.maxTries ?? SETTLE_TRIES_PER_PASS;
+  const recheckMs = opts.personRecheckMs ?? PERSON_RECHECK_MS;
   const out = { settled: 0, defaulted: 0, waiting: 0, needsPerson: 0 };
-  if (matured.length === 0) return out;
-  const chainNow = await chain.chainTime();
-  for (const l of matured) {
+  let chainNow: number | undefined;
+  let tries = 0;
+  let after = state.after;
+  for (;;) {
+    const page = await db.lock.findMany({
+      where: {
+        chainId: chain.chainId,
+        status: "active",
+        maturity: { lte: now },
+        ...(after && {
+          OR: [
+            { maturity: { gt: after.maturity } },
+            { maturity: after.maturity, id: { gt: after.id } },
+          ],
+        }),
+      },
+      orderBy: [{ maturity: "asc" }, { id: "asc" }],
+      take: pageSize,
+    });
+    for (const l of page) {
+      if (tries >= maxTries) {
+        state.after = after;
+        return out;
+      }
+      after = { maturity: l.maturity, id: l.id };
+      if ((state.parked.get(l.id) ?? 0) > now.getTime()) continue;
+      state.parked.delete(l.id);
+      tries++;
+      chainNow ??= await chain.chainTime();
+      await settleOne(l, chainNow);
+    }
+    if (page.length < pageSize) break;
+  }
+  // The newest has been reached: the next pass starts again from the oldest.
+  state.after = undefined;
+  for (const [id, until] of state.parked) if (until <= now.getTime()) state.parked.delete(id);
+  return out;
+
+  async function settleOne(l: { id: string; onchainId: { toFixed(): string } }, chainNow: number) {
     const lockId = BigInt(l.onchainId.toFixed());
     try {
       const r = await chain.trySettle(lockId);
       if ("sent" in r) {
         out.settled++;
         log.info({ lockId: lockId.toString(), tx: r.sent }, "settled at maturity");
-        continue;
+        return;
       }
       const defaultAt = await chain.defaultableAt(lockId);
       if (chainNow < defaultAt) {
         out.waiting++;
-        continue;
+        return;
       }
       if (env === "production") {
         out.needsPerson++;
+        state.parked.set(l.id, now.getTime() + recheckMs);
         log.warn(
           { lockId: lockId.toString(), reason: r.refused },
           "grace has passed and the lock cannot settle: a person must confirm the default",
         );
-        continue;
+        return;
       }
       const tx = await chain.settleDefault(lockId);
       out.defaulted++;
       log.warn({ lockId: lockId.toString(), tx, reason: r.refused }, "defaulted after grace");
     } catch (err) {
-      log.error({ err, lockId: lockId.toString() }, "settlement pass failed for lock");
+      log.error(
+        { err: safeError(err), lockId: lockId.toString() },
+        "settlement pass failed for lock",
+      );
     }
   }
-  return out;
 }
 
 /** The Lock object of a /v1 lock as an event, read inside the event's transaction. */

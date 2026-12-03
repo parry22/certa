@@ -23,7 +23,7 @@ CUSTOMER=$(post /v1/customers '{"name":"Acme GmbH","country":"DE","managedWallet
 post "/v1/customers/$CUSTOMER/kyb" '{"company":"Acme GmbH","country":"DE"}' >/dev/null
 wait_until "/v1/customers/$CUSTOMER" '.kybStatus == "approved"'
 
-# 2. Test USDC for the wallet (25 USDC, once a day).
+# 2. Test USDC for the wallet (15 USDC, once a day).
 post /v1/sandbox/faucet "{\"customerId\":\"$CUSTOMER\"}" >/dev/null
 
 # 3. A quote: sell 10 USDC for EURC in one hour, at a guaranteed rate.

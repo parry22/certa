@@ -1,0 +1,13 @@
+"use client";
+import { useSyncExternalStore } from "react";
+
+const subscribe = () => () => {};
+
+/** False on the server and during hydration, true after: for values only the browser knows. */
+export function useIsClient(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
+}

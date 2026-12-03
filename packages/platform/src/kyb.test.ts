@@ -80,17 +80,17 @@ describe.skipIf(!url)("KYB", { timeout: 30_000 }, () => {
     expect(sent).toEqual([]); // still pending at the provider
     p.decide(c.id, "approved");
 
-    // The chain call fails: nothing is marked, and the next pass retries it.
+    // The chain call fails: nothing is marked, the case is reported, and the next pass retries it.
     let fail = true;
-    await expect(
-      syncKyb({
-        ...deps,
-        approveOnChain: async (a) => {
-          if (fail) throw new Error("rpc down");
-          return deps.approveOnChain(a);
-        },
-      }),
-    ).rejects.toThrow("rpc down");
+    const kase = await db.kybCase.findFirstOrThrow({ where: { customerId: c.id } });
+    const failing = await syncKyb({
+      ...deps,
+      approveOnChain: async (a) => {
+        if (fail) throw new Error("rpc down");
+        return deps.approveOnChain(a);
+      },
+    });
+    expect(failing.failed).toContain(kase.id);
     expect((await db.customer.findUniqueOrThrow({ where: { id: c.id } })).kybStatus).toBe(
       "pending",
     );
@@ -138,5 +138,91 @@ describe.skipIf(!url)("KYB", { timeout: 30_000 }, () => {
     );
     expect(again.status).toBe("rejected"); // not restarted
     expect(await db.kybCase.count({ where: { customerId: c.id } })).toBe(1);
+  });
+
+  it("carries on past a case that fails, and reports it", async () => {
+    const p = provider();
+    const broken = await customer([A]);
+    const fine = await customer([B]);
+    const lookupFails = await customer([A]);
+    for (const c of [broken, fine, lookupFails]) {
+      await startKyb(db, p.checks, c, { company: "Acme GmbH", country: "DE" }, T0);
+    }
+    p.decide(broken.id, "approved");
+    p.decide(fine.id, "approved");
+    const caseOf = async (customerId: string) =>
+      (await db.kybCase.findFirstOrThrow({ where: { customerId } })).id;
+    const logged: unknown[] = [];
+    const sent: string[][] = [];
+    const r = await syncKyb({
+      db,
+      checks: {
+        ...p.checks,
+        async getCase(id) {
+          if (id === `case-${lookupFails.id}`) throw new Error("provider down");
+          return p.checks.getCase(id);
+        },
+      },
+      now: () => T0,
+      approveOnChain: async (a) => {
+        if (a.includes(A)) throw new Error("setKyb reverted");
+        sent.push(a);
+        return `0x${"cd".repeat(32)}`;
+      },
+      log: { warn: (detail) => logged.push(detail) },
+    });
+    expect(r.failed).toEqual(
+      expect.arrayContaining([await caseOf(broken.id), await caseOf(lookupFails.id)]),
+    );
+    expect(r.failed).not.toContain(await caseOf(fine.id));
+    expect(sent).toContainEqual([B]);
+    expect((await db.customer.findUniqueOrThrow({ where: { id: fine.id } })).kybStatus).toBe(
+      "approved",
+    );
+    expect((await db.customer.findUniqueOrThrow({ where: { id: broken.id } })).kybStatus).toBe(
+      "pending",
+    );
+    expect(logged).toContainEqual(
+      expect.objectContaining({ caseId: await caseOf(broken.id), error: "setKyb reverted" }),
+    );
+    // Leave nothing half done in the shared database: the next pass puts the broken case
+    // on-chain, and the case whose lookup failed is closed.
+    await db.kybCase.updateMany({
+      where: { customerId: lookupFails.id },
+      data: { status: "rejected" },
+    });
+    const retry = await syncKyb({
+      db,
+      checks: p.checks,
+      now: () => T0,
+      approveOnChain: async () => `0x${"cd".repeat(32)}`,
+    });
+    expect(retry.failed).toEqual([]);
+    expect((await db.customer.findUniqueOrThrow({ where: { id: broken.id } })).kybStatus).toBe(
+      "approved",
+    );
+  });
+
+  it("records who started the check: the acting principal, or the customer by default", async () => {
+    const p = provider();
+    const c = await customer([A]);
+    await startKyb(db, p.checks, c, { company: "Acme GmbH", country: "DE" }, T0, {
+      organisationId: orgId,
+      mode: "test",
+      scopes: new Set(["admin"]),
+      actor: { kind: "user", id: "u1", email: "ops@certa.test" },
+      onBehalfOf: true,
+    });
+    const [log] = await db.auditLog.findMany({
+      where: { action: "kyb.started", target: `customer:${c.id}` },
+    });
+    expect(log!.actor).toBe(`user:ops@certa.test on behalf of organisation:${orgId}`);
+
+    const plain = await customer([A]);
+    await startKyb(db, p.checks, plain, { company: "Acme GmbH", country: "DE" }, T0);
+    const [byDefault] = await db.auditLog.findMany({
+      where: { action: "kyb.started", target: `customer:${plain.id}` },
+    });
+    expect(byDefault!.actor).toBe(`customer:${plain.id}`);
   });
 });

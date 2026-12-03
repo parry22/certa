@@ -135,20 +135,29 @@ describe("indicative rates", () => {
 
 describe("reading the market for a quote", () => {
   it("reads the feeds, the risk check and the venue together, refusing in a fixed order", async () => {
-    // Each read takes 50 ms: in sequence the quote would take 150 ms or more.
+    // Each read takes 50 ms. Count how many are in flight at once rather than timing the
+    // quote: a wall-clock bound failed on a loaded machine (CI, or turbo running every suite).
+    // In sequence at most one read would be in flight; together, every feed and both risk reads.
     const d = deps();
+    let inFlight = 0;
+    let maxInFlight = 0;
     const slow =
       <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
       async (...a: A) => {
-        await new Promise((r) => setTimeout(r, 50));
-        return f(...a);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          await new Promise((r) => setTimeout(r, 50));
+          return await f(...a);
+        } finally {
+          inFlight -= 1;
+        }
       };
     const risk = d.risk as MemoryRiskReader;
     d.risk = { check: slow(risk.check.bind(risk)), netExposure: slow(risk.netExposure.bind(risk)) };
     d.priceFeeds = d.priceFeeds.map((f) => ({ ...f, getPrice: slow(f.getPrice.bind(f)) }));
-    const t = performance.now();
     await createQuote(d, "k", body);
-    expect(performance.now() - t).toBeLessThan(140);
+    expect(maxInFlight).toBe(d.priceFeeds.length + 2);
 
     // A stale price and a breached limit at once: the stale price is the answer, as before.
     const both = deps();

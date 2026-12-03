@@ -21,6 +21,7 @@ import {
 } from "viem";
 import { PAIRS, type Pair } from "@certa/types";
 import type { LockSide, LockStatus } from "./exposure.js";
+import type { ChainParams, ChainParamsReader } from "./config-check.js";
 import type { ChainLock, ChainState } from "./reconcile.js";
 import type { PoolReader } from "./snapshot.js";
 
@@ -47,6 +48,27 @@ export const SETTLEMENT_EVENTS = parseAbi([
   "event GracePeriodSet(uint64 gracePeriod)",
   "event PaymentDeferred(address indexed token, address indexed to, uint256 amount)",
   "event Claimed(address indexed token, address indexed account, uint256 amount)",
+]);
+
+export const FEE_ROUTER_EVENTS = parseAbi([
+  "event FeeDistributed(uint256 indexed lockId, bytes32 indexed partnerId, uint256 fee, uint256 toPool, uint256 toProtocol, uint256 toPartner)",
+  "event MarkupPaid(uint256 indexed lockId, bytes32 indexed partnerId, address payout, uint256 amount)",
+  "event PartnerSet(bytes32 indexed partnerId, address payout, uint16 shareBps, bool active)",
+  "event TreasurySet(address treasury)",
+  "event PoolShareSet(uint16 poolShareBps)",
+  "event PaymentDeferred(address indexed token, address indexed to, uint256 amount)",
+  "event Claimed(address indexed token, address indexed account, uint256 amount)",
+]);
+
+export const ESCROW_EVENTS = parseAbi([
+  "event DepositRecorded(uint256 indexed lockId, uint256 amount)",
+  "event DepositReleased(uint256 indexed lockId, address indexed to, uint256 amount, uint256 remaining)",
+  "event PaymentDeferred(address indexed token, address indexed to, uint256 amount)",
+  "event Claimed(address indexed token, address indexed account, uint256 amount)",
+]);
+
+export const ORACLE_ADAPTER_EVENTS = parseAbi([
+  "event PairOracleSet(bytes32 indexed pairId, (address feed, bool invert, uint32 maxStaleness) primary, (address feed, bool invert, uint32 maxStaleness) secondary, uint16 maxDeviationBps)",
 ]);
 
 export const RISK_MANAGER_EVENTS = parseAbi([
@@ -88,10 +110,20 @@ export const LOCK_MANAGER_ABI = parseAbi([
   "struct Lock { address customer; address receiver; bytes32 pairId; uint8 side; uint8 status; uint64 createdAt; uint64 maturity; address deliverToken; address receiveToken; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 usdcNotional; uint256 deposit; uint256 reserve; bytes32 partnerId; }",
   "function getLock(uint256 lockId) view returns (Lock)",
   "function nextLockId() view returns (uint256)",
+  "function escrow() view returns (address)",
+  "function params() view returns (uint64 minTenor, uint64 maxTenor, uint16 minDepositBps, uint16 maxDepositBps, uint16 reserveBps, uint16 maxFeeBps, uint16 maxQuoteDeviationBps, uint16 maxMarkupBps)",
+]);
+
+export const ORACLE_ADAPTER_ABI = parseAbi([
+  "struct Source { address feed; bool invert; uint32 maxStaleness; }",
+  "struct PairOracle { Source primary; Source secondary; uint16 maxDeviationBps; }",
+  "function pairOracle(bytes32 pairId) view returns (PairOracle)",
 ]);
 
 export const RISK_MANAGER_ABI = parseAbi([
+  "function limits() view returns (uint256 maxPerLock, uint256 maxPerCustomer, uint256 maxNetPerPair, uint16 maxUtilisationBps)",
   "function netExposure(bytes32 pairId) view returns (int256)",
+  "function customerExposure(address customer) view returns (uint256)",
   "function paused() view returns (bool)",
   "function pause()",
 ]);
@@ -104,6 +136,8 @@ export const HEDGE_VAULT_ABI = parseAbi([
   "function isVenue(address venue) view returns (bool)",
 ]);
 
+export const ESCROW_ABI = parseAbi(["function totalHeld() view returns (uint256)"]);
+
 export const ERC20_ABI = parseAbi([
   "function allowance(address owner, address spender) view returns (uint256)",
   "function approve(address spender, uint256 amount) returns (bool)",
@@ -115,6 +149,7 @@ export const POOL_ABI = parseAbi([
   "function utilisationBps() view returns (uint256)",
   "function reservedAssets() view returns (uint256)",
   "function hedgeOutstanding() view returns (uint256)",
+  "function withdrawalNotice() view returns (uint64)",
 ]);
 
 /** keccak256 of the pair label, as LockManager and RiskManager key pairs. */
@@ -192,6 +227,11 @@ export function publicClient(rpcUrl: string): PublicClient {
 }
 
 /** Reads every lock straight from LockManager, in batches. */
+/** `{ blockNumber }` for a read at a fixed block, or nothing for the latest block. */
+function atBlock(at: bigint | undefined): { blockNumber?: bigint } {
+  return at === undefined ? {} : { blockNumber: at };
+}
+
 export class OnchainState implements ChainState, PoolReader {
   constructor(
     private readonly client: PublicClient,
@@ -200,26 +240,28 @@ export class OnchainState implements ChainState, PoolReader {
     private readonly batch = 25,
   ) {}
 
-  async getLock(id: bigint): Promise<OnchainLock> {
+  async getLock(id: bigint, at?: bigint): Promise<OnchainLock> {
     return (await this.client.readContract({
       address: this.a.LockManager,
       abi: LOCK_MANAGER_ABI,
       functionName: "getLock",
       args: [id],
+      ...atBlock(at),
     })) as OnchainLock;
   }
 
-  async locks(): Promise<ChainLock[]> {
+  async locks(at?: bigint): Promise<ChainLock[]> {
     const next = await this.client.readContract({
       address: this.a.LockManager,
       abi: LOCK_MANAGER_ABI,
       functionName: "nextLockId",
+      ...atBlock(at),
     });
     const out: ChainLock[] = [];
     for (let start = 1n; start < next; start += BigInt(this.batch)) {
       const ids: bigint[] = [];
       for (let id = start; id < next && id < start + BigInt(this.batch); id++) ids.push(id);
-      const locks = await Promise.all(ids.map((id) => this.getLock(id)));
+      const locks = await Promise.all(ids.map((id) => this.getLock(id, at)));
       locks.forEach((l, i) => {
         const pair = pairOfId(l.pairId);
         const status = statusOf(l.status);
@@ -232,26 +274,65 @@ export class OnchainState implements ChainState, PoolReader {
           usdcNotional: l.usdcNotional,
           eurcAmount: eurcLeg(l),
           reserve: l.reserve,
+          deposit: l.deposit,
+          rate: l.rate,
+          maturity: new Date(Number(l.maturity) * 1000),
+          customer: l.customer,
+          receiver: l.receiver,
         });
       });
     }
     return out;
   }
 
-  async netExposure(pair: Pair): Promise<bigint> {
+  async netExposure(pair: Pair, at?: bigint): Promise<bigint> {
     return this.client.readContract({
       address: this.a.RiskManager,
       abi: RISK_MANAGER_ABI,
       functionName: "netExposure",
       args: [pairIdOf(pair)],
+      ...atBlock(at),
     });
   }
 
-  async reservedAssets(): Promise<bigint> {
+  #escrow: Promise<Address> | undefined;
+
+  /** CollateralEscrow, as LockManager names it (immutable, read once). */
+  #escrowAddress(): Promise<Address> {
+    this.#escrow ??= this.client
+      .readContract({ address: this.a.LockManager, abi: LOCK_MANAGER_ABI, functionName: "escrow" })
+      .catch((err: unknown) => {
+        this.#escrow = undefined;
+        throw err;
+      });
+    return this.#escrow;
+  }
+
+  async escrowHeld(at?: bigint): Promise<bigint> {
+    return this.client.readContract({
+      address: await this.#escrowAddress(),
+      abi: ESCROW_ABI,
+      functionName: "totalHeld",
+      ...atBlock(at),
+    });
+  }
+
+  async customerExposure(customer: string, at?: bigint): Promise<bigint> {
+    return this.client.readContract({
+      address: this.a.RiskManager,
+      abi: RISK_MANAGER_ABI,
+      functionName: "customerExposure",
+      args: [customer as Address],
+      ...atBlock(at),
+    });
+  }
+
+  async reservedAssets(at?: bigint): Promise<bigint> {
     return this.client.readContract({
       address: this.a.CertaPool,
       abi: POOL_ABI,
       functionName: "reservedAssets",
+      ...atBlock(at),
     });
   }
 
@@ -277,6 +358,64 @@ export class OnchainState implements ChainState, PoolReader {
       abi: POOL_ABI,
       functionName: "totalAssets",
     });
+  }
+}
+
+/**
+ * The deployed contracts' limits and parameters that `@certa/config` repeats, for the
+ * config-vs-chain check. OracleAdapter is optional: without it the feed staleness is skipped.
+ */
+export class OnchainParams implements ChainParamsReader {
+  constructor(
+    private readonly client: PublicClient,
+    private readonly a: ChainAddresses & { OracleAdapter?: Address },
+    private readonly pairs: readonly Pair[],
+  ) {}
+
+  async read(): Promise<ChainParams> {
+    const [limits, notice, params, oracles] = await Promise.all([
+      this.client.readContract({
+        address: this.a.RiskManager,
+        abi: RISK_MANAGER_ABI,
+        functionName: "limits",
+      }),
+      this.client.readContract({
+        address: this.a.CertaPool,
+        abi: POOL_ABI,
+        functionName: "withdrawalNotice",
+      }),
+      this.client.readContract({
+        address: this.a.LockManager,
+        abi: LOCK_MANAGER_ABI,
+        functionName: "params",
+      }),
+      this.a.OracleAdapter ? this.#oracles(this.a.OracleAdapter) : Promise.resolve(null),
+    ]);
+    const [maxPerLock, maxPerCustomer, maxNetPerPair, maxUtilisationBps] = limits;
+    return {
+      limits: { maxPerLock, maxPerCustomer, maxNetPerPair, maxUtilisationBps },
+      withdrawalNoticeSeconds: notice,
+      reserveBps: params[4],
+      oracles,
+    };
+  }
+
+  #oracles(address: Address): Promise<NonNullable<ChainParams["oracles"]>> {
+    return Promise.all(
+      this.pairs.map(async (pair) => {
+        const o = await this.client.readContract({
+          address,
+          abi: ORACLE_ADAPTER_ABI,
+          functionName: "pairOracle",
+          args: [pairIdOf(pair)],
+        });
+        return {
+          pair,
+          primaryMaxStaleness: o.primary.maxStaleness,
+          secondaryMaxStaleness: o.secondary.maxStaleness,
+        };
+      }),
+    );
   }
 }
 

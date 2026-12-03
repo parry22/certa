@@ -15,20 +15,20 @@ export function Input({ label, hint, error, suffix, className, id, ...props }: I
   const describedBy = error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined;
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <label htmlFor={inputId} className="text-sm font-medium text-ink">
+      <label htmlFor={inputId} className="eyebrow">
         {label}
       </label>
       <div
         className={cn(
-          "flex h-10 items-center rounded-control border bg-surface px-3 focus-within:ring-2 focus-within:ring-accent-500",
-          error ? "border-negative" : "border-line",
+          "flex h-11 items-center rounded-lg border bg-paper px-3.5 transition-colors focus-within:border-white/40",
+          error ? "border-negative" : "border-white/[0.12]",
         )}
       >
         <input
           id={inputId}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
-          className="tabular w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink-muted"
+          className="tabular w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-dim"
           {...props}
         />
         {suffix ? <span className="ml-2 text-sm text-ink-muted">{suffix}</span> : null}

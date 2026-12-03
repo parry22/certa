@@ -180,7 +180,7 @@ const DEFAULTS = {
   productName: "Certa",
   fees: { defaultBps: 30, tiers: { standard: 30 } },
   risk: {
-    maxPerLockUsdcMinor: (50_000n * USDC_6).toString(),
+    maxPerLockUsdcMinor: (100_000n * USDC_6).toString(), // raised from $50K on 2026-12-03 (owner decision)
     maxPerCustomerUsdcMinor: (250_000n * USDC_6).toString(),
     maxNetPerPairUsdcMinor: (1_000_000n * USDC_6).toString(),
     maxPoolUtilisationBps: 6000,

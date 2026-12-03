@@ -66,6 +66,32 @@ describe.skipIf(!url)("database", { timeout: 30_000 }, () => {
             "ON CONFLICT (id) DO UPDATE SET block_number = 2",
         ),
       ).toBe("ok");
+      expect(
+        await asApp(
+          "INSERT INTO site_interest (id, kind, email) " +
+            "VALUES (gen_random_uuid(), 'demo', 'role-test@example.com')",
+        ),
+      ).toBe("ok");
+      expect(await asApp("SELECT id FROM site_interest LIMIT 1")).toBe("ok");
+    });
+
+    it("can start a P&L day and store its close, but not rewrite its start", async () => {
+      const insert =
+        "INSERT INTO pnl_day (id, chain_id, day, basis, start_locks_value, start_marks, " +
+        "start_venue_trading, start_venue_fees, start_venue_funding, recorded_at) " +
+        "VALUES (gen_random_uuid(), 1, '2026-03-02', 'first_snapshot', -5, '{}', 0, 0, 0, now()) " +
+        "ON CONFLICT (chain_id, day) DO NOTHING";
+      expect(await asApp(insert)).toBe("ok");
+      expect(
+        await asApp(
+          "UPDATE pnl_day SET close_at = now(), close_marks = '{}', " +
+            "close_venue_trading = 1, close_venue_fees = 0, close_venue_funding = 0, " +
+            "close_fees = 0, close_fee_locks = '[]' WHERE chain_id = 1",
+        ),
+      ).toBe("ok");
+      for (const col of ["start_locks_value = 0", "recorded_at = now()", "day = '2026-03-03'"]) {
+        await expect(asApp(`UPDATE pnl_day SET ${col}`), col).rejects.toThrow(/permission denied/);
+      }
     });
 
     it("can delete expired idempotency records, and nothing else", async () => {
@@ -77,7 +103,9 @@ describe.skipIf(!url)("database", { timeout: 30_000 }, () => {
       ["update the ledger", "UPDATE ledger_entry SET amount = 0"],
       ["update the event log", "UPDATE event SET type = 'x'"],
       ["delete a customer", "DELETE FROM customer"],
+      ["edit a waitlist or demo request", "UPDATE site_interest SET email = 'x'"],
       ["delete", "DELETE FROM lock"],
+      ["delete a P&L day", "DELETE FROM pnl_day"],
       ["truncate", "TRUNCATE risk_event"],
       ["disable a trigger", "ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_update_delete"],
       ["drop a table", "DROP TABLE quote"],

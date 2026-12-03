@@ -76,3 +76,30 @@ describe("wireEngine: the margin source", () => {
     );
   });
 });
+
+describe("wireEngine: the config-vs-chain check", () => {
+  it("is built where contracts are deployed, mock venues or not, and needs no key", () => {
+    const e = wireEngine(loadConfig({ ...base, CERTA_ENV: "sandbox" }), db, systemClock, {});
+    expect(e.mockVenues).toBe(true);
+    expect(e.configCheck(noLog)).not.toBeNull();
+  });
+
+  it("is off without deployed contracts", () => {
+    const config = loadConfig(base, { localDeploymentsFile: null });
+    expect(wireEngine(config, db, systemClock, {}).configCheck(noLog)).toBeNull();
+  });
+});
+
+describe("wireEngine: reconciliation with mock venues", () => {
+  it("is built without the venue check", () => {
+    // Anvil's public key 0: the risk loop needs a RISK key where contracts are deployed.
+    const RISK_PRIVATE_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+    const config = loadConfig({ ...base, CERTA_ENV: "sandbox" });
+    const e = wireEngine(config, db, systemClock, { RISK_PRIVATE_KEY });
+    expect(e.mockVenues).toBe(true);
+    const { reconciler } = e.riskLoop(noLog, async () => []);
+    expect(reconciler).not.toBeNull();
+    // Deps are private; the venue list is what the run iterates for the venue check.
+    expect((reconciler as unknown as { d: { venues: unknown[] } }).d.venues).toEqual([]);
+  });
+});

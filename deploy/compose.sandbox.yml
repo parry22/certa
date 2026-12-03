@@ -68,7 +68,20 @@ services:
       PRICER_PRIVATE_KEY: ${PRICER_PRIVATE_KEY:?}
       FAUCET_PRIVATE_KEY: ${FAUCET_PRIVATE_KEY:?}
       SANDBOX_TIME_TRAVEL_PRIVATE_KEY: ${SANDBOX_TIME_TRAVEL_PRIVATE_KEY:?}
+      # FeeRouter admin on the sandbox contracts only: partner markups with no manual step.
+      SANDBOX_PARTNER_ADMIN_PRIVATE_KEY: ${SANDBOX_PARTNER_ADMIN_PRIVATE_KEY:?}
+      # Faucet amounts in minor units (6 decimals); empty means the defaults.
+      SANDBOX_FAUCET_USDC_MINOR: ${SANDBOX_FAUCET_USDC_MINOR:-}
+      SANDBOX_FAUCET_EURC_MINOR: ${SANDBOX_FAUCET_EURC_MINOR:-}
+      SANDBOX_FAUCET_DAILY_USDC_MINOR: ${SANDBOX_FAUCET_DAILY_USDC_MINOR:-}
       CERTA_MOCK_KYB_DELAY_SECONDS: "5"
+      # Proxy addresses or hop count to trust for the client IP (Coolify's proxy). Optional.
+      API_TRUST_PROXY: ${API_TRUST_PROXY:-}
+      # Operator routes (/admin/*: reconciliation review, waitlist export). Unset: they answer 503.
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-}
+      # Google OAuth client ids whose ID tokens POST /v1/auth/google accepts (comma list).
+      # Unset: Google sign-in answers 503 and the apps offer sandbox-key sign-in only.
+      GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -99,7 +112,15 @@ services:
 
   hedger:
     build: { <<: *build, target: hedger }
-    environment: *app-env
+    environment:
+      <<: *app-env
+      # With mock venues the risk loop runs here and must be able to pause new locks
+      # (RISK role on the sandbox RiskManager).
+      RISK_PRIVATE_KEY: ${RISK_PRIVATE_KEY:?}
+      # Where risk breaches and reconciliation mismatches page. Unset: logs only (the sandbox's
+      # email adapter is a mock, so Slack is the one channel that reaches a person).
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SLACK_ONCALL_GROUP: ${SLACK_ONCALL_GROUP:-}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -120,6 +141,10 @@ services:
       args:
         NEXT_PUBLIC_CERTA_SANDBOX_API_URL: ${CERTA_API_URL:?public sandbox API URL}
         CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+        # Umami (deploy/compose.analytics.yml). Unset: the docs load no analytics script.
+        NEXT_PUBLIC_UMAMI_SRC: ${NEXT_PUBLIC_UMAMI_SRC:-}
+        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}
+        NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID:-}
     restart: unless-stopped
 
 volumes:

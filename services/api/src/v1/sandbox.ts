@@ -1,14 +1,17 @@
 /**
- * The developer sandbox (Phase 5): self-serve sign-up, the testnet faucet, time travel and
- * scenarios. Every route answers NOT_AVAILABLE_IN_MODE outside local runs and the sandbox,
- * where there is no real money.
+ * The developer sandbox (Phase 5): self-serve sign-up, the testnet faucet, time travel,
+ * scenarios and partner activation for markups. Every route answers NOT_AVAILABLE_IN_MODE
+ * outside local runs and the sandbox, where there is no real money.
  */
 import { randomBytes } from "node:crypto";
 import { getAddress, type Address, type Hex } from "viem";
+import type { PrismaClient } from "@certa/db";
 import {
+  addressKey,
   audit,
   modeOf,
   newApiKey,
+  safeError,
   sandboxToolsAllowed,
   scopesOfRole,
   type Principal,
@@ -20,9 +23,40 @@ import { loadLock, lockView } from "./locks.js";
 import { customerOf, ownCustomer, quoteView, type QuotingDeps } from "./quotes.js";
 import type { V1Router } from "./router.js";
 
-/** What the faucet sends each time (decision X6): 25 test USDC and 25 test EURC. */
-export const FAUCET_USDC = 25_000_000n;
-export const FAUCET_EURC = 25_000_000n;
+/**
+ * What the faucet sends (decision X6, lowered 2026-12-03 to spend fewer testnet tokens): 15
+ * test USDC per grant (the Quickstart's 10 USDC lock, its deposit and fee), EURC only when asked
+ * for (only `buy_base` needs it), and at most 300 USDC a day across every organisation. The
+ * hosted sandbox can change them with SANDBOX_FAUCET_USDC_MINOR, SANDBOX_FAUCET_EURC_MINOR and
+ * SANDBOX_FAUCET_DAILY_USDC_MINOR.
+ */
+export interface FaucetAmounts {
+  usdc: bigint;
+  eurc: bigint;
+  dailyUsdc: bigint;
+}
+export const DEFAULT_FAUCET: FaucetAmounts = {
+  usdc: 15_000_000n,
+  eurc: 15_000_000n,
+  dailyUsdc: 300_000_000n,
+};
+
+/** Faucet amounts from the environment; a value that is not a positive integer is an error. */
+export function faucetAmountsFromEnv(env: Record<string, string | undefined>): FaucetAmounts {
+  const read = (name: string, fallback: bigint): bigint => {
+    const v = env[name];
+    if (v === undefined || v === "") return fallback;
+    if (!/^[1-9][0-9]{0,15}$/.test(v)) {
+      throw new Error(`${name} must be a positive whole number of minor units (6 decimals)`);
+    }
+    return BigInt(v);
+  };
+  return {
+    usdc: read("SANDBOX_FAUCET_USDC_MINOR", DEFAULT_FAUCET.usdc),
+    eurc: read("SANDBOX_FAUCET_EURC_MINOR", DEFAULT_FAUCET.eurc),
+    dailyUsdc: read("SANDBOX_FAUCET_DAILY_USDC_MINOR", DEFAULT_FAUCET.dailyUsdc),
+  };
+}
 /** One faucet grant per organisation per 24 hours. */
 export const FAUCET_EVERY_MS = 24 * 3_600_000;
 /** Sign-ups per address per hour. */
@@ -43,6 +77,16 @@ export interface SandboxChain {
   faucetBalances(): Promise<{ usdc: bigint; eurc: bigint }>;
   /** Send tokens from the faucet wallet; resolves once confirmed. */
   faucetSend(token: "USDC" | "EURC", to: Address, amount: bigint): Promise<Hex>;
+  /** The faucet wallet: where sandbox markups are paid when no payout address is given. */
+  faucetAddress: Address;
+  /** What one grant sends and the daily total; DEFAULT_FAUCET when not given. */
+  faucetAmounts?: FaucetAmounts;
+  /**
+   * FeeRouter.setPartner(partnerId, payout, 0, true) on the sandbox's own contracts, from a
+   * key with FeeRouter's admin role; resolves once confirmed. Null where the API holds no such
+   * key: everywhere but a local run of the sandbox deployment (anvil's key 0 deployed it).
+   */
+  activatePartner: ((partnerId: Hex, payout: Address) => Promise<Hex>) | null;
 }
 
 /** Sign-ups per address; in memory, so per API process (the sandbox runs one). */
@@ -54,6 +98,10 @@ export function memorySignupLimiter(perHour = SIGNUPS_PER_HOUR): SignupLimiter {
   const seen = new Map<string, number[]>();
   return {
     take(ip, nowMs) {
+      // Forget addresses whose window has passed, so the map stays small (as memoryIpLimiter).
+      if (seen.size > 10_000) {
+        for (const [k, ts] of seen) if (ts.every((t) => nowMs - t >= 3_600_000)) seen.delete(k);
+      }
       const recent = (seen.get(ip) ?? []).filter((t) => nowMs - t < 3_600_000);
       if (recent.length >= perHour) {
         seen.set(ip, recent);
@@ -105,7 +153,7 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
     { kind: "public" },
     async (c) => {
       if (!allowed) throw notHere();
-      if (!d.signups.take(c.req.ip, c.now.getTime())) {
+      if (!d.signups.take(addressKey(c.req.ip), c.now.getTime())) {
         throw new ApiError(
           429,
           "RATE_LIMITED",
@@ -127,6 +175,18 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
       await c.db.member.create({
         data: { organisationId: org.id, userId: user.id, role: "owner" },
       });
+      // Markups work from the start where the API can activate the payout address. Best
+      // effort: a sign-up never fails over it (POST /v1/sandbox/partner/activate retries).
+      let partner: Record<string, string> | null = null;
+      if (d.chain?.activatePartner) {
+        const payout = d.chain.faucetAddress;
+        try {
+          const tx = await d.chain.activatePartner(org.partnerId as Hex, payout);
+          partner = { payout, tx };
+        } catch (e) {
+          partner = { error: safeError(e).message };
+        }
+      }
       const key = newApiKey(modeOf(d.env));
       const row = await c.db.apiKey.create({
         data: {
@@ -140,7 +200,7 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
         },
       });
       await audit(c.db, { actor: `user:${email}` }, "sandbox.signup", `organisation:${org.id}`, {
-        after: { name: org.name, apiKey: row.prefix },
+        after: { name: org.name, apiKey: row.prefix, partner },
       });
       return {
         status: 201,
@@ -150,7 +210,7 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
     },
   );
 
-  r.op<{ customerId: string; wallet?: string }>(
+  r.op<{ customerId: string; wallet?: string; eurc?: boolean }>(
     "sandboxFaucet",
     { kind: "principal", scope: "lock" },
     async (c) => {
@@ -171,63 +231,177 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
           "wallet",
         );
       }
-      // One grant at a time per organisation, so two requests cannot both pass the check.
-      await c.db
-        .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`faucet:${p.organisationId}`}))`;
-      const last = await c.db.sandboxFaucetGrant.findFirst({
-        where: {
-          organisationId: p.organisationId,
-          createdAt: { gt: new Date(c.now.getTime() - FAUCET_EVERY_MS) },
-          OR: [{ usdc: { gt: 0 } }, { eurc: { gt: 0 } }],
+      const chain = d.chain;
+      const amounts = chain.faucetAmounts ?? DEFAULT_FAUCET;
+      // Step 1, in its own short transaction: check the limits and record the grant before
+      // anything is sent. The send cannot sit inside the request's transaction: if that
+      // transaction then failed, the grant would roll back, the router would free the
+      // Idempotency-Key, and a retry would pass the 24-hour rule and the daily total and send
+      // again. Committed first, the grant counts whatever happens after.
+      const { grant, eurc } = await (c.db as PrismaClient).$transaction(
+        async (tx) => {
+          // One grant at a time per organisation, so two requests cannot both pass the check.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`faucet:${p.organisationId}`}))`;
+          const last = await tx.sandboxFaucetGrant.findFirst({
+            where: {
+              organisationId: p.organisationId,
+              createdAt: { gt: new Date(c.now.getTime() - FAUCET_EVERY_MS) },
+              OR: [{ usdc: { gt: 0 } }, { eurc: { gt: 0 } }],
+            },
+            orderBy: { createdAt: "desc" },
+          });
+          if (last) {
+            const next = new Date(last.createdAt.getTime() + FAUCET_EVERY_MS);
+            throw new ApiError(
+              429,
+              "RATE_LIMITED",
+              `The faucet sends once per organisation every 24 hours; next at ${next.toISOString()}.`,
+              null,
+              { nextAvailableAt: next.toISOString() },
+              { "Retry-After": String(Math.ceil((next.getTime() - c.now.getTime()) / 1000)) },
+            );
+          }
+          // The daily total across every organisation, so a burst of sign-ups cannot drain the
+          // faucet wallet. A global lock keeps two grants from both passing the check.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('faucet:daily'))`;
+          const dayAgo = new Date(c.now.getTime() - FAUCET_EVERY_MS);
+          const today = await tx.sandboxFaucetGrant.findMany({
+            where: { createdAt: { gt: dayAgo } },
+            select: { usdc: true, createdAt: true },
+            orderBy: { createdAt: "asc" },
+          });
+          const sentToday = today.reduce((sum, g) => sum + BigInt(g.usdc.toFixed(0)), 0n);
+          if (sentToday + amounts.usdc > amounts.dailyUsdc) {
+            // Room comes back as the oldest grants of the last 24 hours age out.
+            const next = new Date((today[0]?.createdAt ?? c.now).getTime() + FAUCET_EVERY_MS);
+            throw new ApiError(
+              503,
+              "FAUCET_EMPTY",
+              `The sandbox faucet has sent its daily total of test USDC; try again after ${next.toISOString()}, or use faucet.circle.com.`,
+              null,
+              { nextAvailableAt: next.toISOString() },
+              {
+                "Retry-After": String(
+                  Math.max(1, Math.ceil((next.getTime() - c.now.getTime()) / 1000)),
+                ),
+              },
+            );
+          }
+          const balances = await chain.faucetBalances();
+          if (balances.usdc < amounts.usdc) {
+            throw new ApiError(
+              503,
+              "FAUCET_EMPTY",
+              "The sandbox faucet is out of test USDC. We top it up by hand; try again later, or use faucet.circle.com.",
+            );
+          }
+          // EURC is only needed to buy USDC (buy_base): sent only when asked for, while the
+          // faucet has some.
+          const eurc = c.body.eurc === true && balances.eurc >= amounts.eurc ? amounts.eurc : 0n;
+          // Pending until its transactions are written below (`txs` empty meanwhile).
+          const grant = await tx.sandboxFaucetGrant.create({
+            data: {
+              organisationId: p.organisationId,
+              wallet,
+              usdc: amounts.usdc.toString(),
+              eurc: eurc.toString(),
+              txs: [],
+              createdAt: c.now,
+            },
+          });
+          return { grant, eurc };
         },
-        orderBy: { createdAt: "desc" },
-      });
-      if (last) {
-        const next = new Date(last.createdAt.getTime() + FAUCET_EVERY_MS);
-        throw new ApiError(
-          429,
-          "RATE_LIMITED",
-          `The faucet sends once per organisation every 24 hours; next at ${next.toISOString()}.`,
-          null,
-          { nextAvailableAt: next.toISOString() },
-          { "Retry-After": String(Math.ceil((next.getTime() - c.now.getTime()) / 1000)) },
-        );
-      }
-      const balances = await d.chain.faucetBalances();
-      if (balances.usdc < FAUCET_USDC) {
-        throw new ApiError(
-          503,
-          "FAUCET_EMPTY",
-          "The sandbox faucet is out of test USDC. We top it up by hand; try again later, or use faucet.circle.com.",
-        );
-      }
+        { timeout: 20_000, maxWait: 5_000 },
+      );
+
+      // Step 2, no transaction held: send, then write what went out on the grant.
       const to = wallet as Address;
-      const submitted = [await d.chain.faucetSend("USDC", to, FAUCET_USDC)];
-      // EURC is only needed to buy USDC (buy_base); send it while the faucet has some.
-      const eurc = balances.eurc >= FAUCET_EURC ? FAUCET_EURC : 0n;
-      if (eurc > 0n) submitted.push(await d.chain.faucetSend("EURC", to, eurc));
-      const grant = await c.db.sandboxFaucetGrant.create({
-        data: {
-          organisationId: p.organisationId,
-          wallet,
-          usdc: FAUCET_USDC.toString(),
-          eurc: eurc.toString(),
-          txs: submitted,
-          createdAt: c.now,
-        },
+      let usdcTx: Hex;
+      try {
+        usdcTx = await chain.faucetSend("USDC", to, amounts.usdc);
+      } catch (e) {
+        // Nothing was confirmed: the grant is marked failed (zero amounts, so it no longer
+        // counts toward the 24-hour rule or the daily total) and the client may try again.
+        // A send that reached the chain but whose receipt never came back is counted as failed
+        // too; the faucet then sends at most one grant too many, in test tokens.
+        await c.db.sandboxFaucetGrant.update({
+          where: { id: grant.id },
+          data: { usdc: "0", eurc: "0" },
+        });
+        throw new ApiError(
+          422,
+          "TRANSACTION_FAILED",
+          `The faucet's transfer failed: ${safeError(e).message}. No grant was counted; retry with a new Idempotency-Key.`,
+        );
+      }
+      const submitted: Hex[] = [usdcTx];
+      let eurcSent = eurc;
+      if (eurc > 0n) {
+        try {
+          submitted.push(await chain.faucetSend("EURC", to, eurc));
+        } catch (e) {
+          // The USDC went: the grant stands, without EURC. Asking again within 24 hours is
+          // refused, so EURC then comes from faucet.circle.com.
+          c.req.log.warn({ error: safeError(e).message }, "faucet EURC transfer failed");
+          eurcSent = 0n;
+        }
+      }
+      // If this write fails, the grant still counts (step 1 committed it), so a retry is
+      // refused instead of sending again.
+      await c.db.sandboxFaucetGrant.update({
+        where: { id: grant.id },
+        data: { eurc: eurcSent.toString(), txs: submitted },
       });
       await audit(c.db, p, "sandbox.faucet", `customer:${customer.id}`, {
-        after: { wallet, usdc: FAUCET_USDC.toString(), eurc: eurc.toString(), submitted },
+        after: { wallet, usdc: amounts.usdc.toString(), eurc: eurcSent.toString(), submitted },
       });
       return {
         status: 201,
         body: {
           wallet,
-          usdc: FAUCET_USDC.toString(),
-          eurc: eurc.toString(),
+          usdc: amounts.usdc.toString(),
+          eurc: eurcSent.toString(),
           submitted,
           nextAvailableAt: new Date(grant.createdAt.getTime() + FAUCET_EVERY_MS).toISOString(),
         },
+      };
+    },
+    // The faucet runs its own transactions around the on-chain sends (see step 1).
+    { transaction: false },
+  );
+
+  r.op<{ payout?: string }>(
+    "activateSandboxPartner",
+    { kind: "principal", scope: "admin" },
+    async (c) => {
+      if (!allowed) throw notHere();
+      if (!d.chain) throw noChain();
+      if (!d.chain.activatePartner) {
+        throw new ApiError(
+          422,
+          "NOT_AVAILABLE_IN_MODE",
+          "Activating a payout address needs FeeRouter's admin role on the sandbox contracts (SANDBOX_PARTNER_ADMIN_PRIVATE_KEY), which this API does not hold. Quote with markupBps 0 meanwhile.",
+        );
+      }
+      const p = c.principal;
+      const org = await c.db.organisation.findUniqueOrThrow({ where: { id: p.organisationId } });
+      const payout = (c.body.payout ? getAddress(c.body.payout) : d.chain.faucetAddress) as Address;
+      let tx: Hex;
+      try {
+        tx = await d.chain.activatePartner(org.partnerId as Hex, payout);
+      } catch (e) {
+        throw new ApiError(
+          422,
+          "TRANSACTION_FAILED",
+          `The chain refused FeeRouter.setPartner: ${safeError(e).message}.`,
+        );
+      }
+      await audit(c.db, p, "sandbox.partner_activated", `organisation:${org.id}`, {
+        after: { partnerId: org.partnerId, payout, shareBps: 0, tx },
+      });
+      return {
+        status: 200,
+        body: { partnerId: org.partnerId, payout, active: true, submitted: [tx] },
       };
     },
   );

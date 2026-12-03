@@ -20,7 +20,8 @@
     "@certa/config": "workspace:*",
     "@certa/db": "workspace:*",
     "@certa/pricing-model": "workspace:*",
-    "ioredis": "6.1.0"
+    "ioredis": "6.1.0",
+    "jose": "6.2.18"
   },
   "devDependencies": {
     "@certa/tsconfig": "workspace:*",

@@ -470,13 +470,26 @@ export class MockWalletScreening implements WalletScreening {
   }
 }
 
+/** Messages the mock keeps; older ones are dropped. */
+export const MOCK_EMAIL_OUTBOX_LIMIT = 100;
+
+/**
+ * Keeps the last `limit` messages in memory, for tests and local runs. Bounded, because a
+ * long-running process (the hosted sandbox) behind a public route would otherwise grow it
+ * until it runs out of memory.
+ */
 export class MockEmail implements EmailSender {
   readonly [MOCK] = true;
   readonly outbox: Array<EmailMessage & { id: string }> = [];
+  #sent = 0;
+
+  constructor(private readonly limit = MOCK_EMAIL_OUTBOX_LIMIT) {}
 
   async send(message: EmailMessage): Promise<{ id: string }> {
-    const id = `mock-email-${this.outbox.length + 1}`;
+    // Numbered by messages ever sent, so ids stay unique after old ones are dropped.
+    const id = `mock-email-${++this.#sent}`;
     this.outbox.push({ ...message, id });
+    if (this.outbox.length > this.limit) this.outbox.splice(0, this.outbox.length - this.limit);
     return { id };
   }
 }

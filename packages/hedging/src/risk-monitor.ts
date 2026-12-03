@@ -23,6 +23,8 @@ import type { RiskEventRecord, RiskEventStore, Severity } from "./stores.js";
 
 /** Rule name of events opened by reconciliation (see reconcile.ts). */
 export const RECONCILIATION_RULE = "reconciliation";
+/** Rule name of events opened by the config-vs-chain check (see config-check.ts). */
+export const CONFIG_DRIFT_RULE = "config_drift";
 
 export interface RiskOptions {
   unhedgedSoftMinor: bigint;
@@ -41,7 +43,14 @@ export interface RiskOptions {
   bufferCoolDownMs: number;
   unbookedLossSoftMinor: bigint;
   unbookedLossForMs: number;
+  /** Indexer lag (blocks) that, held for `indexerLagForMs`, is a soft breach. */
+  indexerLagSoftBlocks?: bigint;
+  indexerLagForMs?: number;
 }
+
+/** Defaults while config has no values: about 5 minutes of Arc blocks, held 2 minutes. */
+export const INDEXER_LAG_SOFT_BLOCKS = 600n;
+export const INDEXER_LAG_FOR_MS = 120_000;
 
 export function riskOptions(c: CertaConfig["riskMonitor"]): RiskOptions {
   return {
@@ -97,6 +106,11 @@ export interface RiskSnapshot {
    * it funded hold now. Null or absent otherwise, or when either could not be read.
    */
   hedgeVault?: { outstanding: bigint; venueEquity: bigint } | null;
+  /**
+   * How many blocks the LockManager indexer's cursor is behind the chain head. Null or absent
+   * when either could not be read. A stalled mirror hides new locks from the hedger.
+   */
+  indexerLagBlocks?: bigint | null;
 }
 
 /** What the monitor does about a breach. Every call must be safe to repeat. */
@@ -313,6 +327,23 @@ export function conditions(
     }
   }
 
+  // The hedger, the unhedged rule and reconciliation all read the mirror. If the indexer stops,
+  // new locks are never hedged and nothing else notices. Soft: alert and widen buffers.
+  if (s.indexerLagBlocks !== undefined && s.indexerLagBlocks !== null) {
+    const limit = o.indexerLagSoftBlocks ?? INDEXER_LAG_SOFT_BLOCKS;
+    const forMs = o.indexerLagForMs ?? INDEXER_LAG_FOR_MS;
+    if (s.indexerLagBlocks > limit) {
+      out.push({
+        rule: "indexer_lag",
+        subject: "LockManager",
+        severity: "soft",
+        value: `${s.indexerLagBlocks} blocks`,
+        threshold: `over ${limit} blocks for ${forMs / 1000}s`,
+        forMs,
+      });
+    }
+  }
+
   for (const [pair, mid] of s.mids) {
     const then = midHistory.get(pair);
     if (then === undefined || then === 0n) continue;
@@ -336,6 +367,13 @@ export function conditions(
 interface Tracked {
   since: number;
   eventId: string | null;
+  /**
+   * A hard event whose pause transaction failed. The pause is tried again every tick until it
+   * goes through or the condition clears; without this a failed pause was never retried and
+   * new locks stayed open for the whole breach. Not set for events adopted after a restart:
+   * ADMIN may have unpaused on purpose, and only ADMIN unpauses (D8).
+   */
+  pauseReason?: string;
 }
 
 export interface TickResult {
@@ -365,9 +403,14 @@ export class RiskMonitor {
 
   /** Adopt events left open by an earlier run, so a restart does not open duplicates. */
   async #resume(now: number): Promise<void> {
+    // A widening left by an earlier run (say, a restart inside the cool-down) must still be
+    // restored. Restoring is a no-op when nothing is widened, so assume it may be.
+    this.#widened = true;
+    this.#lastOpenAt = now;
     for (const e of await this.d.events.openEvents()) {
-      // Reconciliation events are closed by a person after review, not by this monitor.
-      if (e.rule === RECONCILIATION_RULE) continue;
+      // Reconciliation events are closed by a person after review, and config-vs-chain events
+      // by their own check, not by this monitor.
+      if (e.rule === RECONCILIATION_RULE || e.rule === CONFIG_DRIFT_RULE) continue;
       this.#tracked.set(key(e), { since: e.openedAt.getTime(), eventId: e.id });
       this.#widened = true;
       this.#lastOpenAt = now;
@@ -400,6 +443,19 @@ export class RiskMonitor {
       }
     }
 
+    // The first pause failure this tick; thrown once every condition has been handled.
+    let pauseError: unknown = null;
+    const tryPause = async (t: Tracked, reason: string): Promise<void> => {
+      try {
+        await this.d.actions.pause(reason);
+        paused = true;
+        delete t.pauseReason;
+      } catch (err) {
+        t.pauseReason = reason;
+        pauseError ??= err;
+      }
+    };
+
     // Conditions that hold: start their clock, or open an event once the duration has passed.
     for (const [k, c] of live) {
       let t = this.#tracked.get(k);
@@ -407,7 +463,11 @@ export class RiskMonitor {
         t = { since: now, eventId: null };
         this.#tracked.set(k, t);
       }
-      if (t.eventId !== null || now - t.since < c.forMs) continue;
+      if (t.eventId !== null) {
+        if (t.pauseReason !== undefined) await tryPause(t, t.pauseReason);
+        continue;
+      }
+      if (now - t.since < c.forMs) continue;
       const hard = c.severity === "hard";
       const action = hard ? "pause, page, widen buffers" : "alert, widen buffers";
       const event = await this.d.events.open({
@@ -424,19 +484,10 @@ export class RiskMonitor {
       opened.push(event);
       const reason = `${c.severity} breach: ${c.rule} on ${c.subject} at ${c.value} (limit ${c.threshold})`;
       // Pause first: it is the step that protects the pool. Alerts follow even if it failed.
-      let pauseError: unknown = null;
-      if (hard) {
-        try {
-          await this.d.actions.pause(reason);
-          paused = true;
-        } catch (err) {
-          pauseError = err;
-        }
-      }
+      if (hard) await tryPause(t, reason);
       await this.d.actions.alert(event, { page: hard });
       await this.d.actions.widenBuffers(reason);
       this.#widened = true;
-      if (pauseError !== null) throw pauseError;
     }
 
     const anyOpen = [...this.#tracked.values()].some((t) => t.eventId !== null);
@@ -452,6 +503,7 @@ export class RiskMonitor {
       this.#lastOpenAt = null;
     }
 
+    if (pauseError !== null) throw pauseError;
     return { conditions: conds, opened, resolved, paused, buffersWidened: this.#widened };
   }
 

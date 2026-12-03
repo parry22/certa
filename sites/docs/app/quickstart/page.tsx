@@ -11,7 +11,7 @@ export default function Quickstart() {
   const s = quickstartSamples();
   return (
     <article className="prose-docs max-w-3xl">
-      <h1 className="text-3xl font-semibold tracking-tight">Quickstart</h1>
+      <h1 className="text-4xl font-normal tracking-[-0.035em]">Quickstart</h1>
       <p>
         In about ten minutes: a customer, test funds, a guaranteed rate for 10 USDC, a lock,
         settlement, and the <code>lock.settled</code> event. Everything runs in the sandbox on Arc
@@ -41,7 +41,9 @@ export default function Quickstart() {
       <h3>Install</h3>
       <ul>
         <li>
-          TypeScript: <code>npm install @certa/sdk</code>, then <code>npx tsx quickstart.ts</code>
+          TypeScript: <code>npm install @certa-fx/sdk</code>, save the sample as{" "}
+          <code>quickstart.mts</code> (the <code>.mts</code> extension runs it as an ES module,
+          which top-level <code>await</code> needs), then <code>npx tsx quickstart.mts</code>
         </li>
         <li>
           Python: <code>pip install certa</code>, then <code>python quickstart.py</code>
@@ -50,10 +52,15 @@ export default function Quickstart() {
           curl: needs <code>curl</code> and <code>jq</code>; run <code>sh quickstart.sh</code>
         </li>
       </ul>
+      <p>
+        The faucet funds each organisation once per 24 hours. A second run with the same key stops
+        at the faucet with <code>429 RATE_LIMITED</code>: get a new sandbox key, or change the
+        sample to reuse the customer the first run funded.
+      </p>
       <h2>What happened</h2>
       <ol>
         <li>The customer passed sandbox KYB, which approves in about 5 seconds.</li>
-        <li>The faucet sent 25 test USDC to the customer&apos;s wallet.</li>
+        <li>The faucet sent 15 test USDC to the customer&apos;s wallet.</li>
         <li>
           The quote fixed the EURC the customer will receive. It is firm for 30 seconds; the lock
           made from it holds that amount until maturity.

@@ -1,20 +1,31 @@
-import Link from "next/link";
+import { productName } from "@certa/config";
+import { messages } from "../lib/i18n";
+import { feeCopy } from "../lib/site-copy";
+import { siteTerms } from "../lib/terms";
+import { TrackedLink } from "./tracked-link";
 
-const STATS = [
+const stats = (fee: string) => [
   { figure: "< 30 s", label: "Quote, sign, and lock on-chain vs. days at a bank FX desk" },
-  { figure: "0.30%", label: "Transparent upfront fee with zero spread added at settlement" },
-  { figure: "24/7", label: "Continuous Arc settlement including weekends and holidays" },
+  {
+    figure: fee,
+    label:
+      "Transparent upfront fee with zero spread added at settlement (partner markup may apply)",
+  },
+  {
+    figure: "24/7",
+    label: "Continuous Arc settlement on testnet, including weekends and holidays",
+  },
   { figure: "0.00", label: "Difference between locked and delivered payout at maturity" },
 ];
 
-const FAQ = [
+const faq = (name: string, faqPricing: string) => [
   {
     q: "What pairs and tenors can we hedge?",
-    a: "Certa supports USDC and EURC forward rate locks from 1 hour over weekends up to 365 days on any exact date, settled 24/7 on Arc.",
+    a: `${name} supports USDC and EURC forward rate locks from 1 hour over weekends up to 365 days on any exact date, settled 24/7 on Arc (on testnet).`,
   },
   {
     q: "How is a forward lock priced?",
-    a: "Each EIP-712 signed quote reflects live spot liquidity, forward rate differentials, and a transparent fee starting from 0.30% shown up front.",
+    a: faqPricing,
   },
   {
     q: "What happens if the rate moves in our favor?",
@@ -31,6 +42,9 @@ const FAQ = [
 ];
 
 export function StatsFaq() {
+  const fee = feeCopy(siteTerms());
+  const STATS = stats(fee.figure);
+  const FAQ = faq(productName(), fee.faqPricing);
   return (
     <div className="bg-[#0a0a0a]">
       {/* 2x2 Bordered Metric Grid */}
@@ -76,12 +90,12 @@ export function StatsFaq() {
               Pricing, collateral custody, and platform API integration.
             </p>
             <div className="mt-6">
-              <Link href="/demo" className="fyn-pill-light">
-                <span>Book a demo</span>
+              <TrackedLink cta="faq_book_demo" href="/demo?kind=demo" className="fyn-pill-light">
+                <span>{messages().cta.bookDemo}</span>
                 <span className="fyn-chevron" aria-hidden="true">
                   ›
                 </span>
-              </Link>
+              </TrackedLink>
             </div>
           </div>
 

@@ -1,0 +1,20 @@
+<!--
+  The Lock button with a script tag. The guide shows the region of this file;
+  sites/docs/test/samples.test.ts checks its URL, attributes and event against packages/widget.
+-->
+<!-- #region script -->
+<script src="https://unpkg.com/@certa-fx/widget@0.2.0/dist/certa-widget.js"></script>
+<certa-lock-button
+  api-url="https://sandbox-api.example.com"
+  token="ct_test_…"
+  customer-id="…"
+  amount="10000000"
+  tenor="604800"
+  terms-url="https://example.com/terms"
+></certa-lock-button>
+<!-- prettier-ignore -->
+<script>
+  document.querySelector("certa-lock-button")
+    .addEventListener("certa-locked", (e) => saveLock(e.detail.lockId));
+</script>
+<!-- #endregion -->

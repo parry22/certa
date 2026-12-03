@@ -40,3 +40,14 @@ def test_matches_the_typescript_signer():
     ts = 1_796_292_000
     expected = hmac.new(b"whsec_test", f"{ts}.{BODY}".encode(), hashlib.sha256).hexdigest()
     assert verify_webhook(BODY, f"t={ts},v1={expected}", "whsec_test", now=ts)
+
+
+def test_non_ascii_or_undecodable_input_is_a_mismatch_not_an_error():
+    good = header(["whsec_a"])
+    assert not verify_webhook(BODY, f"t={T},v1=é", "whsec_a", now=T)
+    assert not verify_webhook(BODY, f"t={T},v1=\udcff", "whsec_a", now=T)
+    assert not verify_webhook(b"\xff\xfe", good, "whsec_a", now=T)
+    assert not verify_webhook(BODY, "t=\u00b2,v1=abc", "whsec_a", now=T)
+    # A non-ASCII body still verifies when it is the body that was signed.
+    body = '{"name":"Café"}'
+    assert verify_webhook(body.encode(), header(["whsec_a"], body=body), "whsec_a", now=T)

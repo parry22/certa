@@ -39,7 +39,7 @@ LockStatus = Literal["pending", "active", "settled", "cancelled", "defaulted", "
 
 
 class Error(TypedDict):
-    code: Literal["INVALID_REQUEST", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "IDEMPOTENCY_KEY_REUSED", "IDEMPOTENCY_KEY_IN_USE", "RATE_LIMITED", "TENOR_OUT_OF_RANGE", "STALE_PRICE", "FEEDS_DISAGREE", "LIMIT_EXCEEDED", "INSUFFICIENT_LIQUIDITY", "KYB_REQUIRED", "QUOTE_EXPIRED", "QUOTE_USED", "WRONG_STATE", "NOT_AVAILABLE_IN_MODE", "PARTNER_NOT_ACTIVE", "WALLET_SCREENING_FAILED", "TRANSACTION_FAILED", "FAUCET_EMPTY", "UNAVAILABLE", "INTERNAL"]
+    code: Literal["INVALID_REQUEST", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "IDEMPOTENCY_KEY_REUSED", "IDEMPOTENCY_KEY_IN_USE", "RATE_LIMITED", "TENOR_OUT_OF_RANGE", "STALE_PRICE", "FEEDS_DISAGREE", "LIMIT_EXCEEDED", "INSUFFICIENT_LIQUIDITY", "KYB_REQUIRED", "QUOTE_EXPIRED", "QUOTE_USED", "PRICE_MOVED", "WRONG_STATE", "NOT_AVAILABLE_IN_MODE", "PARTNER_NOT_ACTIVE", "WALLET_SCREENING_FAILED", "TRANSACTION_FAILED", "FAUCET_EMPTY", "UNAVAILABLE", "INTERNAL"]
     message: str
     field: Optional[str]
     docsUrl: str
@@ -93,6 +93,9 @@ class ExecutionRequest(TypedDict):
 class LockRequest(TypedDict):
     quoteId: "Uuid"
     execution: NotRequired["Execution"]
+    reference: NotRequired["LockReference"]
+
+LockReference = str
 
 
 class Transaction(TypedDict):
@@ -111,6 +114,7 @@ class Lock(TypedDict):
     status: "LockStatus"
     quoteId: "Uuid"
     customerId: "Uuid"
+    reference: Union["LockReference", None]
     pair: "Pair"
     side: "Side"
     wallet: "Address"
@@ -135,6 +139,7 @@ class LockFields(TypedDict):
     status: "LockStatus"
     quoteId: "Uuid"
     customerId: "Uuid"
+    reference: Union["LockReference", None]
     pair: "Pair"
     side: "Side"
     wallet: "Address"
@@ -159,6 +164,7 @@ class LockWithTransactions(TypedDict):
     status: "LockStatus"
     quoteId: "Uuid"
     customerId: "Uuid"
+    reference: Union["LockReference", None]
     pair: "Pair"
     side: "Side"
     wallet: "Address"
@@ -182,6 +188,7 @@ class LockWithTransactions(TypedDict):
 class CancelRequest(TypedDict):
     execution: NotRequired["Execution"]
     previewOnly: NotRequired[bool]
+    maxCost: NotRequired["Amount"]
 
 
 class Cancellation(TypedDict):
@@ -262,6 +269,36 @@ class Event(TypedDict):
     mode: "Mode"
     createdAt: "Timestamp"
     data: Dict[str, Any]
+
+
+class QuoteEvent(TypedDict):
+    """An event about a quote (`quote.expired`)."""
+
+    id: "Uuid"
+    type: "EventType"
+    mode: "Mode"
+    createdAt: "Timestamp"
+    data: "Quote"
+
+
+class LockEvent(TypedDict):
+    """An event about a lock (`lock.*` and `deposit.low`)."""
+
+    id: "Uuid"
+    type: "EventType"
+    mode: "Mode"
+    createdAt: "Timestamp"
+    data: "Lock"
+
+
+class CustomerEvent(TypedDict):
+    """An event about a customer (`customer.kyb_updated`)."""
+
+    id: "Uuid"
+    type: "EventType"
+    mode: "Mode"
+    createdAt: "Timestamp"
+    data: "Customer"
 
 
 class WebhookRequest(TypedDict):
@@ -363,6 +400,16 @@ class CustomerToken(TypedDict):
     expiresAt: "Timestamp"
 
 
+class SiteInterestRequest(TypedDict):
+    kind: Literal["runway", "pool", "demo", "partners"]
+    email: str
+    company: NotRequired[str]
+    volume: NotRequired[str]
+    message: NotRequired[str]
+    locale: NotRequired[str]
+    source: NotRequired[str]
+
+
 class SandboxAccount(TypedDict):
     organisationId: "Uuid"
     apiKey: "ApiKeyWithSecret"
@@ -374,6 +421,17 @@ class FaucetGrant(TypedDict):
     eurc: "Amount"
     submitted: List["TxHash"]
     nextAvailableAt: "Timestamp"
+
+
+class SandboxPartnerRequest(TypedDict):
+    payout: NotRequired["Address"]
+
+
+class SandboxPartner(TypedDict):
+    partnerId: str
+    payout: "Address"
+    active: bool
+    submitted: List["TxHash"]
 
 
 class Scenario(TypedDict):

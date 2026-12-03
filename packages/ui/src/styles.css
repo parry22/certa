@@ -1,73 +1,95 @@
 /*
- * Certa design tokens (Tailwind v4). Calm, precise, financial: neutral ink on paper,
- * one accent colour, tabular figures for every number. Apps import this file after
- * `@import "tailwindcss";`.
+ * Certa design system (Tailwind v4): the marketing site's look, shared by every app.
+ * One dark field (near-black), white ink, hairline borders, a white pill as the single
+ * accent, Geist and Geist Mono, tabular figures for every number. No colour accent: status
+ * colours appear only in badges and alerts.
+ *
+ * Apps import this file after `@import "tailwindcss";` and load Geist through next/font
+ * with the variables `--font-geist-sans` and `--font-geist-mono`.
  */
 @source "./";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans:
+    var(--font-geist-sans), "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-geist-mono), "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
-  /* One accent: deep teal. */
-  --color-accent-50: oklch(0.97 0.02 180);
-  --color-accent-100: oklch(0.93 0.04 180);
-  --color-accent-500: oklch(0.55 0.1 180);
-  --color-accent-600: oklch(0.48 0.09 180);
-  --color-accent-700: oklch(0.41 0.08 180);
+  /*
+   * The accent is the site's white pill. `accent-600` fills primary actions, `accent-ink`
+   * is the text on it; the lighter steps are tints of white on the dark field.
+   */
+  --color-accent-50: rgb(255 255 255 / 0.04);
+  --color-accent-100: rgb(255 255 255 / 0.08);
+  --color-accent-500: rgb(255 255 255 / 0.7);
+  --color-accent-600: #ffffff;
+  --color-accent-700: #e8e8e8;
+  --color-accent-ink: #0a0a0a;
 
   --color-paper: var(--paper);
   --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
   --color-ink: var(--ink);
   --color-ink-muted: var(--ink-muted);
+  --color-ink-dim: var(--ink-dim);
   --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
 
-  /* Status colours, used only in badges and alerts. */
-  --color-positive: oklch(0.55 0.13 150);
-  --color-caution: oklch(0.7 0.14 75);
-  --color-negative: oklch(0.55 0.19 27);
+  /* Status colours, used only in badges and alerts; tuned to read on the dark field. */
+  --color-positive: oklch(0.74 0.14 152);
+  --color-caution: oklch(0.82 0.13 82);
+  --color-negative: oklch(0.69 0.17 25);
 
   --radius-control: 0.5rem;
+  --radius-card: 1rem;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 :root {
-  --paper: oklch(0.99 0 0);
-  --surface: oklch(1 0 0);
-  --ink: oklch(0.21 0.01 250);
-  --ink-muted: oklch(0.5 0.01 250);
-  --line: oklch(0.91 0.005 250);
-  color-scheme: light;
-}
+  --paper: #0a0a0a;
+  --surface: #131313;
+  --surface-2: #1b1b1b;
+  --surface-3: #222222;
+  --ink: #ffffff;
+  --ink-muted: #8c8c8c;
+  --ink-dim: #5a5a5a;
+  --line: rgb(255 255 255 / 0.09);
+  --line-strong: rgb(255 255 255 / 0.18);
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --paper: oklch(0.17 0.01 250);
-    --surface: oklch(0.21 0.01 250);
-    --ink: oklch(0.95 0.005 250);
-    --ink-muted: oklch(0.7 0.01 250);
-    --line: oklch(0.3 0.01 250);
-    color-scheme: dark;
-  }
-}
+  /* Names the marketing site used before the system was shared. */
+  --bg: var(--paper);
+  --border-hairline: var(--line);
+  --border-strong: var(--line-strong);
+  --pill-bg: #ffffff;
+  --pill-ink: #0a0a0a;
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 
-:root[data-theme="dark"] {
-  --paper: oklch(0.17 0.01 250);
-  --surface: oklch(0.21 0.01 250);
-  --ink: oklch(0.95 0.005 250);
-  --ink-muted: oklch(0.7 0.01 250);
-  --line: oklch(0.3 0.01 250);
   color-scheme: dark;
 }
 
 @layer base {
+  html {
+    scroll-padding-top: 84px;
+  }
   body {
     background: var(--paper);
     color: var(--ink);
     font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.55;
+    letter-spacing: -0.015em;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
     -webkit-font-smoothing: antialiased;
   }
+  ::selection {
+    background: #ffffff;
+    color: #0a0a0a;
+  }
   :focus-visible {
-    outline: 2px solid var(--color-accent-500);
+    outline: 2px solid rgb(255 255 255 / 0.7);
     outline-offset: 2px;
   }
 }
@@ -75,4 +97,181 @@
 @utility tabular {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
+}
+
+/* Small uppercase mono labels: field labels, section eyebrows, table headers. */
+@utility eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #737373;
+}
+
+.font-mono-ui {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.fyn-wrap {
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding-inline: clamp(20px, 4vw, 48px);
+}
+
+.fyn-h1 {
+  font-size: clamp(2.5rem, 1.5rem + 2.6vw, 3.65rem);
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+}
+
+.fyn-h2 {
+  font-size: clamp(1.85rem, 1.2rem + 1.8vw, 2.75rem);
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+}
+
+.fyn-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+/* Pills: the site's buttons, with a small chevron nudge on hover. */
+.fyn-pill-light,
+.fyn-pill-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 9999px;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 180ms var(--ease-out),
+    border-color 180ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+
+.fyn-pill-light {
+  background: #ffffff;
+  color: #0a0a0a;
+}
+
+.fyn-pill-light:hover {
+  background: #e8e8e8;
+}
+
+.fyn-pill-dark {
+  background: #141414;
+  border: 1px solid var(--line-strong);
+  color: #ffffff;
+}
+
+.fyn-pill-dark:hover {
+  background: #1d1d1d;
+  border-color: rgb(255 255 255 / 0.3);
+}
+
+.fyn-pill-light:active,
+.fyn-pill-dark:active {
+  transform: scale(0.97);
+}
+
+.fyn-pill-light .fyn-chevron,
+.fyn-pill-dark .fyn-chevron {
+  display: inline-block;
+  transition: transform 180ms var(--ease-out);
+}
+
+.fyn-pill-light:hover .fyn-chevron,
+.fyn-pill-dark:hover .fyn-chevron {
+  transform: translateX(2.5px);
+}
+
+.fyn-link-underline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #ffffff;
+  border-bottom: 1px solid rgb(255 255 255 / 0.35);
+  padding-bottom: 3px;
+  transition:
+    border-color 180ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+.fyn-link-underline:hover {
+  border-color: #ffffff;
+}
+
+.fyn-link-underline .fyn-arrow {
+  display: inline-block;
+  transition: transform 180ms var(--ease-out);
+}
+
+.fyn-link-underline:hover .fyn-arrow {
+  transform: translate(2px, -2px);
+}
+
+@keyframes fynFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fynSoftSwap {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fyn-enter-1 {
+  animation: fynFadeUp 620ms var(--ease-expo) both;
+}
+
+.fyn-enter-2 {
+  animation: fynFadeUp 620ms var(--ease-expo) 80ms both;
+}
+
+.fyn-enter-3 {
+  animation: fynFadeUp 680ms var(--ease-expo) 160ms both;
+}
+
+.fyn-swap {
+  animation: fynSoftSwap 200ms var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fyn-enter-1,
+  .fyn-enter-2,
+  .fyn-enter-3,
+  .fyn-swap {
+    animation: none;
+    opacity: 1;
+  }
+  .fyn-pill-light,
+  .fyn-pill-dark,
+  .fyn-chevron,
+  .fyn-arrow,
+  .fyn-link-underline {
+    transition: none;
+  }
 }

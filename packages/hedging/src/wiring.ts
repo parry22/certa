@@ -22,12 +22,15 @@ import { PrismaBufferControl } from "./buffers.js";
 import {
   ChainPauser,
   OnchainHedgeVault,
+  OnchainParams,
   OnchainState,
   chainAddresses,
   publicClient,
   type TxSigner,
 } from "./chain.js";
+import { ConfigChainCheck } from "./config-check.js";
 import { Hedger } from "./hedger.js";
+import { Indexer } from "./indexer.js";
 import { Ledger } from "./ledger.js";
 import { HedgeLoop, RiskLoop, ServiceRiskActions, type LoopLog, type PairLock } from "./loops.js";
 import {
@@ -41,6 +44,7 @@ import {
   PrismaHedgeStore,
   PrismaLedgerStore,
   PrismaLockSource,
+  PrismaPnlDayStore,
   PrismaReconciliationStore,
   PrismaRiskEventStore,
 } from "./prisma.js";
@@ -194,14 +198,8 @@ export function wireEngine(
     });
   }
 
-  function riskLoop(log: LoopLog, failedTopUps: () => Promise<string[]>) {
-    const events = new PrismaRiskEventStore(db);
-    const buffers = new PrismaBufferControl(
-      db,
-      { model: config.pricing.model, feeTiers: config.fees.tiers },
-      config.riskMonitor.bufferMultiplier,
-    );
-    const alerter = new Alerter({
+  function alerter(log: LoopLog) {
+    return new Alerter({
       email: adapters.email,
       emailTo: (env.ALERT_EMAIL_TO ?? "")
         .split(",")
@@ -212,6 +210,16 @@ export function wireEngine(
       environment: config.env,
       log: (msg, err) => log.error({ err }, msg),
     });
+  }
+
+  function riskLoop(log: LoopLog, failedTopUps: () => Promise<string[]>) {
+    const events = new PrismaRiskEventStore(db);
+    const buffers = new PrismaBufferControl(
+      db,
+      { model: config.pricing.model, feeTiers: config.fees.tiers },
+      config.riskMonitor.bufferMultiplier,
+    );
+    const alerts = alerter(log);
     const key = localKey(env.RISK_PRIVATE_KEY);
     // Fail at start, not at the first hard breach: a risk loop that cannot pause only pages.
     if (onchain && !key) {
@@ -232,7 +240,7 @@ export function wireEngine(
           )
         : null;
     const actions = new ServiceRiskActions({
-      alerter,
+      alerter: alerts,
       buffers,
       log,
       pause: async () => {
@@ -244,6 +252,16 @@ export function wireEngine(
     const pool: PoolReader = onchain ?? {
       utilisationBps: () => Promise.reject(new Error("no pool")),
       totalAssets: () => Promise.reject(new Error("no pool")),
+    };
+    /** The LockManager indexer's cursor: the last block the lock mirror is complete up to. */
+    const mirrorBlock = async (): Promise<bigint | null> => {
+      const id = Indexer.cursorOf(
+        config.chain.id,
+        "LockManager",
+        chainAddresses(config.contracts).LockManager,
+      );
+      const c = await db.indexerCursor.findUnique({ where: { id } });
+      return c ? c.blockNumber : null;
     };
     const loop = new RiskLoop({
       snapshot: {
@@ -260,7 +278,22 @@ export function wireEngine(
         },
         pool,
         locks,
-        pnl: new PnlTracker(venues),
+        ...(onchain
+          ? {
+              indexerLag: async () => {
+                const cursor = await mirrorBlock();
+                if (cursor === null) return null;
+                const head = await client.getBlockNumber();
+                return head > cursor ? head - cursor : 0n;
+              },
+            }
+          : {}),
+        // The day's start is stored, so a restart keeps the daily-loss figure. Mock venues
+        // lose their totals on a restart; their figures continue from the last checkpoint.
+        pnl: new PnlTracker(venues, {
+          store: new PrismaPnlDayStore(db, config.chain.id),
+          venuesDurable: !mockVenues,
+        }),
         ...(vault && wallet instanceof VaultMarginSource
           ? { hedgeVault: { vault, venues: wallet.venues } }
           : {}),
@@ -272,20 +305,54 @@ export function wireEngine(
       log,
       intervalMs: config.riskMonitor.intervalMs,
     });
+    const reconciliationRuns = new PrismaReconciliationStore(db);
     const reconciler = onchain
       ? new Reconciler({
           chain: onchain,
           mirror: locks,
-          venues,
+          // Mock venues keep positions in process memory, so after a restart they would not
+          // match the recorded fills and every run would pause. Their check is skipped; the
+          // chain, mirror, exposure and pool reserves are still compared.
+          venues: mockVenues ? [] : venues,
           hedges: hedgeStore,
           events,
-          runs: new PrismaReconciliationStore(db),
+          runs: reconciliationRuns,
           actions,
           clock,
           pairs,
+          mirrorBlock,
         })
       : null;
-    return { loop, monitor, reconciler, buffers, actions };
+    return {
+      loop,
+      monitor,
+      reconciler,
+      buffers,
+      actions,
+      /** When the newest reconciliation run started, for the daily scheduler's catch-up. */
+      lastReconciliationAt: () => reconciliationRuns.lastStartedAt(),
+    };
+  }
+
+  /**
+   * The config-vs-chain check (risk worker): null without deployed contracts. Needs no venue
+   * and no key, so it runs while venues are mocks too.
+   */
+  function configCheck(log: LoopLog): ConfigChainCheck | null {
+    if (!onchain) return null;
+    const oracle = config.contracts.OracleAdapter as Address | undefined;
+    return new ConfigChainCheck({
+      reader: new OnchainParams(
+        client,
+        { ...chainAddresses(config.contracts), ...(oracle ? { OracleAdapter: oracle } : {}) },
+        pairs,
+      ),
+      config,
+      events: new PrismaRiskEventStore(db),
+      alerts: alerter(log),
+      clock,
+      log,
+    });
   }
 
   /** Failed top-ups recorded since the last call (for a risk loop in another process). */
@@ -317,6 +384,7 @@ export function wireEngine(
     onchain,
     hedgeLoop,
     riskLoop,
+    configCheck,
     failedTopUpsFromDb,
   };
 }

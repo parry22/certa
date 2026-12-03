@@ -175,6 +175,61 @@ describe.skipIf(!url)("/v1 quotes and rates", { timeout: 30_000 }, () => {
     expect(conforms("createQuote", tooMuch).field).toBe("markupBps");
   });
 
+  it("quotes for a customer token at the organisation's markup, paid to the customer's wallet", async () => {
+    const ORIGIN = "https://app.partner.test";
+    const q = await h.partner();
+    const org = await h.db.organisation.update({
+      where: { id: q.orgId },
+      data: { markupBps: 25 },
+    });
+    h.partners.add(org.partnerId);
+    const c = await h.db.customer.create({
+      data: {
+        organisationId: q.orgId,
+        mode: "test",
+        name: "Widget GmbH",
+        country: "DE",
+        wallets: [WALLET],
+        kybStatus: "approved",
+      },
+    });
+    const t = await h.post("/v1/customer-tokens", { customerId: c.id, origin: ORIGIN }, q.auth);
+    expect(t.statusCode, t.body).toBe(201);
+    const ct = { authorization: `Bearer ${t.json().token}`, origin: ORIGIN };
+    const body = { ...quoteBody(), customerId: c.id };
+
+    // The browser cannot strip the partner's markup or send the payout elsewhere.
+    const noMarkup = await h.post("/v1/quotes", { ...body, markupBps: 0 }, ct);
+    expect(noMarkup.statusCode).toBe(403);
+    expect(conforms("createQuote", noMarkup)).toMatchObject({
+      code: "FORBIDDEN",
+      field: "markupBps",
+    });
+    const elsewhere = await h.post(
+      "/v1/quotes",
+      { ...body, receiver: "0x0000000000000000000000000000000000000001" },
+      ct,
+    );
+    expect(elsewhere.statusCode).toBe(403);
+    expect(conforms("createQuote", elsewhere)).toMatchObject({
+      code: "FORBIDDEN",
+      field: "receiver",
+    });
+
+    const ok = await h.post("/v1/quotes", body, ct);
+    expect(ok.statusCode, ok.body).toBe(201);
+    // 0.25% of 1,000 USDC, to the customer's own wallet.
+    expect(conforms("createQuote", ok)).toMatchObject({
+      partnerMarkup: "2500000",
+      receiver: WALLET,
+    });
+
+    // The partner's server may still override both.
+    const server = await h.post("/v1/quotes", { ...body, markupBps: 0 }, q.auth);
+    expect(server.statusCode).toBe(201);
+    expect(conforms("createQuote", server).partnerMarkup).toBe("0");
+  });
+
   it("needs the quote scope; a read-only key cannot quote", async () => {
     const k = await h.post(
       "/v1/api-keys",
@@ -205,5 +260,41 @@ describe.skipIf(!url)("/v1 quotes and rates", { timeout: 30_000 }, () => {
     );
     expect(short.statusCode).toBe(400);
     expect(conforms("getRates", short).code).toBe("TENOR_OUT_OF_RANGE");
+  });
+});
+
+describe.skipIf(!url)("/v1 quotes: the per-customer cap", { timeout: 30_000 }, () => {
+  let h: Harness;
+  beforeAll(() => {
+    h = harness({ quotesPerMinute: 1 });
+  });
+  afterAll(() => h.close());
+
+  it("answers 429 with Retry-After: the seconds until the minute's window frees", async () => {
+    const p = await h.partner();
+    const c = await h.db.customer.create({
+      data: {
+        organisationId: p.orgId,
+        mode: "test",
+        name: "Busy GmbH",
+        country: "DE",
+        wallets: [WALLET],
+        kybStatus: "approved",
+      },
+    });
+    const body = {
+      pair: "USDC/EURC",
+      side: "sell_base",
+      usdcNotional: "1000000000",
+      tenorSeconds: 30 * 86400,
+      customerId: c.id,
+    };
+    expect((await h.post("/v1/quotes", body, p.auth)).statusCode).toBe(201);
+    const res = await h.post("/v1/quotes", body, p.auth);
+    expect(res.statusCode).toBe(429);
+    expect(conforms("createQuote", res).code).toBe("RATE_LIMITED");
+    const nowMs = h.clock.now().getTime();
+    const left = Math.max(1, Math.ceil((60_000 - (nowMs % 60_000)) / 1000));
+    expect(res.headers["retry-after"]).toBe(String(left));
   });
 });

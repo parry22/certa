@@ -161,7 +161,9 @@ describe("<certa-lock-button>", () => {
     el.shadowRoot!.querySelector("button")!.click();
     await settle();
     expect(errors[0]!.detail.code).toBe("NO_SIGNER");
-    expect(el.shadowRoot!.querySelector('[role="alert"]')).not.toBeNull();
+    const alert = el.shadowRoot!.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(alert.hidden).toBe(false);
+    expect(alert.textContent).toBe("Set onTransactions to sign with your wallet.");
   });
 
   it("shows the API error and retries on request", async () => {

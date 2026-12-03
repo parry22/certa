@@ -258,5 +258,6 @@ change contract code.
 - ADMIN to a Safe; roles split across separate keys; PRICER key in HSM or MPC custody.
 - Pool depositor eligibility (KYC/KYB allowlist) is not enforced on-chain yet (Phase 8).
 - Pilot caps (Phase 11) will be set through `setLimits`. They are on-chain once set.
-- The app's Postgres role owns the audit-log table and could disable its append-only trigger.
-  Production needs a separate, non-owner role.
+- ~~The app's Postgres role owns the audit-log table and could disable its append-only trigger.~~
+  Fixed 2026-12-03: services connect as a non-owner `certa_app` login and refuse to start as the
+  owner in staging and production (decisions.md, "Gaps closed before Phase 4").

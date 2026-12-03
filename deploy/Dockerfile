@@ -1,5 +1,6 @@
 # One Dockerfile for the hosted sandbox (decision X1: the Alpha VPS, deployed with Coolify).
-# Each service is a target: api, indexer, keeper, hedger, risk, migrate, docs.
+# Each service is a target: api, indexer, keeper, hedger, risk, migrate, docs; and the
+# marketing website, web (W14, deploy/compose.site.yml), built in its own stage.
 #
 #   docker build -f deploy/Dockerfile --target api -t certa-api .
 #
@@ -16,8 +17,15 @@ COPY . .
 RUN pnpm install --frozen-lockfile
 ARG NEXT_PUBLIC_CERTA_SANDBOX_API_URL
 ARG CERTA_PRODUCT_NAME
+# Umami analytics for the docs (W10, deploy/compose.analytics.yml). Empty: no script.
+ARG NEXT_PUBLIC_UMAMI_SRC
+ARG NEXT_PUBLIC_UMAMI_WEBSITE_ID
+ARG NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID
 ENV NEXT_PUBLIC_CERTA_SANDBOX_API_URL=${NEXT_PUBLIC_CERTA_SANDBOX_API_URL} \
     CERTA_PRODUCT_NAME=${CERTA_PRODUCT_NAME} \
+    NEXT_PUBLIC_UMAMI_SRC=${NEXT_PUBLIC_UMAMI_SRC} \
+    NEXT_PUBLIC_UMAMI_WEBSITE_ID=${NEXT_PUBLIC_UMAMI_WEBSITE_ID} \
+    NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID=${NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID} \
     NEXT_TELEMETRY_DISABLED=1
 RUN pnpm turbo run build \
       --filter=@certa/api... --filter=@certa/indexer... --filter=@certa/keeper... \
@@ -70,3 +78,44 @@ USER node
 EXPOSE 3010
 HEALTHCHECK CMD wget -qO- http://127.0.0.1:3010/ >/dev/null || exit 1
 CMD ["node", "sites/docs/server.js"]
+
+# The marketing website (W14): built on its own so the sandbox images do not wait for it.
+# NEXT_PUBLIC_* values are inlined into the pages at build time, so they are build arguments.
+# CERTA_PRODUCT_NAME is read at build (prerendered pages) and at run time (/api/indicative).
+FROM base AS build-web
+RUN apk add --no-cache git
+COPY . .
+RUN pnpm install --frozen-lockfile
+ARG CERTA_PRODUCT_NAME
+ARG NEXT_PUBLIC_CERTA_WEB_URL
+ARG NEXT_PUBLIC_CERTA_RUNWAY_URL
+ARG NEXT_PUBLIC_CERTA_POOL_URL
+ARG NEXT_PUBLIC_CERTA_PARTNERS_URL
+ARG NEXT_PUBLIC_CERTA_DOCS_URL
+ARG NEXT_PUBLIC_CERTA_BOOKING_URL
+ARG NEXT_PUBLIC_UMAMI_SRC
+ARG NEXT_PUBLIC_UMAMI_WEBSITE_ID
+ENV CERTA_PRODUCT_NAME=${CERTA_PRODUCT_NAME} \
+    NEXT_PUBLIC_CERTA_WEB_URL=${NEXT_PUBLIC_CERTA_WEB_URL} \
+    NEXT_PUBLIC_CERTA_RUNWAY_URL=${NEXT_PUBLIC_CERTA_RUNWAY_URL} \
+    NEXT_PUBLIC_CERTA_POOL_URL=${NEXT_PUBLIC_CERTA_POOL_URL} \
+    NEXT_PUBLIC_CERTA_PARTNERS_URL=${NEXT_PUBLIC_CERTA_PARTNERS_URL} \
+    NEXT_PUBLIC_CERTA_DOCS_URL=${NEXT_PUBLIC_CERTA_DOCS_URL} \
+    NEXT_PUBLIC_CERTA_BOOKING_URL=${NEXT_PUBLIC_CERTA_BOOKING_URL} \
+    NEXT_PUBLIC_UMAMI_SRC=${NEXT_PUBLIC_UMAMI_SRC} \
+    NEXT_PUBLIC_UMAMI_WEBSITE_ID=${NEXT_PUBLIC_UMAMI_WEBSITE_ID} \
+    NEXT_TELEMETRY_DISABLED=1
+RUN pnpm turbo run build --filter=@certa/web...
+
+# The website: Next's standalone server. The site key (CERTA_SITE_API_KEY) and the API URL
+# (CERTA_API_URL) come from the environment at run time and never reach the browser.
+FROM node:22-alpine AS web
+WORKDIR /app
+ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000 NEXT_TELEMETRY_DISABLED=1
+COPY --from=build-web --chown=node /repo/apps/web/.next/standalone ./
+COPY --from=build-web --chown=node /repo/apps/web/.next/static ./apps/web/.next/static
+COPY --from=build-web --chown=node /repo/apps/web/public ./apps/web/public
+USER node
+EXPOSE 3000
+HEALTHCHECK CMD wget -qO- http://127.0.0.1:3000/ >/dev/null || exit 1
+CMD ["node", "apps/web/server.js"]

@@ -9,6 +9,7 @@ import {
   Idempotency,
   MemoryRequestLimiter,
   SecretBox,
+  addressKey,
   backoffMs,
   canonicalJson,
   checkUrlShape,
@@ -18,9 +19,11 @@ import {
   modeOf,
   newApiKey,
   newCustomerToken,
+  normaliseOrigin,
   randomToken,
   requestHash,
   requireScope,
+  safeError,
   secretBoxFor,
   send,
   sign,
@@ -105,6 +108,62 @@ describe("webhook signatures", () => {
     expect(checkUrlShape("https://example.com/hook", strict).host).toBe("example.com");
   });
 
+  it("judges an IPv4 address carried inside IPv6 as that IPv4 address", () => {
+    for (const ip of [
+      // IPv4-mapped, dotted and hex (the URL parser writes [::ffff:169.254.169.254] as hex).
+      "::ffff:127.0.0.1",
+      "::ffff:7f00:1",
+      "::ffff:169.254.169.254",
+      "::ffff:a9fe:a9fe",
+      "::FFFF:A9FE:A9FE",
+      "0:0:0:0:0:ffff:a9fe:a9fe",
+      "::ffff:10.0.0.1",
+      "::ffff:0:0",
+      // IPv4-translated (::ffff:0:a.b.c.d).
+      "::ffff:0:127.0.0.1",
+      "::ffff:0:a9fe:a9fe",
+      // IPv4-compatible (deprecated): ::/96 is refused outright.
+      "::127.0.0.1",
+      "::7f00:1",
+      "::8.8.8.8",
+      // 6to4, NAT64 and Teredo carry an IPv4 address too: refused outright.
+      "2002:7f00:1::",
+      "2002:808:808::1",
+      "64:ff9b::7f00:1",
+      "64:ff9b::8.8.8.8",
+      "64:ff9b:1::a9fe:a9fe",
+      "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+    ]) {
+      expect(isPublicAddress(ip), ip).toBe(false);
+    }
+    // A public IPv4 address stays public in its mapped forms.
+    expect(isPublicAddress("::ffff:8.8.8.8")).toBe(true);
+    expect(isPublicAddress("::ffff:808:808")).toBe(true);
+
+    const strict = { allowLocal: false };
+    for (const raw of [
+      "https://[::ffff:169.254.169.254]/latest",
+      "https://[::ffff:127.0.0.1]/x",
+      "https://[::ffff:0:127.0.0.1]/x",
+      "https://[::127.0.0.1]/x",
+      "https://[2002:a9fe:a9fe::]/x",
+      "https://[64:ff9b::169.254.169.254]/x",
+    ]) {
+      expect(() => checkUrlShape(raw, strict), raw).toThrow(/public/);
+    }
+  });
+
+  it("will not send to a name that resolves to a mapped private address", async () => {
+    const r = await send(
+      "https://hooks.example.com/x",
+      "{}",
+      "t=1",
+      { allowLocal: false },
+      async () => ["::ffff:a9fe:a9fe"],
+    );
+    expect(r.error).toBe("hooks.example.com resolves to a private address.");
+  });
+
   it("will not send to a name that resolves to a private address", async () => {
     const r = await send(
       "https://hooks.example.com/x",
@@ -144,6 +203,45 @@ describe("webhook signatures", () => {
     status = 204;
     expect((await send(target, '{"a":1}', "t=1,v1=x", local)).ok).toBe(true);
     expect(got[1]).toEqual({ sig: "t=1,v1=x", body: '{"a":1}' });
+    server.close();
+  });
+
+  it("gives up on a slow-drip receiver at the deadline, and stops reading a huge answer", async () => {
+    const drips: NodeJS.Timeout[] = [];
+    const server = createServer((req, res) => {
+      req.resume();
+      if (req.url === "/drip") {
+        // Never idle long enough for a socket timeout, never finished.
+        res.writeHead(200);
+        drips.push(setInterval(() => res.write("."), 50));
+      } else {
+        // An endless answer: the status is enough, the body is not read past the cap.
+        res.writeHead(202);
+        const chunk = Buffer.alloc(16 * 1024, 120);
+        const pump = () => {
+          while (res.write(chunk));
+        };
+        res.on("drain", pump);
+        pump();
+      }
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const local = { allowLocal: true };
+    const started = Date.now();
+    expect(await send(`${base}/drip`, "{}", "t=1,v1=x", local, undefined, 300)).toEqual({
+      ok: false,
+      status: null,
+      error: "no answer in 0.3 s",
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(await send(`${base}/flood`, "{}", "t=1,v1=x", local, undefined, 5_000)).toEqual({
+      ok: true,
+      status: 202,
+      error: null,
+    });
+    drips.forEach(clearInterval);
+    server.closeAllConnections();
     server.close();
   });
 });
@@ -251,6 +349,51 @@ describe.skipIf(!url)("with Postgres", { timeout: 30_000 }, () => {
       await expect(
         auth.customerToken("ct_test_" + "x".repeat(40), "https://app.example.com"),
       ).rejects.toBeInstanceOf(AuthError);
+    });
+  });
+
+  it("matches a customer token's origin in any spelling, and refuses it once its key is revoked", async () => {
+    await inTx(async (tx) => {
+      const o = await org(tx);
+      const k = newApiKey("test");
+      const key = await tx.apiKey.create({
+        data: {
+          organisationId: o.id,
+          name: "server",
+          prefix: k.prefix,
+          hash: k.hash,
+          mode: "test",
+          scopes: ["lock"],
+        },
+      });
+      const t = newCustomerToken("test");
+      await tx.customerToken.create({
+        data: {
+          organisationId: o.id,
+          mode: "test",
+          customerId: "6f1d4c62-31f6-4d55-9f50-2a1f3b9a1c01",
+          hash: t.hash,
+          // As stored before origins were normalised at creation.
+          origin: "https://App.Example.com:443/",
+          createdBy: key.id,
+          expiresAt: new Date(T0.getTime() + 900_000),
+        },
+      });
+      const auth = new Auth({ db: tx, env: "sandbox", now: () => T0 });
+      expect(normaliseOrigin("HTTPS://App.Example.com:443/x?y")).toBe("https://app.example.com");
+      expect(normaliseOrigin("app.example.com")).toBeNull();
+      expect(normaliseOrigin("null")).toBeNull();
+      await expect(auth.customerToken(t.secret, "https://app.example.com")).resolves.toMatchObject({
+        organisationId: o.id,
+      });
+      await expect(auth.customerToken(t.secret, "https://app.example.com:8443")).rejects.toThrow(
+        /origin/,
+      );
+      await expect(auth.customerToken(t.secret, "null")).rejects.toThrow(/origin/);
+      await tx.apiKey.update({ where: { id: key.id }, data: { revokedAt: T0 } });
+      await expect(auth.customerToken(t.secret, "https://app.example.com")).rejects.toThrow(
+        /not valid/,
+      );
     });
   });
 
@@ -365,5 +508,56 @@ describe("request limits", () => {
     for (let i = 0; i < 150; i++) if ((await l.take("k", 1_000)).ok) later++;
     expect(later).toBe(100);
     expect((await l.take("other", 1_000)).ok).toBe(true);
+  });
+
+  it("counts an IPv6 client by its /64, and an IPv4-mapped address as the IPv4", () => {
+    expect(addressKey("203.0.113.7")).toBe("203.0.113.7");
+    expect(addressKey("2001:db8:1:2:aaaa::1")).toBe("2001:db8:1:2::/64");
+    expect(addressKey("2001:DB8:1:2:ffff:ffff:ffff:ffff")).toBe("2001:db8:1:2::/64");
+    expect(addressKey("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+    expect(addressKey("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(addressKey("::ffff:cb00:7107")).toBe("203.0.113.7");
+    expect(addressKey("::1")).toBe("0:0:0:0::/64");
+    expect(addressKey("not an address")).toBe("not an address");
+  });
+});
+
+describe("safeError", () => {
+  it("keeps viem's short message and drops the RPC URL a provider key may sit in", () => {
+    const viemLike = Object.assign(
+      new Error(
+        "HTTP request failed.\n\nURL: https://arc-testnet.example.com/v2/SECRETKEY123\nRequest body: {}",
+      ),
+      { name: "HttpRequestError", shortMessage: "HTTP request failed.", code: -32603 },
+    );
+    expect(safeError(viemLike)).toEqual({
+      message: "HTTP request failed.",
+      name: "HttpRequestError",
+      code: "-32603",
+    });
+  });
+
+  it("strips every URL from a plain message, database URLs included", () => {
+    const e = Object.assign(
+      new Error(
+        "connect to https://rpc.example.com/key/abc?x=1 and postgresql://app:hunter2@db:5432/certa failed",
+      ),
+      { code: "ECONNREFUSED" },
+    );
+    const s = safeError(e);
+    expect(s).toEqual({
+      message: "connect to <url> and <url> failed",
+      name: "Error",
+      code: "ECONNREFUSED",
+    });
+    expect(JSON.stringify(safeError({ shortMessage: "see http://x.test/SECRET" }))).not.toContain(
+      "SECRET",
+    );
+  });
+
+  it("copes with things that are not errors", () => {
+    expect(safeError("boom at https://x.test/k")).toEqual({ message: "boom at <url>" });
+    expect(safeError(undefined)).toEqual({ message: "undefined" });
+    expect(safeError(null)).toEqual({ message: "null" });
   });
 });

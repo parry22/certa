@@ -1,7 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { LINKS } from "../lib/links";
+import { useActionState, useRef, useState } from "react";
+import { requestInterest } from "../app/demo/actions";
+import { messages } from "../lib/i18n";
+import type { InterestState } from "../lib/interest";
+import { LINKS, type InterestKind } from "../lib/links";
 
 const PRODUCTS = [
   "Treasury Hedging",
@@ -9,48 +12,83 @@ const PRODUCTS = [
   "Partner API",
   "Liquidity Pool",
 ] as const;
+type Product = (typeof PRODUCTS)[number];
 
-export function DemoForm() {
+/** The use case preselected when a call to action links here with `?kind=`. */
+const PRODUCT_FOR_KIND: Record<InterestKind, Product> = {
+  demo: "Treasury Hedging",
+  runway: "Treasury Hedging",
+  partners: "Partner API",
+  pool: "Liquidity Pool",
+};
+
+const INITIAL: InterestState = { status: "idle" };
+
+/** A random key; crypto.randomUUID needs a secure context, getRandomValues does not. */
+function newIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === "function" && window.isSecureContext) {
+    return crypto.randomUUID();
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
+  const t = messages().form;
+  const [state, action, pending] = useActionState(requestInterest, INITIAL);
+  const [product, setProduct] = useState<Product>(PRODUCT_FOR_KIND[kind]);
+  // Controlled, so a failed send keeps what the visitor typed (React resets forms after actions).
   const [email, setEmail] = useState("");
   const [company, setCompany] = useState("");
-  const [product, setProduct] = useState<(typeof PRODUCTS)[number]>("Treasury Hedging");
   const [volume, setVolume] = useState("$1M – $10M / mo");
-  const [sent, setSent] = useState(false);
+  const sent = state.status === "sent";
+  // One Idempotency-Key per submission: a retry of the same details reuses it, so the API
+  // never records the request twice; changed details make a new submission with a new key.
+  const submission = useRef<{ details: string; key: string } | null>(null);
 
-  function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!e.currentTarget.reportValidity()) return;
-    const body = encodeURIComponent(
-      `Work email: ${email}\nCompany: ${company}\nProduct: ${product}\nMonthly volume: ${volume}\nPairs: USDC / EURC\n`,
-    );
-    window.location.href = `mailto:${LINKS.accessEmail}?subject=${encodeURIComponent(
-      `Certa Onboarding — ${product}`,
-    )}&body=${body}`;
-    setSent(true);
+  function submit(form: FormData) {
+    const details = JSON.stringify([kind, email, company, product, volume]);
+    if (submission.current?.details !== details) {
+      submission.current = { details, key: newIdempotencyKey() };
+    }
+    form.set("idempotencyKey", submission.current.key);
+    action(form);
   }
 
   return (
-    <form onSubmit={submit} className="fyn-card rounded-2xl p-7 sm:p-9" aria-label="Book a demo">
-      <h2 className="text-xl font-medium text-white">Request institutional onboarding</h2>
-      <p className="mt-1.5 text-[14px] text-[#8c8c8c]">
-        {sent
-          ? "Your email draft is ready—send it and our desk will reply within one business day."
-          : "Share your currency flows and target volume to receive dashboard and API access."}
+    <form action={submit} className="fyn-card rounded-2xl p-7 sm:p-9" aria-label={t.submit}>
+      <h2 className="text-xl font-medium text-white">{t.title}</h2>
+      <p className="mt-1.5 text-[14px] text-[#8c8c8c]" role="status" aria-live="polite">
+        {sent ? t.sent : t.intro}
       </p>
+      {state.status === "error" ? (
+        <p
+          className="mt-4 rounded-lg border border-white/[0.16] bg-[#1b1b1b] px-4 py-3 text-[14px] text-white"
+          role="alert"
+        >
+          {state.message}
+        </p>
+      ) : null}
 
-      <div className="mt-6 space-y-5">
+      <input type="hidden" name="kind" value={kind} />
+      <input type="hidden" name="product" value={product} />
+      <input type="hidden" name="source" value={`web:/demo?kind=${kind}`} />
+
+      <fieldset disabled={sent || pending} className="mt-6 space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label
               htmlFor="d-email"
-              className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#737373] uppercase"
+              className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#808080] uppercase"
             >
-              Work email
+              {t.email}
             </label>
             <input
               id="d-email"
+              name="email"
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="treasury@company.com"
@@ -60,14 +98,16 @@ export function DemoForm() {
           <div>
             <label
               htmlFor="d-company"
-              className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#737373] uppercase"
+              className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#808080] uppercase"
             >
-              Company
+              {t.company}
             </label>
             <input
               id="d-company"
+              name="company"
               type="text"
               required
+              autoComplete="organization"
               value={company}
               onChange={(e) => setCompany(e.target.value)}
               placeholder="Northwind Labs"
@@ -76,9 +116,12 @@ export function DemoForm() {
           </div>
         </div>
 
-        <div>
-          <span className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#737373] uppercase">
-            Primary use case
+        <div role="group" aria-labelledby="d-product-label">
+          <span
+            id="d-product-label"
+            className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#808080] uppercase"
+          >
+            {t.useCase}
           </span>
           <div className="mt-2 grid grid-cols-2 gap-2">
             {PRODUCTS.map((p) => (
@@ -102,12 +145,13 @@ export function DemoForm() {
         <div>
           <label
             htmlFor="d-volume"
-            className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#737373] uppercase"
+            className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#808080] uppercase"
           >
-            Estimated monthly volume
+            {t.volume}
           </label>
           <select
             id="d-volume"
+            name="volume"
             value={volume}
             onChange={(e) => setVolume(e.target.value)}
             className="mt-1.5 h-11 w-full rounded-lg border border-white/[0.12] bg-[#0a0a0a] px-3.5 text-[14px] text-white outline-none focus:border-white/40"
@@ -119,10 +163,26 @@ export function DemoForm() {
         </div>
 
         <button type="submit" className="fyn-pill-light h-11 w-full justify-center">
-          <span>Book a demo</span>
+          <span>{pending ? t.sending : t.submit}</span>
           <span aria-hidden="true">›</span>
         </button>
-      </div>
+      </fieldset>
+
+      {LINKS.booking ? (
+        <p className="mt-5 text-center text-[14px] text-[#8c8c8c]">
+          <a
+            href={LINKS.booking}
+            target="_blank"
+            rel="noreferrer"
+            className="fyn-link-underline justify-center"
+          >
+            <span>{t.pickTime}</span>
+            <span className="fyn-arrow" aria-hidden="true">
+              ↗
+            </span>
+          </a>
+        </p>
+      ) : null}
     </form>
   );
 }

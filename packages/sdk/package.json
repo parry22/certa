@@ -1,6 +1,6 @@
 {
-  "name": "@certa/sdk",
-  "version": "0.1.0",
+  "name": "@certa-fx/sdk",
+  "version": "0.2.0",
   "description": "TypeScript client for the Certa API: guaranteed-rate USDC/EURC locks on Arc.",
   "license": "MIT",
   "type": "module",
@@ -16,7 +16,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "publishConfig": {
     "access": "public"

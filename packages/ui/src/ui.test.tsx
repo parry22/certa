@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseMoney } from "@certa/money";
-import { Button, Input, Money, StatusBadge, Table } from "./index.js";
+import { AppHeader, Button, Input, LockSummary, Money, StatusBadge, Table } from "./index.js";
 
 describe("ui", () => {
   it("Money renders the formatted amount with tabular figures", () => {
@@ -35,5 +35,29 @@ describe("ui", () => {
       />,
     );
     expect(html).toContain("No locks yet");
+  });
+
+  it("LockSummary shows the fee, deposit, date and counterparty next to the rate", () => {
+    const html = renderToStaticMarkup(
+      <LockSummary
+        eyebrow="Example lock"
+        headline="You receive"
+        amount="€9,180.00"
+        rate="0.9180 EURC per USDC"
+        fee="$30.00"
+        deposit="$500.00"
+        settles="2 Jan 2027"
+        counterparty="Certa (testnet)"
+      />,
+    );
+    for (const s of ["Rate", "Fee", "Deposit", "Settles", "Counterparty", "Certa (testnet)"]) {
+      expect(html).toContain(s);
+    }
+  });
+
+  it("AppHeader names the app beside the wordmark", () => {
+    const html = renderToStaticMarkup(<AppHeader name="Certa" app="Runway Lock" homeHref="/" />);
+    expect(html).toContain("Runway Lock");
+    expect(html).toContain('aria-label="Certa home"');
   });
 });

@@ -5,7 +5,7 @@ const MODULES = [
   {
     title: "Forward Locks",
     desc: "Fix USDC to EURC payouts on any exact maturity from 7 to 365 days.",
-    href: "/hedging",
+    href: "/crypto-companies",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
         <circle
@@ -30,7 +30,7 @@ const MODULES = [
   {
     title: "Weekend Bridge",
     desc: "Hold quotes from Friday close through Monday open across bank holidays.",
-    href: "/hedging#weekend",
+    href: "/crypto-companies#weekend",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
         <rect
@@ -59,7 +59,7 @@ const MODULES = [
   {
     title: "Runway Schedules",
     desc: "Lock an entire quarterly payroll or vendor calendar in one workflow.",
-    href: "/treasury",
+    href: "/agencies",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
         <rect x="24" y="18" width="72" height="44" rx="4" stroke="currentColor" strokeWidth="1" />
@@ -154,7 +154,7 @@ const MODULES = [
   {
     title: "Liquidity Pool",
     desc: "Reserve capital backing active rate locks and earning protocol fees.",
-    href: "/treasury#pool",
+    href: "/pool",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
         <circle cx="60" cy="40" r="24" stroke="currentColor" strokeWidth="1" />
@@ -204,7 +204,7 @@ const MODULES = [
   {
     title: "Early Exit",
     desc: "Unwind open locks ahead of maturity at a signed mark-to-market price.",
-    href: "/hedging#early-exit",
+    href: "/crypto-companies#early-exit",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
         <path
@@ -235,7 +235,7 @@ export function ModuleStrip() {
             API payouts as your volume grows.
           </p>
           <div className="mt-6">
-            <Link href="/hedging" className="fyn-link-underline">
+            <Link href="/crypto-companies" className="fyn-link-underline">
               <span>Explore all features</span>
               <span className="fyn-arrow" aria-hidden="true">
                 ↗
@@ -257,7 +257,7 @@ export function ModuleStrip() {
                   <div className="flex items-center justify-between">
                     <h3 className="text-[17px] font-medium text-white">{mod.title}</h3>
                     <span
-                      className="inline-block text-sm text-[#737373] transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-white"
+                      className="inline-block text-sm text-[#808080] transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-white"
                       aria-hidden="true"
                     >
                       ↗
@@ -293,7 +293,7 @@ export function ModuleStrip() {
           })}
         </div>
 
-        <div className="font-mono-ui mt-6 flex items-center justify-between text-[11px] tracking-[0.14em] text-[#5a5a5a] uppercase">
+        <div className="font-mono-ui mt-6 flex items-center justify-between text-[11px] tracking-[0.14em] text-[#808080] uppercase">
           <span>• Scroll horizontally to explore</span>
           <span>08 Modules</span>
         </div>

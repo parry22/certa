@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HedgeState } from "./hedger.js";
-import { RiskMonitor, riskOptions, type RiskSnapshot } from "./risk-monitor.js";
+import { CONFIG_DRIFT_RULE, RiskMonitor, riskOptions, type RiskSnapshot } from "./risk-monitor.js";
 import { MemoryRiskEventStore } from "./stores.js";
 import { CONFIG, MID0, PAIR, RecordingActions, USDC } from "./testing.js";
 
@@ -238,5 +238,65 @@ describe("risk monitor", () => {
       t.monitor.tick(snap(0, { feeds: [{ pair: PAIR, feeds: stale, disagree: false }] })),
     ).rejects.toThrow("pause transaction failed");
     expect(t.actions.kinds()).toContain("page");
+  });
+
+  it("tries a failed pause again on the next tick until it goes through", async () => {
+    const t = setup();
+    t.actions.pauseFails = true;
+    const stale = snap(0).feeds[0]!.feeds.map((f) => ({ ...f, usable: false }));
+    const down = { feeds: [{ pair: PAIR, feeds: stale, disagree: false }] };
+    await expect(t.monitor.tick(snap(0, down))).rejects.toThrow("pause transaction failed");
+    const opened = t.events.events.length;
+    await expect(t.monitor.tick(snap(10, down))).rejects.toThrow("pause transaction failed");
+    expect(t.actions.paused).toBe(false);
+    t.actions.pauseFails = false;
+    const r = await t.monitor.tick(snap(20, down));
+    expect(r.paused).toBe(true);
+    expect(t.actions.paused).toBe(true);
+    // Once through, it is not sent again, and no event is opened twice.
+    expect(t.actions.pauseAttempts).toBe(3);
+    await t.monitor.tick(snap(30, down));
+    expect(t.actions.pauseAttempts).toBe(3);
+    expect(t.events.events).toHaveLength(opened);
+  });
+  it("restores a widening left by an earlier run once the cool-down passes after a restart", async () => {
+    const t = setup();
+    // The earlier run widened, its event cleared, and the process restarted mid cool-down.
+    t.actions.widened = true;
+    const again = new RiskMonitor({ events: t.events, actions: t.actions, options: OPTIONS });
+    await again.tick(snap(0));
+    expect(t.actions.widened).toBe(true);
+    await again.tick(snap(OPTIONS.bufferCoolDownMs / 1000));
+    expect(t.actions.widened).toBe(false);
+    expect(t.actions.kinds()).toEqual(["restore"]);
+  });
+
+  it("goes soft when the lock mirror falls behind the chain head", async () => {
+    const t = setup();
+    const behind = { indexerLagBlocks: 10_000n };
+    await t.run(0, 110, behind);
+    expect(t.events.events).toEqual([]); // under the 2 minutes
+    await t.run(120, 120, behind);
+    expect(t.events.events.map((e) => `${e.severity} ${e.rule}`)).toEqual(["soft indexer_lag"]);
+    expect(t.actions.paused).toBe(false);
+    await t.run(130, 130, { indexerLagBlocks: 2n });
+    expect(await t.events.openEvents()).toEqual([]);
+  });
+
+  it("leaves config-vs-chain events to their own check after a restart", async () => {
+    const t = setup();
+    const drift = await t.events.open({
+      rule: CONFIG_DRIFT_RULE,
+      subject: "risk.poolReserveBps",
+      severity: "soft",
+      value: "chain 500",
+      threshold: "config 1000",
+      action: "alert",
+      openedAt: new Date(T0),
+    });
+    await t.run(0, 1_200);
+    // Not adopted, so not resolved by a healthy book, and no buffer widening or restoring.
+    expect(t.events.events.find((e) => e.id === drift.id)?.status).toBe("open");
+    expect(t.actions.calls).toEqual([]);
   });
 });

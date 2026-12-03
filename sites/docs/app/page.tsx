@@ -22,7 +22,7 @@ const CARDS = [
 export default function Home() {
   return (
     <>
-      <h1 className="text-3xl font-semibold tracking-tight">Lock a rate for a future payment</h1>
+      <h1 className="text-4xl font-normal tracking-[-0.035em]">Lock a rate for a future payment</h1>
       <p className="mt-3 max-w-2xl text-ink-muted">
         {PRODUCT} gives your customer a guaranteed USDC/EURC amount for a payment due later, from
         one hour to a year ahead. Quote, lock, and at maturity the customer receives exactly what
@@ -33,9 +33,9 @@ export default function Home() {
           <li key={c.href}>
             <Link
               href={c.href}
-              className="block h-full rounded-lg border border-line bg-surface p-5 hover:border-accent-500"
+              className="block h-full rounded-card border border-line bg-surface p-6 transition-colors duration-150 hover:border-white/30"
             >
-              <h2 className="font-semibold">{c.title}</h2>
+              <h2 className="text-[17px] font-medium">{c.title}</h2>
               <p className="mt-2 text-sm text-ink-muted">{c.body}</p>
             </Link>
           </li>

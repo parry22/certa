@@ -54,6 +54,8 @@ describe.skipIf(!url)("/v1 account routes", { timeout: 30_000 }, () => {
         quoting: null,
         secretBox: new SecretBox(LOCAL_ENCRYPTION_KEY),
         chain: null,
+        // These tests sign in by magic link, switched off by default (CERTA_MAGIC_LINK).
+        magicLink: true,
       },
     });
   });

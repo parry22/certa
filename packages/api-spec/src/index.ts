@@ -103,6 +103,8 @@ export interface SpecValidator {
   request(operationId: string, req: RequestParts): Problem[];
   /** Problems with a response body for `status`, empty when it matches the spec. */
   response(operationId: string, status: number, body: unknown): Problem[];
+  /** Problems with a webhook delivery's body for event type `name`, empty when it matches. */
+  webhook(name: string, body: unknown): Problem[];
 }
 
 const SPEC_ID = "https://certa.invalid/openapi.json";
@@ -203,7 +205,19 @@ export function specValidator(spec: Json = loadSpec()): SpecValidator {
     }
   }
 
+  const hooks = new Map<string, ValidateFunction>();
+  for (const [name, item] of Object.entries((spec.webhooks ?? {}) as Record<string, Json>)) {
+    const body = (item.post as Json | undefined)?.requestBody as Json | undefined;
+    const content = (body?.content as Json | undefined)?.["application/json"] as Json | undefined;
+    if (content) hooks.set(name, ajv.compile(ref(content.schema as Json)));
+  }
+
   return {
+    webhook(name, body) {
+      const fn = hooks.get(name);
+      if (!fn) throw new Error(`No webhook ${name} in the spec`);
+      return fn(body) ? [] : problems("body", fn.errors);
+    },
     request(operationId, r) {
       const checks = req.get(operationId);
       if (!checks) throw new Error(`No operation ${operationId} in the spec`);

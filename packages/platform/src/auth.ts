@@ -1,7 +1,8 @@
 /**
  * Who is calling (decisions P2 and P4). Partners call with API keys; Certa's own apps call with
- * a session from a magic link. Both end as a Principal: an organisation, its mode, the scopes
- * granted and the actor to put in the audit log.
+ * a session from Google sign-in (google.ts; the magic link is kept but has no sender). Both
+ * end as a Principal: an organisation, its mode, the scopes granted and the actor to put in
+ * the audit log.
  */
 import type { Prisma, PrismaClient } from "@certa/db";
 import {
@@ -52,6 +53,19 @@ export class AuthError extends Error {
   }
   get status() {
     return this.code === "UNAUTHORIZED" ? 401 : 403;
+  }
+}
+
+/**
+ * A web origin in its one canonical spelling (`new URL(x).origin`: lower-case scheme and host,
+ * default port dropped, no path), or null when `raw` is not an http(s) URL.
+ */
+export function normaliseOrigin(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
+  } catch {
+    return null;
   }
 }
 
@@ -126,11 +140,24 @@ export class Auth {
         "That customer token has expired. Ask your server for a new one.",
       );
     }
-    if (origin !== t.origin) {
+    // Both sides normalised: browsers send `https://app.example.com`, a partner may have
+    // written `https://App.example.com:443/`; they are the same origin.
+    const want = normaliseOrigin(t.origin) ?? t.origin;
+    if (origin === undefined || normaliseOrigin(origin) !== want) {
       throw new AuthError(
         "UNAUTHORIZED",
-        `That customer token works only from ${t.origin}, not from this origin.`,
+        `That customer token works only from ${want}, not from this origin.`,
       );
+    }
+    // A token lives no longer than the API key that made it: revoking a leaked key also stops
+    // the tokens it handed out. Tokens made in a signed-in session name a user, not a key, and
+    // have no key to check.
+    const maker = await this.d.db.apiKey.findUnique({
+      where: { id: t.createdBy },
+      select: { revokedAt: true },
+    });
+    if (maker && maker.revokedAt !== null) {
+      throw new AuthError("UNAUTHORIZED", "That customer token is not valid.");
     }
     return {
       organisationId: t.organisationId,
@@ -247,9 +274,23 @@ export class Auth {
     if (!link)
       throw new AuthError("UNAUTHORIZED", "That sign-in link is invalid, used or expired.");
     await this.d.db.magicLink.update({ where: { id: link.id }, data: { usedAt: now } });
+    return this.#startSession(link.email);
+  }
+
+  /**
+   * A session for an address an identity provider has verified (Google: see google.ts).
+   * Creates the user on first sign-in, keyed by the lower-cased address, so one person has
+   * one account whichever way they sign in.
+   */
+  async signInVerified(email: string): Promise<{ sessionToken: string; user: SessionUser }> {
+    return this.#startSession(email.trim().toLowerCase());
+  }
+
+  async #startSession(email: string): Promise<{ sessionToken: string; user: SessionUser }> {
+    const now = this.d.now();
     const user = await this.d.db.appUser.upsert({
-      where: { email: link.email },
-      create: { email: link.email },
+      where: { email },
+      create: { email },
       update: {},
     });
     const sessionToken = randomToken(43);

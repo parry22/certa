@@ -15,6 +15,8 @@ import {
 } from "viem";
 import {
   ERC20_ABI,
+  ESCROW_EVENTS,
+  FEE_ROUTER_EVENTS,
   HEDGE_VAULT_ABI,
   HEDGE_VAULT_EVENTS,
   LOCK_MANAGER_ABI,
@@ -22,9 +24,12 @@ import {
   POOL_ABI,
   POOL_EVENTS,
   RISK_MANAGER_ABI,
+  ORACLE_ADAPTER_ABI,
+  ORACLE_ADAPTER_EVENTS,
   RISK_MANAGER_EVENTS,
   SETTLEMENT_EVENTS,
 } from "./chain.js";
+import { STREAM_ABIS } from "./indexer.js";
 
 const OUT = join(import.meta.dirname, "../../../contracts/out");
 
@@ -60,6 +65,10 @@ const CASES: Array<[string, Abi, "event" | "function"]> = [
   ["HedgeVault", HEDGE_VAULT_EVENTS, "event"],
   ["HedgeVault", HEDGE_VAULT_ABI, "function"],
   ["IERC20", ERC20_ABI, "function"],
+  ["FeeRouter", FEE_ROUTER_EVENTS, "event"],
+  ["CollateralEscrow", ESCROW_EVENTS, "event"],
+  ["OracleAdapter", ORACLE_ADAPTER_EVENTS, "event"],
+  ["OracleAdapter", ORACLE_ADAPTER_ABI, "function"],
 ];
 
 describe.skipIf(!existsSync(OUT))("engine ABIs match the compiled contracts", () => {
@@ -68,18 +77,11 @@ describe.skipIf(!existsSync(OUT))("engine ABIs match the compiled contracts", ()
     for (const sel of selectors(ours, type)) expect(real, `${contract} ${sel}`).toContain(sel);
   });
 
-  it.each(["Settlement", "RiskManager", "CertaPool", "HedgeVault"])(
+  // Every contract the indexer streams, so a new stream is checked as soon as it is added.
+  it.each(Object.keys(STREAM_ABIS))(
     "%s: every event the contract declares is recorded",
     (contract) => {
-      const ours = selectors(
-        {
-          Settlement: SETTLEMENT_EVENTS,
-          RiskManager: RISK_MANAGER_EVENTS,
-          CertaPool: POOL_EVENTS,
-          HedgeVault: HEDGE_VAULT_EVENTS,
-        }[contract]!,
-        "event",
-      );
+      const ours = selectors(STREAM_ABIS[contract]!, "event");
       // Role, ERC-20 share transfer and approval events are deliberately not recorded.
       const skip = new Set(
         ["RoleAdminChanged", "RoleGranted", "RoleRevoked", "Transfer", "Approval"].flatMap((n) =>

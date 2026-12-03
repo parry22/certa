@@ -4,18 +4,18 @@ import { cn } from "./cn.js";
 export type BadgeTone = "neutral" | "accent" | "positive" | "caution" | "negative";
 
 const tones: Record<BadgeTone, string> = {
-  neutral: "bg-line/60 text-ink-muted",
-  accent: "bg-accent-100 text-accent-700",
-  positive: "bg-positive/15 text-positive",
-  caution: "bg-caution/20 text-ink",
-  negative: "bg-negative/15 text-negative",
+  neutral: "border-line bg-white/[0.04] text-ink-muted",
+  accent: "border-line-strong bg-accent-100 text-ink",
+  positive: "border-positive/30 bg-positive/10 text-positive",
+  caution: "border-caution/30 bg-caution/10 text-caution",
+  negative: "border-negative/30 bg-negative/10 text-negative",
 };
 
 export function Badge({ tone = "neutral", children }: { tone?: BadgeTone; children: ReactNode }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium",
         tones[tone],
       )}
     >

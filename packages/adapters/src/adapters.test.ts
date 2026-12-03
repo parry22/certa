@@ -5,6 +5,8 @@ import {
   AdapterNotConfiguredError,
   AdapterUnavailableError,
   MOCK_BASE_RATES,
+  MOCK_EMAIL_OUTBOX_LIMIT,
+  MockEmail,
   MockKyb,
   MockPriceFeed,
   MockVenue,
@@ -425,6 +427,16 @@ describe("mock KYB, screening, email, yield", () => {
     const a = createAdapters(loadConfig(env));
     await a.email.send({ to: "ops@example.com", subject: "Hi", text: "Body" });
     expect((a.email as unknown as { outbox: unknown[] }).outbox).toHaveLength(1);
+  });
+
+  it("email mock keeps only the latest messages, with unique ids", async () => {
+    const m = new MockEmail();
+    for (let i = 1; i <= MOCK_EMAIL_OUTBOX_LIMIT + 5; i++) {
+      await m.send({ to: `u${i}@example.com`, subject: "Hi", text: "Body" });
+    }
+    expect(m.outbox).toHaveLength(MOCK_EMAIL_OUTBOX_LIMIT);
+    expect(m.outbox[0]).toMatchObject({ to: "u6@example.com", id: "mock-email-6" });
+    expect(m.outbox.at(-1)!.id).toBe(`mock-email-${MOCK_EMAIL_OUTBOX_LIMIT + 5}`);
   });
 });
 

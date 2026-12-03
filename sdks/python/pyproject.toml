@@ -1,6 +1,6 @@
 [project]
 name = "certa"
-version = "0.1.0"
+version = "0.2.0"
 description = "Python client for the Certa API: guaranteed-rate USDC/EURC locks on Arc."
 readme = "README.md"
 license = "MIT"

@@ -472,6 +472,41 @@ describe("reconciliation", () => {
     expect(s.paused).toEqual([]);
   });
 
+  it("reads the chain at the block the mirror has indexed, so a newer lock is no mismatch", async () => {
+    const s = await setup();
+    // Block 101 has a third lock the indexer (cursor at block 100) has not reached yet.
+    const c = lock("sell_base", 5_000n, T0);
+    const late = { ...c, reserve: c.reserve! };
+    const at: Array<bigint | undefined> = [];
+    const chainAt = {
+      locks: async (b?: bigint) => {
+        at.push(b);
+        return b !== undefined && b <= 100n ? s.chain : [...s.chain, late];
+      },
+      netExposure: async (_p: unknown, b?: bigint) =>
+        b !== undefined && b <= 100n ? 60_000n * USDC : 65_000n * USDC,
+      reservedAssets: async (b?: bigint) =>
+        b !== undefined && b <= 100n ? s.pool.reserved : s.pool.reserved + late.reserve,
+    };
+    const deps = {
+      chain: chainAt,
+      mirror: s.locks,
+      venues: s.venues,
+      hedges: s.store,
+      events: s.events,
+      runs: s.runs,
+      actions: { alert: async () => {}, pause: async () => {} },
+      clock: s.clock,
+      pairs: [PAIR],
+    };
+    // Read at the latest block (no cursor), the run races the indexer and reports mismatches.
+    expect((await new Reconciler(deps).run()).ok).toBe(false);
+    // Read at the cursor, the same chain agrees.
+    const run = await new Reconciler({ ...deps, mirrorBlock: async () => 100n }).run();
+    expect(run.ok).toBe(true);
+    expect(at.at(-1)).toBe(100n);
+  });
+
   it("catches a lock row changed in the database", async () => {
     const s = await setup();
     s.locks.upsert({ ...s.a, usdcNotional: s.a.usdcNotional + 1n });
@@ -486,6 +521,41 @@ describe("reconciliation", () => {
       rule: "reconciliation",
       severity: "hard",
     });
+  });
+
+  it("keeps a pause that failed and sends it on retry", async () => {
+    const s = await setup();
+    s.locks.upsert({ ...s.a, usdcNotional: s.a.usdcNotional + 1n });
+    let fail = true;
+    const sent: string[] = [];
+    const reconciler = new Reconciler({
+      chain: {
+        locks: async () => s.chain,
+        netExposure: async () => 60_000n * USDC,
+        reservedAssets: async () => s.pool.reserved,
+      },
+      mirror: s.locks,
+      venues: s.venues,
+      hedges: s.store,
+      events: s.events,
+      runs: s.runs,
+      actions: {
+        alert: async () => {},
+        pause: async (r: string) => {
+          if (fail) throw new Error("rpc down");
+          sent.push(r);
+        },
+      },
+      clock: s.clock,
+      pairs: [PAIR],
+    });
+    await expect(reconciler.run()).rejects.toThrow("rpc down");
+    expect(s.runs.runs).toHaveLength(1);
+    await expect(reconciler.retryPause()).rejects.toThrow("rpc down");
+    fail = false;
+    expect(await reconciler.retryPause()).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(await reconciler.retryPause()).toBe(false);
   });
 
   it("catches a venue position that our fills do not explain", async () => {
@@ -544,6 +614,110 @@ describe("reconciliation", () => {
       }),
     ]);
     expect(s.paused).toHaveLength(1);
+  });
+
+  describe("deposits, maturity, parties and per-customer exposure", () => {
+    const CUSTOMER = "0x00000000000000000000000000000000000000aA";
+    const RECEIVER = "0x00000000000000000000000000000000000000bB";
+    async function full() {
+      const s = await setup();
+      const extra = (l: typeof s.a) => ({
+        deposit: l.usdcNotional / 20n,
+        rate: 1_080_000n,
+        customer: CUSTOMER,
+        receiver: RECEIVER,
+      });
+      for (const l of [s.a, s.b]) s.locks.upsert({ ...l, ...extra(l) });
+      // The chain returns checksummed addresses; the mirror may store them lower-cased.
+      s.chain.forEach((c, i) => {
+        const l = [s.a, s.b][i]!;
+        Object.assign(c, { ...extra(l), maturity: l.maturity });
+      });
+      const onchain = {
+        held: (s.a.usdcNotional + s.b.usdcNotional) / 20n,
+        exposure: s.a.usdcNotional + s.b.usdcNotional,
+      };
+      const reconciler = new Reconciler({
+        chain: {
+          locks: async () => s.chain,
+          netExposure: async () => 60_000n * USDC,
+          reservedAssets: async () => s.pool.reserved,
+          escrowHeld: async () => onchain.held,
+          customerExposure: async (c: string) =>
+            c.toLowerCase() === CUSTOMER.toLowerCase() ? onchain.exposure : 0n,
+        },
+        mirror: s.locks,
+        venues: s.venues,
+        hedges: s.store,
+        events: s.events,
+        runs: s.runs,
+        actions: { alert: async () => {}, pause: async () => {} },
+        clock: s.clock,
+        pairs: [PAIR],
+      });
+      return { ...s, onchain, reconciler };
+    }
+
+    it("passes when they agree, whatever the address case", async () => {
+      const s = await full();
+      s.locks.upsert({ ...s.locks.locks.get(s.a.key)!, customer: CUSTOMER.toLowerCase() });
+      expect((await s.reconciler.run()).mismatches).toEqual([]);
+    });
+
+    it("catches a deposit, rate, maturity, customer or receiver that differs", async () => {
+      const s = await full();
+      const row = s.locks.locks.get(s.a.key)!;
+      s.locks.upsert({
+        ...row,
+        deposit: row.deposit! + 1n,
+        rate: row.rate! + 1n,
+        maturity: new Date(row.maturity.getTime() + 1000),
+        receiver: CUSTOMER,
+      });
+      const fields = (await s.reconciler.run()).mismatches
+        .filter((m) => m.kind === "chain_vs_db")
+        .map((m) => m.field)
+        .sort();
+      expect(fields).toEqual(["deposit", "maturity", "rate", "receiver"]);
+    });
+
+    it("catches escrow holding more or less than the active deposits", async () => {
+      const s = await full();
+      s.onchain.held += 1n;
+      expect((await s.reconciler.run()).mismatches).toEqual([
+        expect.objectContaining({
+          kind: "escrow",
+          subject: "CollateralEscrow",
+          field: "totalHeld",
+        }),
+      ]);
+    });
+
+    it("catches a customer's on-chain exposure that their active locks do not explain", async () => {
+      const s = await full();
+      s.onchain.exposure -= 1n;
+      expect((await s.reconciler.run()).mismatches).toEqual([
+        expect.objectContaining({ kind: "exposure", field: "customerExposure" }),
+      ]);
+    });
+
+    it("expects zero exposure once a customer's locks have all closed", async () => {
+      const s = await full();
+      for (const [i, l] of [s.a, s.b].entries()) {
+        s.chain[i] = { ...s.chain[i]!, status: "settled" };
+        s.locks.upsert({
+          ...s.locks.locks.get(l.key)!,
+          status: "settled",
+          closedAt: s.clock.now(),
+        });
+      }
+      s.pool.reserved = 0n;
+      s.onchain.held = 0n;
+      const run = await s.reconciler.run();
+      expect(run.mismatches.filter((m) => m.field === "customerExposure")).toEqual([
+        expect.objectContaining({ expected: "0", actual: s.onchain.exposure.toString() }),
+      ]);
+    });
   });
 
   it("counts only active locks' reserves", async () => {
