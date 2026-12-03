@@ -35,7 +35,8 @@ for (const theme of ["light", "dark"] as const) {
             }),
       );
       await page.setContent(`<!doctype html><html lang="en"><head><title>Checkout</title></head>
-        <body style="background:${theme === "dark" ? "#15181f" : "#ffffff"}"><main>
+        <body style="background:${theme === "dark" ? "#15181f" : "#ffffff"}; color:${theme === "dark" ? "#f5f6f8" : "#15181f"}">
+        <main><h1>Checkout</h1>
         <certa-lock-button api-url="https://api.test" token="ct_test_abc" customer-id="c1"
           amount="10000000" theme="${theme}" terms-url="https://example.com/terms"></certa-lock-button>
         </main></body></html>`);

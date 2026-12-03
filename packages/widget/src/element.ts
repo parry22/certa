@@ -155,6 +155,19 @@ export function shortRate(rate: string): string {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/**
+ * A v4 UUID for Idempotency-Key. crypto.randomUUID exists only in secure contexts (HTTPS,
+ * localhost), so plain-HTTP host pages fall back to crypto.getRandomValues, which is everywhere.
+ */
+function uuid(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6]! & 0x0f) | 0x40;
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 export class CertaLockButton extends HTMLElement {
   static observedAttributes = [...ATTRS];
 
@@ -210,7 +223,7 @@ export class CertaLockButton extends HTMLElement {
       headers: {
         authorization: `Bearer ${this.#attr("token")}`,
         ...(method === "POST"
-          ? { "content-type": "application/json", "idempotency-key": crypto.randomUUID() }
+          ? { "content-type": "application/json", "idempotency-key": uuid() }
           : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -333,7 +346,7 @@ export class CertaLockButton extends HTMLElement {
     } else if (s.kind === "locked") {
       body = `
         <p class="headline">Rate locked</p>
-        <p class="amount">${formatMinor(s.lock.receiveAmount, locale)}</p>
+        <p class="amount">${formatMinor(s.lock.receiveAmount, locale)} ${(this.#attr("side") || "sell_base") === "sell_base" ? "EURC" : "USDC"}</p>
         <p class="fine">Lock ${esc(s.lock.id)}. Settles ${esc(new Date(s.lock.maturity).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }))}.</p>`;
       status = "Rate locked.";
     } else if (s.kind === "error") {

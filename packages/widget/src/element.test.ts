@@ -134,6 +134,8 @@ describe("<certa-lock-button>", () => {
     expect(onLocked).toHaveBeenCalledWith(lock);
     expect(events[0]!.detail.lockId).toBe("l1");
     expect(text(el)).toContain("Rate locked");
+    // The guaranteed amount carries its currency, as on the quote.
+    expect(el.shadowRoot!.querySelector(".amount")!.textContent).toMatch(/ EURC$/);
   });
 
   it("hands unsigned transactions to the host wallet before reporting the lock", async () => {
@@ -174,6 +176,19 @@ describe("<certa-lock-button>", () => {
     expect(text(el)).toContain("Finish KYB first.");
     el.shadowRoot!.querySelector("button")!.click();
     await settle();
+    expect(text(el)).toContain("9.18 EURC");
+  });
+
+  it("quotes on a page that is not a secure context (no crypto.randomUUID)", async () => {
+    // Plain-HTTP host pages have crypto.getRandomValues but not crypto.randomUUID.
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    fetchMock.mockResolvedValueOnce(respond(201, quote));
+    const el = mount();
+    await settle();
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(init.headers["idempotency-key"]).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
     expect(text(el)).toContain("9.18 EURC");
   });
 
