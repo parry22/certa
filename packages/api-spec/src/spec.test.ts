@@ -56,6 +56,23 @@ describe("the OpenAPI spec", () => {
     }
   });
 
+  it("describes every error code, with its HTTP status, for the errors page", () => {
+    interface CodeSchema {
+      enum: string[];
+      "x-enumDescriptions": Record<string, string>;
+      "x-http-status": Record<string, number>;
+    }
+    const { code } = (
+      spec.components as { schemas: { Error: { properties: { code: CodeSchema } } } }
+    ).schemas.Error.properties;
+    const codes = [...code.enum].sort();
+    expect(Object.keys(code["x-enumDescriptions"]).sort()).toEqual(codes);
+    expect(Object.keys(code["x-http-status"]).sort()).toEqual(codes);
+    for (const s of Object.values(code["x-http-status"])) {
+      expect(s >= 400 && s < 600).toBe(true);
+    }
+  });
+
   it("documents the error shape on every error response", () => {
     for (const op of operations(spec)) {
       for (const s of op.statuses.filter((s) => Number(s) >= 400)) {

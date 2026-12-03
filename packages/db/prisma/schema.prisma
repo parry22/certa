@@ -538,3 +538,57 @@ model IdempotencyKey {
   @@index([expiresAt])
   @@map("idempotency_key")
 }
+
+/// A short-lived token a partner's server makes for one customer, for the Lock button widget
+/// in that customer's browser (Phase 5, decision X9). Quotes and locks only, for that
+/// customer only, from one web origin only.
+model CustomerToken {
+  id             String    @id @default(uuid()) @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  /// test | live
+  mode           String
+  customerId     String    @map("customer_id") @db.Uuid
+  hash           String    @unique
+  /// The only web origin the token may be used from (https://app.example.com).
+  origin         String
+  /// The API key that made it.
+  createdBy      String    @map("created_by") @db.Uuid
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([organisationId, customerId])
+  @@map("customer_token")
+}
+
+/// A sandbox scenario an organisation switched on (Phase 5, decision X8). Sandbox only.
+model SandboxScenario {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  /// rate_move | quote_expiry
+  type           String
+  /// rate_move: how far the market moves for this organisation's marks, basis points (±).
+  bps            Int      @default(0)
+  /// quote_expiry: the quote the API now treats as expired.
+  quoteId        String?  @map("quote_id") @db.Uuid
+  expiresAt      DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([organisationId, expiresAt])
+  @@index([quoteId])
+  @@map("sandbox_scenario")
+}
+
+/// Testnet tokens the sandbox faucet sent (Phase 5, decision X6): one grant per organisation
+/// per 24 hours.
+model SandboxFaucetGrant {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  wallet         String
+  usdc           Decimal  @db.Decimal(78, 0)
+  eurc           Decimal  @db.Decimal(78, 0)
+  txs            String[] @default([])
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([organisationId, createdAt])
+  @@map("sandbox_faucet_grant")
+}

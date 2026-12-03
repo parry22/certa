@@ -1,0 +1,54 @@
+{
+  "name": "@certa/widget",
+  "version": "0.1.0",
+  "description": "The Certa Lock button: a guaranteed-rate USDC/EURC lock in your checkout or invoice page.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": [
+    "./dist/certa-widget.js",
+    "./dist/element.js",
+    "./dist/index.js"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./script": "./dist/certa-widget.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:a11y": "playwright test"
+  },
+  "devDependencies": {
+    "@certa/tsconfig": "workspace:*",
+    "@playwright/test": "1.57.0",
+    "@types/react": "19.3.3",
+    "axe-core": "4.11.0",
+    "esbuild": "0.28.2",
+    "happy-dom": "20.0.11",
+    "react": "19.3.1"
+  }
+}

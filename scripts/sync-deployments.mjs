@@ -11,10 +11,11 @@ const target = join(root, "packages/config/src/deployments.json");
 
 const merged = JSON.parse(readFileSync(target, "utf8"));
 const LOCAL_CHAIN_ID = "31337";
-for (const file of readdirSync(srcDir).filter((f) => /^\d+\.json$/.test(f))) {
-  const chainId = file.replace(".json", "");
-  if (chainId === LOCAL_CHAIN_ID) continue;
-  merged[chainId] = { ...merged[chainId], ...JSON.parse(readFileSync(join(srcDir, file), "utf8")) };
+// <chainId>.json is the main deployment; <chainId>-sandbox.json the developer sandbox's.
+for (const file of readdirSync(srcDir).filter((f) => /^\d+(-sandbox)?\.json$/.test(f))) {
+  const key = file.replace(".json", "");
+  if (key.split("-")[0] === LOCAL_CHAIN_ID) continue;
+  merged[key] = { ...merged[key], ...JSON.parse(readFileSync(join(srcDir, file), "utf8")) };
 }
 writeFileSync(target, JSON.stringify(merged, null, 2) + "\n");
 console.log(

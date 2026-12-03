@@ -1,0 +1,33 @@
+[project]
+name = "certa"
+version = "0.1.0"
+description = "Python client for the Certa API: guaranteed-rate USDC/EURC locks on Arc."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = [
+  "httpx>=0.27,<1",
+  "typing-extensions>=4.7; python_version < '3.11'",
+]
+
+[project.urls]
+Documentation = "https://docs.certa.xyz"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["certa"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+extend-exclude = ["certa/models.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

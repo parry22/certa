@@ -5,13 +5,15 @@
   "scripts": {
     "build": "arc-forge build",
     "test": "arc-forge test",
-    "lint": "arc-forge fmt --check",
+    "lint": "arc-forge fmt --check && sh ./scripts/check-sandbox-isolation.sh",
     "dev": "sh ./scripts/anvil.sh",
     "deploy:local": "arc-forge script script/DeployCerta.s.sol --rpc-url local --broadcast --with-gas-price 40gwei --priority-gas-price 1gwei",
     "deploy:testnet": "sh ./scripts/deploy-testnet.sh",
     "e2e:create": "sh ./scripts/e2e.sh create",
     "e2e:settle": "sh ./scripts/e2e.sh settle",
     "e2e:hedge": "sh ./scripts/e2e.sh hedge",
-    "coverage": "arc-forge coverage --no-match-coverage '(test|script)/' --report summary && arc-forge build --force >/dev/null"
+    "coverage": "arc-forge coverage --no-match-coverage '(test|script)/' --report summary && arc-forge build --force >/dev/null",
+    "deploy:sandbox:local": "arc-forge script script/DeploySandbox.s.sol --rpc-url local --broadcast --with-gas-price 40gwei --priority-gas-price 1gwei",
+    "deploy:sandbox:testnet": "sh ./scripts/deploy-testnet.sh script/DeploySandbox.s.sol"
   }
 }

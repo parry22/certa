@@ -73,7 +73,7 @@ export async function queueDeliveries(
 
 /** Who did it, as the audit log records it. */
 export function actorOf(p: Principal): string {
-  const who = p.actor.kind === "api_key" ? `api_key:${p.actor.id}` : `user:${p.actor.email}`;
+  const who = p.actor.kind === "user" ? `user:${p.actor.email}` : `${p.actor.kind}:${p.actor.id}`;
   return p.onBehalfOf ? `${who} on behalf of organisation:${p.organisationId}` : who;
 }
 

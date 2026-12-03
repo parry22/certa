@@ -1,0 +1,32 @@
+{
+  "name": "@certa/docs-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3010",
+    "build": "next build",
+    "start": "next start --port 3010",
+    "typecheck": "next typegen && tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@certa/config": "workspace:*",
+    "@certa/ui": "workspace:*",
+    "@scalar/api-reference-react": "0.9.93",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@certa/eslint-config": "workspace:*",
+    "@certa/tsconfig": "workspace:*",
+    "@next/eslint-plugin-next": "16.4.6",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "4.3.5"
+  }
+}

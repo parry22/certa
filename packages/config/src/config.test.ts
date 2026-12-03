@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { ConfigError, loadConfig, localDeploymentsFile, publicConfig } from "./index.js";
+import {
+  ConfigError,
+  loadConfig,
+  localDeploymentsFile,
+  mockPricesAllowed,
+  publicConfig,
+} from "./index.js";
 
 const base = { DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x" };
 
@@ -123,9 +129,76 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("the sandbox deployment (CERTA_DEPLOYMENT=sandbox, Phase 5)", () => {
+    it("defaults to the main deployment everywhere", () => {
+      expect(loadConfig(base, { localDeploymentsFile: null }).deployment).toBe("main");
+      expect(loadConfig({ ...base, CERTA_ENV: "sandbox" }).deployment).toBe("main");
+    });
+
+    it("reads contracts/deployments/31337-sandbox.json on the local chain", () => {
+      expect(localDeploymentsFile("sandbox")).toMatch(
+        /contracts[\\/]deployments[\\/]31337-sandbox\.json$/,
+      );
+      const c = loadConfig(
+        { ...base, CERTA_DEPLOYMENT: "sandbox" },
+        { localDeploymentsFile: null },
+      );
+      expect(c.deployment).toBe("sandbox");
+    });
+
+    it("has no addresses on testnet until the sandbox is deployed there", () => {
+      const c = loadConfig({ ...base, CERTA_ENV: "sandbox", CERTA_DEPLOYMENT: "sandbox" });
+      expect(c.contracts.LockManager).not.toBe("0x617F906e5Cbf1481af3Ac1c295672dB3e5E28FeD");
+    });
+
+    it("is refused in production and for unknown names", () => {
+      expect(() =>
+        loadConfig({
+          ...base,
+          CERTA_ENV: "production",
+          ALLOW_MAINNET: "true",
+          CERTA_DEPLOYMENT: "sandbox",
+        }),
+      ).toThrow(/sandbox/);
+      expect(() => loadConfig({ ...base, CERTA_DEPLOYMENT: "test" })).toThrow(ConfigError);
+    });
+  });
+
   it("publicConfig leaks no connection strings", () => {
     const pub = JSON.stringify(publicConfig(loadConfig(base, { localDeploymentsFile: null })));
     expect(pub).not.toContain("postgresql://");
     expect(pub).not.toContain("redis://");
+  });
+});
+
+describe("mockPricesAllowed (decision 2026-12-03: mock prices in the sandbox only)", () => {
+  const base = { DATABASE_URL: "postgres://x", REDIS_URL: "redis://x" };
+  it("allows local runs", () => {
+    expect(mockPricesAllowed(loadConfig({ ...base, CERTA_ENV: "local" }))).toBe(true);
+  });
+  it("allows the sandbox deployment in the sandbox environment, on Arc testnet", () => {
+    const c = loadConfig(
+      { ...base, CERTA_ENV: "sandbox", CERTA_DEPLOYMENT: "sandbox" },
+      { localDeploymentsFile: null },
+    );
+    expect(c.chain.id).toBe(5042002);
+    expect(mockPricesAllowed(c)).toBe(true);
+  });
+  it("refuses the main deployment, even in the sandbox environment", () => {
+    const c = loadConfig({ ...base, CERTA_ENV: "sandbox" }, { localDeploymentsFile: null });
+    expect(mockPricesAllowed(c)).toBe(false);
+  });
+  it("refuses staging and production", () => {
+    const c = loadConfig({ ...base, CERTA_ENV: "staging" }, { localDeploymentsFile: null });
+    expect(mockPricesAllowed(c)).toBe(false);
+    // Production will not load without ALLOW_MAINNET; check the rule on its own.
+    expect(mockPricesAllowed({ ...c, env: "production", deployment: "sandbox" })).toBe(false);
+  });
+  it("refuses any chain but Arc testnet or the local chain", () => {
+    const c = loadConfig(
+      { ...base, CERTA_ENV: "sandbox", CERTA_DEPLOYMENT: "sandbox" },
+      { localDeploymentsFile: null },
+    );
+    expect(mockPricesAllowed({ ...c, chain: { ...c.chain, id: 5042 } })).toBe(false);
   });
 });

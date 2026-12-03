@@ -1,0 +1,37 @@
+{
+  "name": "@certa/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript client for the Certa API: guaranteed-rate USDC/EURC locks on Arc.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+    "generate": "openapi-typescript ../api-spec/openapi.yaml --default-non-nullable=false -o src/generated.ts && prettier --write src/generated.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@certa/platform": "workspace:*",
+    "@certa/tsconfig": "workspace:*",
+    "openapi-typescript": "7.13.0"
+  }
+}

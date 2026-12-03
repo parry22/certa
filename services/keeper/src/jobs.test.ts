@@ -290,6 +290,39 @@ describe.skipIf(!url)("keeper jobs", { timeout: 60_000 }, () => {
     });
   });
 
+  describe("deposit.low under a sandbox rate move (decision X8)", () => {
+    it("marks the organisation's locks at the moved market", async () => {
+      const flat = new SimClock(T0);
+      const feeds = createAdapters(config, { clock: flat, scenario: [] }).priceFeeds;
+      const moved = {
+        ...{ config, clock: flat, priceFeeds: feeds },
+        params: new MemoryParamsStore(defaultParams(config)),
+      };
+      const maturity = new Date(T0.getTime() + 30 * DAY_MS);
+      const q = await quote({ maturity, receive: mul(N, SPOT, "floor"), deposit: 10_000_000n });
+      const m = await mirror({ maturity });
+      const a = await apiLock(q, "active", m.id);
+      const mine = async () => (await events("deposit.low")).filter((d) => d.id === a.id);
+
+      // At the market, a lock at spot loses the customer far less than 80% of $10.
+      await markDeposits(db, moved, chainId, T0, log, orgId);
+      expect(await mine()).toHaveLength(0);
+
+      // The market pays 2% more EURC for this organisation only: about $20 lost on $1,000.
+      await db.sandboxScenario.create({
+        data: {
+          organisationId: orgId,
+          type: "rate_move",
+          bps: 200,
+          expiresAt: new Date(T0.getTime() + 3_600_000),
+          createdAt: T0,
+        },
+      });
+      await markDeposits(db, moved, chainId, T0, log, orgId);
+      expect(await mine()).toHaveLength(1);
+    });
+  });
+
   describe("settlement at maturity", () => {
     // Its own chain id: the other tests' mirror locks have matured by this test's clock.
     const settleChainId = chainId + 100_000;

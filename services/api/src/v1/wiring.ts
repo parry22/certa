@@ -6,13 +6,15 @@ import {
   createPublicClient,
   createWalletClient,
   defineChain,
+  encodeFunctionData,
   http,
+  parseAbi,
   type Address,
   type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { publicClient, type TxSigner } from "@certa/hedging";
-import type { CertaConfig } from "@certa/config";
+import { mockPricesAllowed, type CertaConfig } from "@certa/config";
 import type { Adapters } from "@certa/adapters";
 import type { PrismaClient } from "@certa/db";
 import type { Redis } from "ioredis";
@@ -27,6 +29,7 @@ import {
 import { systemClock } from "@certa/adapters";
 import type { QuotingDeps } from "./quotes.js";
 import type { LockChain } from "./locks.js";
+import type { SandboxChain } from "./sandbox.js";
 
 /** Anvil's well-known account 0: a public test key, only ever used on the local chain. */
 const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -52,10 +55,11 @@ export function quotingFromEnv(
     (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
   const lockManager = config.contracts.LockManager as Address | undefined;
   if (!pricerKey || !lockManager) return null;
-  // Mock prices are scripted, not market prices: never sign quotes on them outside local runs.
-  if (config.env !== "local" && config.adapters.priceFeed === "mock") {
+  // Mock prices are scripted, not market prices: sign quotes on them only where no real money
+  // exists (local runs and the sandbox deployment on Arc testnet; decision 2026-12-03).
+  if (config.adapters.priceFeed === "mock" && !mockPricesAllowed(config)) {
     throw new Error(
-      `Refusing to sign quotes on mock price feeds in ${config.env}: set CERTA_ADAPTER_PRICE_FEED=real.`,
+      `Refusing to sign quotes on mock price feeds in ${config.env} (deployment ${config.deployment}, chain ${config.chain.id}): only local runs and the sandbox deployment on Arc testnet may. Set CERTA_ADAPTER_PRICE_FEED=real.`,
     );
   }
   const feeRouter = config.contracts.FeeRouter as Address | undefined;
@@ -113,6 +117,93 @@ export function lockChainFromConfig(config: CertaConfig): LockChain | null {
       const hashes: Hex[] = [];
       for (const call of calls) hashes.push(await sendRaw(signer, call.to, call.data));
       return hashes;
+    },
+  };
+}
+
+const SANDBOX_ABI = parseAbi([
+  "function advanceMaturity(uint256 lockId, uint64 newMaturity)",
+  "function graceFor(uint64 createdAt) view returns (uint64)",
+  "function balanceOf(address account) view returns (uint256)",
+  "function transfer(address to, uint256 amount) returns (bool)",
+]);
+
+/**
+ * The sandbox's chain (Phase 5): time travel on SandboxLockManager from
+ * SANDBOX_TIME_TRAVEL_PRIVATE_KEY, and the faucet wallet FAUCET_PRIVATE_KEY. Both fall back to
+ * anvil's public key 0 on the local chain. Null outside local and sandbox.
+ */
+export function sandboxChainFromConfig(
+  config: CertaConfig,
+  env: Record<string, string | undefined> = process.env,
+): SandboxChain | null {
+  if (config.env !== "local" && config.env !== "sandbox") return null;
+  const c = config.contracts;
+  const settlement = c.Settlement as Address | undefined;
+  const lockManager = c.LockManager as Address | undefined;
+  const keyOf = (name: string) =>
+    (env[name] || (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
+  const timeKey = keyOf("SANDBOX_TIME_TRAVEL_PRIVATE_KEY");
+  const faucetKey = keyOf("FAUCET_PRIVATE_KEY");
+  if (!settlement || !lockManager || !faucetKey) return null;
+  const client = publicClient(config.chain.rpcUrl);
+  const chain = defineChain({
+    id: config.chain.id,
+    name: config.chain.name,
+    nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
+    rpcUrls: { default: { http: [config.chain.rpcUrl] } },
+  });
+  const signer = (key: Hex): TxSigner => ({
+    client,
+    account: privateKeyToAccount(key),
+    chain,
+    rpcUrl: config.chain.rpcUrl,
+    minMaxFeePerGas: BigInt(config.chain.minMaxFeePerGasWei),
+  });
+  const faucet = signer(faucetKey);
+  const token = (t: "USDC" | "EURC") => config.tokens[t].address as Address;
+  const balance = (t: "USDC" | "EURC") =>
+    client.readContract({
+      address: token(t),
+      abi: SANDBOX_ABI,
+      functionName: "balanceOf",
+      args: [faucet.account.address],
+    });
+  return {
+    async time() {
+      return (await client.getBlock({ blockTag: "latest" })).timestamp;
+    },
+    async graceFor(createdAt) {
+      return client.readContract({
+        address: settlement,
+        abi: SANDBOX_ABI,
+        functionName: "graceFor",
+        args: [createdAt],
+      });
+    },
+    advanceMaturity:
+      config.deployment === "sandbox" && timeKey
+        ? (onchainId, maturity) =>
+            sendRaw(
+              signer(timeKey),
+              lockManager,
+              encodeFunctionData({
+                abi: SANDBOX_ABI,
+                functionName: "advanceMaturity",
+                args: [onchainId, maturity],
+              }),
+            )
+        : null,
+    async faucetBalances() {
+      const [usdc, eurc] = await Promise.all([balance("USDC"), balance("EURC")]);
+      return { usdc, eurc };
+    },
+    faucetSend(t, to, amount) {
+      return sendRaw(
+        faucet,
+        token(t),
+        encodeFunctionData({ abi: SANDBOX_ABI, functionName: "transfer", args: [to, amount] }),
+      );
     },
   };
 }

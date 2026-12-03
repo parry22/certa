@@ -14,7 +14,7 @@ import {
   type StoredQuote,
 } from "@certa/quoting";
 import type { PAIRS } from "@certa/types";
-import { quoteData, type Db, type Principal, type QuoteStatus } from "@certa/platform";
+import { quoteData, quoteExpiry, type Db, type Principal, type QuoteStatus } from "@certa/platform";
 import { ApiError, notFound, type ErrorCode } from "./errors.js";
 import type { V1Router } from "./router.js";
 
@@ -69,8 +69,12 @@ export async function quoteStatus(db: Db, q: { id: string; expiry: Date }, now: 
   const lock = await db.apiLock.findUnique({ where: { quoteId: q.id }, select: { status: true } });
   // An accepted quote that never reached the chain is expired, as its quote.expired event says.
   if (lock && lock.status !== "expired") return "used" as const;
-  return q.expiry <= now ? ("expired" as const) : ("open" as const);
+  // The sandbox can expire a quote early (POST /v1/sandbox/quotes/{id}/expire).
+  return (await quoteExpiry(db, q)) <= now ? ("expired" as const) : ("open" as const);
 }
+
+/** Customer tokens act for one customer only: anything else reads as not found. */
+export const ownCustomer = (p: Principal) => (p.customerId ? { customerId: p.customerId } : {});
 
 export const quoteView = (
   q: StoredQuote & { createdAt?: Date },
@@ -80,6 +84,7 @@ export const quoteView = (
 
 /** The customer, in this organisation and mode, or 404. */
 export async function customerOf(db: Db, p: Principal, id: string) {
+  if (p.customerId && p.customerId !== id) throw notFound("customer");
   const c = await db.customer.findFirst({
     where: { id, organisationId: p.organisationId, mode: p.mode },
   });
@@ -92,7 +97,7 @@ const callerOf = (p: Principal) => `${p.actor.kind}:${p.actor.id}`;
 export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
   r.op<QuoteBody>(
     "createQuote",
-    { kind: "principal", scope: "quote" },
+    { kind: "principal", scope: "quote", customerToken: true },
     async (c) => {
       if (!d) throw unavailable();
       const p = c.principal;
@@ -171,23 +176,32 @@ export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
     { transaction: false },
   );
 
-  r.op<unknown, { id: string }>("getQuote", { kind: "principal", scope: "read" }, async (c) => {
-    const p = c.principal;
-    const row = await c.db.quote.findFirst({
-      where: { id: c.params.id, organisationId: p.organisationId, mode: p.mode },
-    });
-    if (!row) throw notFound("quote");
-    const stored = (await new PrismaQuoteStore(c.db).get(row.id))!;
-    const signer = d?.engine.signer.address ?? "0x0000000000000000000000000000000000000000";
-    return {
-      status: 200,
-      body: quoteView(
-        { ...stored, createdAt: row.createdAt },
-        await quoteStatus(c.db, stored, c.now),
-        signer,
-      ),
-    };
-  });
+  r.op<unknown, { id: string }>(
+    "getQuote",
+    { kind: "principal", scope: "read", customerToken: true },
+    async (c) => {
+      const p = c.principal;
+      const row = await c.db.quote.findFirst({
+        where: {
+          id: c.params.id,
+          organisationId: p.organisationId,
+          mode: p.mode,
+          ...ownCustomer(p),
+        },
+      });
+      if (!row) throw notFound("quote");
+      const stored = (await new PrismaQuoteStore(c.db).get(row.id))!;
+      const signer = d?.engine.signer.address ?? "0x0000000000000000000000000000000000000000";
+      return {
+        status: 200,
+        body: quoteView(
+          { ...stored, createdAt: row.createdAt },
+          await quoteStatus(c.db, stored, c.now),
+          signer,
+        ),
+      };
+    },
+  );
 
   r.op<
     unknown,
@@ -198,7 +212,7 @@ export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
       usdcNotional: string;
       tenorSeconds: string;
     }
-  >("getRates", { kind: "principal", scope: "read" }, async (c) => {
+  >("getRates", { kind: "principal", scope: "read", customerToken: true }, async (c) => {
     if (!d) throw unavailable();
     const org = await c.db.organisation.findUniqueOrThrow({
       where: { id: c.principal.organisationId },

@@ -31,8 +31,19 @@ contracts/cache/
 contracts/broadcast/*/31337/
 contracts/broadcast/**/dry-run/
 contracts/deployments/31337.json
+contracts/deployments/31337-sandbox.json
 packages/db/src/generated/
 next-env.d.ts
 
 # design-taste-frontend working files (direction sheet, inspector screenshots)
 .taste-skill/
+
+# Python SDK local caches
+sdks/python/.pytest_cache/
+sdks/python/.ruff_cache/
+sdks/python/.venv/
+**/__pycache__/
+
+# Playwright output
+test-results/
+playwright-report/

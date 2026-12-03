@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import { Certa, CertaError } from "./index.js";
+
+type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
+
+/** A fetch that answers from a script and records what it was sent. */
+function fakeFetch(answers: Array<Response | Error>) {
+  const calls: Call[] = [];
+  const f = (async (url: string, init: RequestInit) => {
+    calls.push({
+      url,
+      method: init.method!,
+      headers: init.headers as Record<string, string>,
+      ...(init.body ? { body: String(init.body) } : {}),
+    });
+    const a = answers.shift();
+    if (!a) throw new Error("no more answers");
+    if (a instanceof Error) throw a;
+    return a;
+  }) as unknown as typeof fetch;
+  return { f, calls };
+}
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...headers },
+  });
+
+const apiError = (status: number, code: string) =>
+  json(status, { code, message: `${code}!`, field: null, docsUrl: "d", requestId: "req_1" });
+
+describe("Certa client", () => {
+  it("sends the key, a JSON body and an Idempotency-Key on POST", async () => {
+    const { f, calls } = fakeFetch([json(201, { id: "q1" })]);
+    const certa = new Certa({ apiKey: "sk_test_x", baseUrl: "http://api.test/", fetch: f });
+    const q = await certa.quotes.create({
+      pair: "USDC/EURC",
+      side: "sell_base",
+      usdcNotional: "10000000",
+      tenorSeconds: 3600,
+      customerId: "c1",
+    });
+    expect(q.id).toBe("q1");
+    expect(calls[0]!.url).toBe("http://api.test/v1/quotes");
+    expect(calls[0]!.headers.authorization).toBe("Bearer sk_test_x");
+    expect(calls[0]!.headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(JSON.parse(calls[0]!.body!)).toMatchObject({ usdcNotional: "10000000" });
+  });
+
+  it("retries 5xx and network failures with the same Idempotency-Key", async () => {
+    const { f, calls } = fakeFetch([
+      new TypeError("fetch failed"),
+      apiError(503, "UNAVAILABLE"),
+      json(201, { id: "l1" }),
+    ]);
+    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    expect((await certa.locks.create({ quoteId: "q1" })).id).toBe("l1");
+    expect(calls).toHaveLength(3);
+    expect(new Set(calls.map((c) => c.headers["idempotency-key"])).size).toBe(1);
+  });
+
+  it("waits as long as Retry-After says on 429", async () => {
+    const { f, calls } = fakeFetch([
+      apiError(429, "RATE_LIMITED"),
+      json(200, { data: [], hasMore: false, nextCursor: null }),
+    ]);
+    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const t = Date.now();
+    // Retry-After is in seconds; the fake answer has none, so the backoff (0.25–0.5 s) applies.
+    await certa.customers.list();
+    expect(calls).toHaveLength(2);
+    expect(Date.now() - t).toBeGreaterThanOrEqual(200);
+  });
+
+  it("throws at once when Retry-After is longer than a minute (the faucet's once a day)", async () => {
+    const { f, calls } = fakeFetch([
+      json(
+        429,
+        { code: "RATE_LIMITED", message: "once a day", field: null, docsUrl: "d", requestId: "r" },
+        { "retry-after": "86000" },
+      ),
+    ]);
+    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const t = Date.now();
+    await expect(certa.sandbox.faucet({ customerId: "c1" })).rejects.toMatchObject({
+      status: 429,
+      code: "RATE_LIMITED",
+    });
+    expect(calls).toHaveLength(1);
+    expect(Date.now() - t).toBeLessThan(1_000);
+  });
+
+  it("does not retry a refusal, and throws it as a CertaError", async () => {
+    const { f, calls } = fakeFetch([apiError(422, "QUOTE_EXPIRED")]);
+    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const err = await certa.locks.create({ quoteId: "q1" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CertaError);
+    expect(err).toMatchObject({ status: 422, code: "QUOTE_EXPIRED", requestId: "req_1" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("gives up after maxRetries", async () => {
+    const { f, calls } = fakeFetch([apiError(500, "INTERNAL"), apiError(500, "INTERNAL")]);
+    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f, maxRetries: 1 });
+    await expect(certa.quotes.get("q")).rejects.toMatchObject({ status: 500, code: "INTERNAL" });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("walks every page", async () => {
+    const { f, calls } = fakeFetch([
+      json(200, { data: [{ id: "a" }, { id: "b" }], hasMore: true, nextCursor: "b" }),
+      json(200, { data: [{ id: "c" }], hasMore: false, nextCursor: null }),
+    ]);
+    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const ids: string[] = [];
+    for await (const c of certa.paginate((p) => certa.customers.list({ ...p, limit: 2 }))) {
+      ids.push(c.id);
+    }
+    expect(ids).toEqual(["a", "b", "c"]);
+    const second = new URL(calls[1]!.url).searchParams;
+    expect([second.get("limit"), second.get("startingAfter")]).toEqual(["2", "b"]);
+  });
+
+  it("waits for an event without a webhook endpoint", async () => {
+    const event = (id: string, lockId: string) => ({
+      id,
+      type: "lock.settled",
+      mode: "test",
+      createdAt: "2026-12-03T00:00:00Z",
+      data: { id: lockId },
+    });
+    const { f, calls } = fakeFetch([
+      json(200, { data: [event("e1", "other")], hasMore: false, nextCursor: null }),
+      json(200, {
+        data: [event("e2", "mine"), event("e1", "other")],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    ]);
+    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const e = await certa.events.waitFor(
+      "lock.settled",
+      (ev) => (ev.data as { id: string }).id === "mine",
+      { intervalMs: 1 },
+    );
+    expect(e.id).toBe("e2");
+    expect(calls[0]!.url).toContain("type=lock.settled");
+  });
+});

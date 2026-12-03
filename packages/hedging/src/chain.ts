@@ -29,6 +29,8 @@ export const LOCK_MANAGER_EVENTS = parseAbi([
   "event LockCreated(uint256 indexed lockId, address indexed customer, bytes32 indexed pairId, Lock lock, uint256 fee, uint256 partnerMarkup, uint256 quoteNonce)",
   "event LockCancelled(uint256 indexed lockId, uint256 cost, uint256 refunded)",
   "event LockClosed(uint256 indexed lockId, uint8 status)",
+  // SandboxLockManager only (developer sandbox time travel; never emitted by LockManager).
+  "event MaturityAdvanced(uint256 indexed lockId, uint64 fromMaturity, uint64 toMaturity)",
   "event KybSet(address indexed account, bool approved)",
   "event PairSet(bytes32 indexed pairId, address base, address quote, bool enabled)",
   "struct Params { uint64 minTenor; uint64 maxTenor; uint16 minDepositBps; uint16 maxDepositBps; uint16 reserveBps; uint16 maxFeeBps; uint16 maxQuoteDeviationBps; uint16 maxMarkupBps; }",

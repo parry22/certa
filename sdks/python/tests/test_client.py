@@ -1,0 +1,133 @@
+import json
+
+import httpx
+import pytest
+
+from certa import Certa, CertaError
+
+
+def make(answers, calls):
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+    return Certa(
+        "sk_test_x",
+        base_url="http://api.test/",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+
+def err(status, code, headers=None):
+    body = {
+        "code": code,
+        "message": f"{code}!",
+        "field": None,
+        "docsUrl": "d",
+        "requestId": "req_1",
+    }
+    return httpx.Response(status, json=body, headers=headers or {})
+
+
+def test_post_sends_key_body_and_idempotency_key():
+    calls = []
+    certa = make([httpx.Response(201, json={"id": "q1"})], calls)
+    q = certa.quotes.create(
+        pair="USDC/EURC",
+        side="sell_base",
+        usdcNotional="10000000",
+        tenorSeconds=3600,
+        customerId="c",
+    )
+    assert q["id"] == "q1"
+    r = calls[0]
+    assert str(r.url) == "http://api.test/v1/quotes"
+    assert r.headers["authorization"] == "Bearer sk_test_x"
+    assert len(r.headers["idempotency-key"]) == 36
+    assert json.loads(r.content)["usdcNotional"] == "10000000"
+
+
+def test_retries_network_and_5xx_with_one_idempotency_key(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    calls = []
+    certa = make(
+        [
+            httpx.ConnectError("down"),
+            err(503, "UNAVAILABLE"),
+            httpx.Response(201, json={"id": "l1"}),
+        ],
+        calls,
+    )
+    assert certa.locks.create("q1")["id"] == "l1"
+    assert len(calls) == 3
+    assert len({c.headers["idempotency-key"] for c in calls}) == 1
+
+
+def test_honours_retry_after(monkeypatch):
+    slept = []
+    monkeypatch.setattr("time.sleep", slept.append)
+    calls = []
+    page = {"data": [], "hasMore": False, "nextCursor": None}
+    certa = make(
+        [err(429, "RATE_LIMITED", {"retry-after": "3"}), httpx.Response(200, json=page)], calls
+    )
+    certa.customers.list()
+    assert slept == [3.0]
+
+
+def test_long_retry_after_is_raised_not_slept(monkeypatch):
+    slept = []
+    monkeypatch.setattr("time.sleep", slept.append)
+    calls = []
+    certa = make([err(429, "RATE_LIMITED", {"retry-after": "86000"})], calls)
+    with pytest.raises(CertaError) as e:
+        certa.sandbox.faucet("c1")
+    assert e.value.code == "RATE_LIMITED"
+    assert slept == [] and len(calls) == 1
+
+
+def test_refusals_are_raised_not_retried():
+    calls = []
+    certa = make([err(422, "QUOTE_EXPIRED")], calls)
+    with pytest.raises(CertaError) as e:
+        certa.locks.create("q1")
+    assert (e.value.status, e.value.code, e.value.request_id) == (422, "QUOTE_EXPIRED", "req_1")
+    assert len(calls) == 1
+
+
+def test_paginate_walks_every_page():
+    calls = []
+    certa = make(
+        [
+            httpx.Response(
+                200, json={"data": [{"id": "a"}, {"id": "b"}], "hasMore": True, "nextCursor": "b"}
+            ),
+            httpx.Response(200, json={"data": [{"id": "c"}], "hasMore": False, "nextCursor": None}),
+        ],
+        calls,
+    )
+    assert [c["id"] for c in certa.paginate(certa.customers.list, limit=2)] == ["a", "b", "c"]
+    assert calls[1].url.params["startingAfter"] == "b"
+
+
+def test_wait_for_event(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    calls = []
+    ev = lambda i, lock: {"id": i, "type": "lock.settled", "data": {"id": lock}}
+    certa = make(
+        [
+            httpx.Response(
+                200, json={"data": [ev("e1", "other")], "hasMore": False, "nextCursor": None}
+            ),
+            httpx.Response(
+                200, json={"data": [ev("e2", "mine")], "hasMore": False, "nextCursor": None}
+            ),
+        ],
+        calls,
+    )
+    e = certa.events.wait_for("lock.settled", lambda e: e["data"]["id"] == "mine")
+    assert e["id"] == "e2"
+    assert calls[0].url.params["type"] == "lock.settled"

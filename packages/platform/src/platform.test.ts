@@ -17,6 +17,7 @@ import {
   keyMode,
   modeOf,
   newApiKey,
+  newCustomerToken,
   randomToken,
   requestHash,
   requireScope,
@@ -207,6 +208,49 @@ describe.skipIf(!url)("with Postgres", { timeout: 30_000 }, () => {
       await tx.apiKey.update({ where: { id: row.id }, data: { revokedAt: T0 } });
       await expect(auth.apiKey(k.secret)).rejects.toBeInstanceOf(AuthError);
       await expect(auth.apiKey("sk_test_" + "x".repeat(40))).rejects.toThrow(/not valid/);
+    });
+  });
+
+  it("authenticates a customer token for its customer and origin only, until it expires", async () => {
+    await inTx(async (tx) => {
+      const o = await org(tx);
+      const t = newCustomerToken("test");
+      expect(t.secret).toMatch(/^ct_test_[A-Za-z0-9]{40}$/);
+      const customerId = "6f1d4c62-31f6-4d55-9f50-2a1f3b9a1c01";
+      await tx.customerToken.create({
+        data: {
+          organisationId: o.id,
+          mode: "test",
+          customerId,
+          hash: t.hash,
+          origin: "https://app.example.com",
+          createdBy: "6f1d4c62-31f6-4d55-9f50-2a1f3b9a1c02",
+          expiresAt: new Date(T0.getTime() + 900_000),
+        },
+      });
+      const auth = new Auth({ db: tx, env: "sandbox", now: () => T0 });
+      const p = await auth.customerToken(t.secret, "https://app.example.com");
+      expect(p).toMatchObject({ organisationId: o.id, mode: "test", customerId });
+      expect([...p.scopes].sort()).toEqual(["lock", "quote", "read"]);
+      expect(p.actor.kind).toBe("customer_token");
+
+      await expect(auth.customerToken(t.secret, "https://evil.example")).rejects.toThrow(/origin/);
+      await expect(auth.customerToken(t.secret, undefined)).rejects.toThrow(/origin/);
+      const later = new Auth({
+        db: tx,
+        env: "sandbox",
+        now: () => new Date(T0.getTime() + 900_000),
+      });
+      await expect(later.customerToken(t.secret, "https://app.example.com")).rejects.toThrow(
+        /expired/,
+      );
+      const prod = new Auth({ db: tx, env: "production", now: () => T0 });
+      await expect(prod.customerToken(t.secret, "https://app.example.com")).rejects.toThrow(
+        /ct_live_/,
+      );
+      await expect(
+        auth.customerToken("ct_test_" + "x".repeat(40), "https://app.example.com"),
+      ).rejects.toBeInstanceOf(AuthError);
     });
   });
 

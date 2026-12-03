@@ -31,6 +31,8 @@ tags:
   - name: Rates and limits
   - name: Webhooks and events
   - name: Account
+  - name: Sandbox
+    description: Tools for testing on Arc testnet. They answer `NOT_AVAILABLE_IN_MODE` anywhere else.
 paths:
   /v1/quotes:
     post:
@@ -797,6 +799,215 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/customer-tokens:
+    post:
+      tags: [Customers]
+      operationId: createCustomerToken
+      summary: Make a token for the Lock button in a customer's browser
+      description: |
+        Call from your server. The token (`ct_test_…`) is sent by the Lock button widget instead
+        of an API key: it can only quote, lock and read for this one customer, only from
+        `origin`, and expires after `ttlSeconds` (default 15 minutes). Never put an `sk_` key in
+        a browser. Needs the `lock` scope.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomerTokenRequest" }
+      responses:
+        "201":
+          description: The token. Shown once; an idempotent replay leaves it out.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomerToken" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sandbox/signup:
+    post:
+      tags: [Sandbox]
+      operationId: sandboxSignup
+      summary: Get a sandbox API key, no sign-in
+      description: |
+        Sandbox only. Makes an organisation in test mode and an `sk_test_` key with every scope,
+        and returns the key once. No business checks: the sandbox runs on Arc testnet with test
+        tokens. At most 5 sign-ups an hour from one address.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                organisationName: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "201":
+          description: The new organisation and its key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxAccount" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/sandbox/faucet:
+    post:
+      tags: [Sandbox]
+      operationId: sandboxFaucet
+      summary: Send test USDC and EURC to a wallet
+      description: |
+        Sandbox only. Sends 25 test USDC and 25 test EURC on Arc testnet to one of your
+        customers' wallets (their Certa-held sandbox wallet by default), once per organisation
+        every 24 hours. The tokens have no value.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [customerId]
+              properties:
+                customerId: { $ref: "#/components/schemas/Uuid" }
+                wallet:
+                  description: One of the customer's wallets. Default the Certa-held sandbox wallet.
+                  $ref: "#/components/schemas/Address"
+      responses:
+        "201":
+          description: What was sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FaucetGrant" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sandbox/locks/{id}/advance:
+    post:
+      tags: [Sandbox]
+      operationId: advanceLock
+      summary: Time travel a lock to maturity or past its grace
+      description: |
+        Sandbox only. Moves the lock's maturity to now (`to: maturity`), so it can be settled
+        at once, or to before its default grace (`to: grace_end`), so Certa defaults it within
+        a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
+        own contracts move the lock's maturity instead.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [to]
+              properties:
+                to: { type: string, enum: [maturity, grace_end] }
+      responses:
+        "200":
+          description: The lock with its new maturity, and the transaction Certa sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockWithTransactions" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sandbox/scenarios:
+    post:
+      tags: [Sandbox]
+      operationId: createScenario
+      summary: Move the market for your sandbox locks
+      description: |
+        Sandbox only. `rate_move` moves the market by `bps` (EURC per USDC, up or down) for your
+        organisation's open locks for `durationSeconds`: their cancellation price and the
+        `deposit.low` alarm follow it. New quotes keep the real rate, as LockManager refuses a
+        rate far from its oracle. For a default, use time travel with `to: grace_end`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [type, bps]
+              properties:
+                type: { type: string, enum: [rate_move] }
+                bps:
+                  type: integer
+                  minimum: -2000
+                  maximum: 2000
+                  not: { const: 0 }
+                durationSeconds: { type: integer, minimum: 60, maximum: 3600, default: 3600 }
+      responses:
+        "201":
+          description: The scenario, in force until `expiresAt`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Scenario" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sandbox/quotes/{id}/expire:
+    post:
+      tags: [Sandbox]
+      operationId: expireQuote
+      summary: Expire a quote now
+      description: Sandbox only. The quote can no longer be locked, as if its 30 seconds had passed.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The quote, now expired.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quote" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
   securitySchemes:
     apiKey:
@@ -956,8 +1167,59 @@ components:
             - PARTNER_NOT_ACTIVE
             - WALLET_SCREENING_FAILED
             - TRANSACTION_FAILED
+            - FAUCET_EMPTY
             - UNAVAILABLE
             - INTERNAL
+          x-enumDescriptions:
+            INVALID_REQUEST: "The request does not match the spec: a missing or malformed field (named in `field`), or a combination the API does not accept. Fix the request; retrying it unchanged fails again."
+            UNAUTHORIZED: "No API key, or the key is unknown, revoked or expired. Send `Authorization: Bearer sk_test_…`."
+            FORBIDDEN: "The key or token is valid but may not do this: a missing scope, a customer token used on a server-only route or from another origin, or another organisation's resource."
+            NOT_FOUND: "No such resource for this organisation and mode. Test and live objects are separate."
+            CONFLICT: "The resource already exists, for example a customer with the same external id."
+            IDEMPOTENCY_KEY_REUSED: "This `Idempotency-Key` was used before with a different request body. Use a new key for a new request."
+            IDEMPOTENCY_KEY_IN_USE: "A request with this `Idempotency-Key` is still running. Wait, then retry with the same key to get its result."
+            RATE_LIMITED: "Too many requests. Wait for the number of seconds in `Retry-After`, then retry; the SDKs do this for you."
+            TENOR_OUT_OF_RANGE: "The tenor or maturity is outside the range Certa quotes. The message gives the allowed range."
+            STALE_PRICE: "The price feeds have not updated recently enough to quote safely. Retry in a few seconds."
+            FEEDS_DISAGREE: "The price feeds disagree by more than Certa allows, so it will not quote. Retry shortly."
+            LIMIT_EXCEEDED: "The lock would take the customer or your organisation over a limit. `detail.limit` says which limit; `GET /v1/limits` shows how much room is left."
+            INSUFFICIENT_LIQUIDITY: "The pool cannot take this lock right now. Try a smaller amount or a shorter tenor, or retry later."
+            KYB_REQUIRED: "The customer has not passed KYB. Start it with `POST /v1/customers/{id}/kyb` and wait for the `customer.kyb_updated` event with status `approved`."
+            QUOTE_EXPIRED: "The quote is past its `expiresAt` (quotes are firm for 30 seconds). Get a new quote."
+            QUOTE_USED: "A lock was already created from this quote. Each quote locks once."
+            WRONG_STATE: "The lock is not in a state that allows this, for example cancelling a lock that has settled or reached maturity."
+            NOT_AVAILABLE_IN_MODE: "This works only in another mode, for example sandbox tools or managed execution with a live key."
+            PARTNER_NOT_ACTIVE: "Your organisation cannot quote or lock in live mode yet."
+            WALLET_SCREENING_FAILED: "Wallet screening refused one of the customer's wallets. Contact support with the `requestId`."
+            TRANSACTION_FAILED: "An on-chain transaction Certa sent for you failed. `detail` has the reason; the lock is unchanged."
+            FAUCET_EMPTY: "The sandbox faucet is out of test funds. Try again later; we top it up by hand."
+            UNAVAILABLE: "A dependency is down or not configured. Retry with backoff."
+            INTERNAL: "Something went wrong on Certa's side. It has been logged; contact support with the `requestId`."
+          x-http-status:
+            INVALID_REQUEST: 400
+            UNAUTHORIZED: 401
+            FORBIDDEN: 403
+            NOT_FOUND: 404
+            CONFLICT: 409
+            IDEMPOTENCY_KEY_REUSED: 422
+            IDEMPOTENCY_KEY_IN_USE: 409
+            RATE_LIMITED: 429
+            TENOR_OUT_OF_RANGE: 400
+            STALE_PRICE: 503
+            FEEDS_DISAGREE: 503
+            LIMIT_EXCEEDED: 422
+            INSUFFICIENT_LIQUIDITY: 503
+            KYB_REQUIRED: 422
+            QUOTE_EXPIRED: 422
+            QUOTE_USED: 409
+            WRONG_STATE: 409
+            NOT_AVAILABLE_IN_MODE: 422
+            PARTNER_NOT_ACTIVE: 422
+            WALLET_SCREENING_FAILED: 422
+            TRANSACTION_FAILED: 422
+            FAUCET_EMPTY: 503
+            UNAVAILABLE: 503
+            INTERNAL: 500
         message: { type: string }
         field: { type: [string, "null"] }
         docsUrl: { type: string }
@@ -1197,7 +1459,7 @@ components:
     CustomerRequest:
       type: object
       additionalProperties: false
-      required: [name, country, wallets]
+      required: [name, country]
       properties:
         externalId:
           description: Your own reference, unique within your organisation.
@@ -1209,10 +1471,11 @@ components:
           type: string
           pattern: "^[A-Z]{2}$"
         wallets:
+          description: The customer's own wallets. At least one, unless `managedWallet` is true.
           type: array
-          minItems: 1
           maxItems: 10
           uniqueItems: true
+          default: []
           items: { $ref: "#/components/schemas/Address" }
         managedWallet:
           description: "Sandbox only. Certa creates a testnet wallet for the customer, for `execution: managed`."
@@ -1315,6 +1578,7 @@ components:
         data:
           description: The object the event is about (a Quote, Lock or Customer) as it was then.
           type: object
+          additionalProperties: true
     WebhookRequest:
       type: object
       additionalProperties: false
@@ -1407,3 +1671,56 @@ components:
         createdAt: { $ref: "#/components/schemas/Timestamp" }
         lastUsedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
         revokedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+    CustomerTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [customerId, origin]
+      properties:
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        origin:
+          description: The web origin the widget runs on, e.g. `https://app.example.com` (scheme, host and port; no path).
+          type: string
+          pattern: "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$"
+          maxLength: 255
+        ttlSeconds: { type: integer, minimum: 60, maximum: 3600, default: 900 }
+    CustomerToken:
+      type: object
+      additionalProperties: false
+      required: [customerId, origin, expiresAt]
+      properties:
+        token:
+          description: Only in the first response; an idempotent replay leaves it out.
+          type: string
+          pattern: "^ct_(test|live)_[A-Za-z0-9]{32,}$"
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        origin: { type: string }
+        expiresAt: { $ref: "#/components/schemas/Timestamp" }
+    SandboxAccount:
+      type: object
+      additionalProperties: false
+      required: [organisationId, apiKey]
+      properties:
+        organisationId: { $ref: "#/components/schemas/Uuid" }
+        apiKey: { $ref: "#/components/schemas/ApiKeyWithSecret" }
+    FaucetGrant:
+      type: object
+      additionalProperties: false
+      required: [wallet, usdc, eurc, submitted, nextAvailableAt]
+      properties:
+        wallet: { $ref: "#/components/schemas/Address" }
+        usdc: { $ref: "#/components/schemas/Amount" }
+        eurc: { $ref: "#/components/schemas/Amount" }
+        submitted:
+          type: array
+          items: { $ref: "#/components/schemas/TxHash" }
+        nextAvailableAt: { $ref: "#/components/schemas/Timestamp" }
+    Scenario:
+      type: object
+      additionalProperties: false
+      required: [id, type, bps, expiresAt, createdAt]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        type: { type: string, enum: [rate_move] }
+        bps: { type: integer }
+        expiresAt: { $ref: "#/components/schemas/Timestamp" }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }

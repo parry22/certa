@@ -41,8 +41,16 @@ const selectors = (abi: Abi, type: "event" | "function") =>
       ),
   );
 
+/** Events only the sandbox deployment's SandboxLockManager emits. */
+const SANDBOX_ONLY_EVENTS = new Set(["MaturityAdvanced"]);
+const PRODUCTION_LOCK_MANAGER_EVENTS = LOCK_MANAGER_EVENTS.filter(
+  (i) => !(i.type === "event" && SANDBOX_ONLY_EVENTS.has(i.name)),
+) as Abi;
+
 const CASES: Array<[string, Abi, "event" | "function"]> = [
-  ["LockManager", LOCK_MANAGER_EVENTS, "event"],
+  ["LockManager", PRODUCTION_LOCK_MANAGER_EVENTS, "event"],
+  // SandboxLockManager inherits LockManager, so it declares every event the indexer reads.
+  ["SandboxLockManager", LOCK_MANAGER_EVENTS, "event"],
   ["LockManager", LOCK_MANAGER_ABI, "function"],
   ["Settlement", SETTLEMENT_EVENTS, "event"],
   ["RiskManager", RISK_MANAGER_EVENTS, "event"],

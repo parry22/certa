@@ -37,6 +37,8 @@ export type LockQuoteRow = {
 export type LockMirrorRow = {
   chainId: number;
   onchainId: Dec;
+  /** The chain's maturity: the quote's, unless the sandbox moved it (time travel). */
+  maturity: Date;
   openedAt: Date;
   closedAt: Date | null;
   createTx: string;
@@ -62,7 +64,7 @@ export function lockData(a: ApiLockRow, q: LockQuoteRow, m: LockMirrorRow | null
     fee: q.fee.toFixed(),
     partnerMarkup: q.partnerMarkup.toFixed(),
     deposit: q.deposit.toFixed(),
-    maturity: q.maturity.toISOString(),
+    maturity: (m?.maturity ?? q.maturity).toISOString(),
     createdAt: a.createdAt.toISOString(),
     openedAt: m?.openedAt.toISOString() ?? null,
     closedAt: m?.closedAt?.toISOString() ?? null,
@@ -79,7 +81,9 @@ export type LockChange =
   /** LockCreated: the mirror row and the quote nonce it carried. */
   | { kind: "created"; mirrorId: string; quoteNonce: bigint }
   /** LockCancelled or LockClosed. */
-  | { kind: "closed"; mirrorId: string; status: "settled" | "cancelled" | "defaulted" };
+  | { kind: "closed"; mirrorId: string; status: "settled" | "cancelled" | "defaulted" }
+  /** MaturityAdvanced (sandbox time travel): the mirror row already has the new maturity. */
+  | { kind: "maturity"; mirrorId: string };
 
 const EVENT_OF: Record<"settled" | "cancelled" | "defaulted", EventType> = {
   settled: "lock.settled",
@@ -135,6 +139,12 @@ export async function linkLockChange(
     return a.id;
   }
   const existing = await tx.apiLock.findUnique({ where: { lockId: m.id } });
+  if (change.kind === "maturity") {
+    // No webhook: the keeper's settlement or default that follows sends one.
+    if (!existing) return null;
+    await tx.apiLock.update({ where: { id: existing.id }, data: { maturity: m.maturity } });
+    return existing.id;
+  }
   // cancelLock emits both LockClosed and LockCancelled: one status change, one webhook.
   if (!existing || existing.status === change.status) return null;
   const a = await tx.apiLock.update({

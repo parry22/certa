@@ -127,16 +127,7 @@ abstract contract Base is Test {
         oracle = new OracleAdapter(admin);
         escrow = new CollateralEscrow(IERC20(address(usdc)), admin);
         feeRouter = new FeeRouter(IERC20(address(usdc)), address(pool), treasury, admin, 5000);
-        lm = new LockManager(
-            admin,
-            IERC20(address(usdc)),
-            ICollateralEscrow(address(escrow)),
-            ICertaPool(address(pool)),
-            IRiskManager(address(risk)),
-            IOracleAdapter(address(oracle)),
-            IFeeRouter(address(feeRouter)),
-            params
-        );
+        lm = _newLockManager(params);
         settlement = new Settlement(
             admin,
             ILockManager(address(lm)),
@@ -174,6 +165,24 @@ abstract contract Base is Test {
             15
         );
         vm.stopPrank();
+    }
+
+    /// @dev Overridden by the sandbox tests to deploy SandboxLockManager instead.
+    function _newLockManager(LockManager.Params memory params)
+        internal
+        virtual
+        returns (LockManager)
+    {
+        return new LockManager(
+            admin,
+            IERC20(address(usdc)),
+            ICollateralEscrow(address(escrow)),
+            ICertaPool(address(pool)),
+            IRiskManager(address(risk)),
+            IOracleAdapter(address(oracle)),
+            IFeeRouter(address(feeRouter)),
+            params
+        );
     }
 
     function _mintAndApprove(address who, address spender, uint256 usdcAmt, uint256 eurcAmt)

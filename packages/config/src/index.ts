@@ -22,6 +22,14 @@ export const ADAPTERS = [
 export type AdapterName = (typeof ADAPTERS)[number];
 export type AdapterMode = "mock" | "real";
 
+/**
+ * Which set of contracts to use on the chain: the main deployment, or the developer
+ * sandbox's own (SandboxLockManager with time travel; Phase 5, decision X7). Set by
+ * CERTA_DEPLOYMENT; never "sandbox" in production.
+ */
+export const DEPLOYMENTS = ["main", "sandbox"] as const;
+export type Deployment = (typeof DEPLOYMENTS)[number];
+
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "Expected a 0x-prefixed 20-byte address");
 const minor = z.string().regex(/^\d+$/, "Expected an integer amount in minor units");
 
@@ -31,6 +39,7 @@ export const decimalString = z.string().regex(/^\d+(\.\d{1,18})?$/, "a non-negat
 
 const configSchema = z.object({
   env: z.enum(ENVIRONMENTS),
+  deployment: z.enum(DEPLOYMENTS),
   productName: z.string().min(1),
   chain: z.object({
     id: z.number().int().positive(),
@@ -235,7 +244,10 @@ const DEFAULTS = {
   >,
 };
 
-type Profile = Omit<CertaConfig, "env" | "contracts" | "databaseUrl" | "redisUrl" | "tokens"> & {
+type Profile = Omit<
+  CertaConfig,
+  "env" | "deployment" | "contracts" | "databaseUrl" | "redisUrl" | "tokens"
+> & {
   tokens: { USDC: CertaConfig["tokens"]["USDC"]; EURC: CertaConfig["tokens"]["EURC"] | null };
 };
 
@@ -274,10 +286,19 @@ function nodeBuiltin<T>(id: string): T | undefined {
  * because a fork's addresses change with its state. Resolved from this module (src/ or
  * dist/ of packages/config) to the repo root; undefined without a filesystem.
  */
-export function localDeploymentsFile(): string | undefined {
+export function localDeploymentsFile(deployment: Deployment = "main"): string | undefined {
   const path = nodeBuiltin<typeof import("node:path")>("node:path");
   if (!path || !import.meta.dirname) return undefined;
-  return path.resolve(import.meta.dirname, "../../..", "contracts/deployments/31337.json");
+  return path.resolve(
+    import.meta.dirname,
+    "../../..",
+    `contracts/deployments/${deploymentKey(31337, deployment)}.json`,
+  );
+}
+
+/** The key of a deployment in deployments.json: `5042002`, or `5042002-sandbox`. */
+export function deploymentKey(chainId: number, deployment: Deployment): string {
+  return deployment === "sandbox" ? `${chainId}-sandbox` : String(chainId);
 }
 
 export interface LoadConfigOptions {
@@ -321,6 +342,16 @@ export function loadConfig(env: Env = process.env, opts: LoadConfigOptions = {})
     );
   }
   const profile = PROFILES[name];
+  const deployment = (env.CERTA_DEPLOYMENT ?? "main") as Deployment;
+  if (!DEPLOYMENTS.includes(deployment)) {
+    throw new ConfigError(
+      `CERTA_DEPLOYMENT must be one of ${DEPLOYMENTS.join(", ")}; got "${deployment}"`,
+    );
+  }
+  if (name === "production" && deployment !== "main") {
+    throw new ConfigError("The sandbox deployment (time travel) is never used in production.");
+  }
+  const key = deploymentKey(profile.chain.id, deployment);
 
   const adapters = { ...profile.adapters };
   for (const a of ADAPTERS) {
@@ -333,6 +364,7 @@ export function loadConfig(env: Env = process.env, opts: LoadConfigOptions = {})
   const candidate = {
     ...profile,
     env: name,
+    deployment,
     productName: env.CERTA_PRODUCT_NAME ?? profile.productName,
     chain: { ...profile.chain, rpcUrl: env.CERTA_RPC_URL ?? profile.chain.rpcUrl },
     tokens: {
@@ -342,14 +374,14 @@ export function loadConfig(env: Env = process.env, opts: LoadConfigOptions = {})
     contracts:
       name === "local"
         ? {
-            ...deployments[String(profile.chain.id)],
+            ...deployments[key],
             ...readLocalDeployments(
               opts.localDeploymentsFile === undefined
-                ? localDeploymentsFile()
+                ? localDeploymentsFile(deployment)
                 : opts.localDeploymentsFile,
             ),
           }
-        : (deployments[String(profile.chain.id)] ?? {}),
+        : (deployments[key] ?? {}),
     adapters,
     databaseUrl: env.DATABASE_URL,
     redisUrl: env.REDIS_URL,
@@ -367,6 +399,7 @@ export function loadConfig(env: Env = process.env, opts: LoadConfigOptions = {})
 export function publicConfig(c: CertaConfig) {
   return {
     env: c.env,
+    deployment: c.deployment,
     productName: c.productName,
     chain: { id: c.chain.id, name: c.chain.name, explorerUrl: c.chain.explorerUrl },
     tokens: c.tokens,
@@ -375,6 +408,23 @@ export function publicConfig(c: CertaConfig) {
 }
 
 /** The product name, for code that only needs branding (works in the browser too). */
+/**
+ * Whether quotes may be priced and signed on mock price feeds (decision 2026-12-03). Only
+ * where no real money exists: local runs, and the sandbox deployment in the sandbox
+ * environment on Arc testnet (test tokens). Never staging, production or mainnet.
+ */
+export function mockPricesAllowed(c: Pick<CertaConfig, "env" | "deployment" | "chain">): boolean {
+  if (c.env === "local") return true;
+  return (
+    c.env === "sandbox" &&
+    c.deployment === "sandbox" &&
+    (c.chain.id === ARC_TESTNET_CHAIN_ID || c.chain.id === LOCAL_CHAIN_ID)
+  );
+}
+
+const ARC_TESTNET_CHAIN_ID = 5042002;
+const LOCAL_CHAIN_ID = 31337;
+
 export const DEFAULT_PRODUCT_NAME = DEFAULTS.productName;
 
 /** Product name from CERTA_PRODUCT_NAME, falling back to the default. No other config needed. */

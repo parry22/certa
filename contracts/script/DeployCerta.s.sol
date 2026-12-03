@@ -69,6 +69,7 @@ contract DeployCerta is Script {
         vm.startBroadcast(key);
         d = _deploy(deployer, minTenor);
         _wire(d, deployer, rateE8);
+        _wireExtra(d, deployer);
         vm.stopBroadcast();
 
         _write(d);
@@ -90,14 +91,9 @@ contract DeployCerta is Script {
         d.oracle = new OracleAdapter(admin);
         d.escrow = new CollateralEscrow(usdc, admin);
         d.feeRouter = new FeeRouter(usdc, address(d.pool), admin, admin, 5000);
-        d.lm = new LockManager(
+        d.lm = _newLockManager(
             admin,
-            usdc,
-            ICollateralEscrow(address(d.escrow)),
-            ICertaPool(address(d.pool)),
-            IRiskManager(address(d.risk)),
-            IOracleAdapter(address(d.oracle)),
-            IFeeRouter(address(d.feeRouter)),
+            d,
             LockManager.Params({
                 minTenor: minTenor,
                 maxTenor: 365 days,
@@ -123,6 +119,33 @@ contract DeployCerta is Script {
         // Testnet stand-ins until a real EUR/USD oracle exists on Arc (see docs/decisions.md).
         d.feedPrimary = new PushedPriceFeed(admin, 8, "Testnet stand-in: EURC per USDC (primary)");
         d.feedSecondary = new PushedPriceFeed(admin, 8, "Testnet stand-in: StableFX EURC per USDC");
+    }
+
+    /// @dev The sandbox deployment (DeploySandbox.s.sol) overrides this; this script never
+    ///      deploys anything but the production LockManager.
+    function _newLockManager(address admin, Deployed memory d, LockManager.Params memory p)
+        internal
+        virtual
+        returns (LockManager)
+    {
+        return new LockManager(
+            admin,
+            IERC20(USDC),
+            ICollateralEscrow(address(d.escrow)),
+            ICertaPool(address(d.pool)),
+            IRiskManager(address(d.risk)),
+            IOracleAdapter(address(d.oracle)),
+            IFeeRouter(address(d.feeRouter)),
+            p
+        );
+    }
+
+    /// @dev Roles a derived deployment adds on top of `_wire`.
+    function _wireExtra(Deployed memory d, address ops) internal virtual {}
+
+    /// @dev deployments/<name>.json: the chain id for the main deployment.
+    function _deploymentName() internal view virtual returns (string memory) {
+        return vm.toString(block.chainid);
     }
 
     function _wire(Deployed memory d, address ops, int256 rateE8) internal {
@@ -179,7 +202,7 @@ contract DeployCerta is Script {
         string memory json = vm.serializeAddress(k, "PriceFeedSecondary", address(d.feedSecondary));
 
         string memory path =
-            string.concat(vm.projectRoot(), "/deployments/", vm.toString(block.chainid), ".json");
+            string.concat(vm.projectRoot(), "/deployments/", _deploymentName(), ".json");
         // Keep earlier entries (e.g. Hello) in the same file.
         if (vm.exists(path)) {
             string memory old = vm.readFile(path);

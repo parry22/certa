@@ -4,7 +4,14 @@
 import { getAddress } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import type { WalletScreening } from "@certa/adapters";
-import { audit, customerView, startKyb, type KybChecks, type SecretBox } from "@certa/platform";
+import {
+  audit,
+  customerView,
+  newCustomerToken,
+  startKyb,
+  type KybChecks,
+  type SecretBox,
+} from "@certa/platform";
 import { ApiError } from "./errors.js";
 import { page, pageArgs, type PageQuery } from "./pagination.js";
 import { customerOf } from "./quotes.js";
@@ -21,7 +28,7 @@ type CustomerBody = {
   externalId?: string;
   name: string;
   country: string;
-  wallets: string[];
+  wallets?: string[];
   managedWallet?: boolean;
 };
 
@@ -32,7 +39,15 @@ export function registerCustomers(r: V1Router, d: CustomerDeps): void {
   r.op<CustomerBody>("createCustomer", { kind: "principal", scope: "admin" }, async (c) => {
     const p = c.principal;
     const b = c.body;
-    const wallets = b.wallets.map((w) => getAddress(w));
+    const wallets = (b.wallets ?? []).map((w) => getAddress(w));
+    if (wallets.length === 0 && !b.managedWallet) {
+      throw new ApiError(
+        400,
+        "INVALID_REQUEST",
+        "Give the customer at least one wallet, or managedWallet: true in the sandbox.",
+        "wallets",
+      );
+    }
     if (new Set(wallets).size !== wallets.length) {
       throw new ApiError(400, "INVALID_REQUEST", "Each wallet once, please.", "wallets");
     }
@@ -113,6 +128,36 @@ export function registerCustomers(r: V1Router, d: CustomerDeps): void {
         status: 200,
         body: { customerId: customer.id, status: k.status, updatedAt: k.updatedAt.toISOString() },
       };
+    },
+  );
+
+  r.op<{ customerId: string; origin: string; ttlSeconds?: number }>(
+    "createCustomerToken",
+    { kind: "principal", scope: "lock" },
+    async (c) => {
+      const p = c.principal;
+      const customer = await customerOf(c.db, p, c.body.customerId);
+      const t = newCustomerToken(p.mode);
+      const expiresAt = new Date(c.now.getTime() + (c.body.ttlSeconds ?? 900) * 1000);
+      const row = await c.db.customerToken.create({
+        data: {
+          organisationId: p.organisationId,
+          mode: p.mode,
+          customerId: customer.id,
+          hash: t.hash,
+          origin: c.body.origin,
+          createdBy: p.actor.id,
+          expiresAt,
+          createdAt: c.now,
+        },
+      });
+      const view = {
+        customerId: row.customerId,
+        origin: row.origin,
+        expiresAt: row.expiresAt.toISOString(),
+      };
+      // The token leaves once, here; the stored idempotent replay never holds it.
+      return { status: 201, body: { token: t.secret, ...view }, replayBody: view };
     },
   );
 }

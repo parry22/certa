@@ -16,7 +16,7 @@ const LM = "0x00000000000000000000000000000000000000aa" as Address;
 const CHAIN = 999_002;
 
 function encode(
-  eventName: "LockCreated" | "LockCancelled" | "LockClosed",
+  eventName: "LockCreated" | "LockCancelled" | "LockClosed" | "MaturityAdvanced",
   args: Record<string, unknown>,
 ) {
   const item = getAbiItem({ abi: LOCK_MANAGER_EVENTS, name: eventName }) as {
@@ -122,7 +122,11 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
         onLockChange: async (_tx, c) => {
           changes.push({
             kind: c.kind,
-            ...(c.kind === "created" ? { quoteNonce: c.quoteNonce } : { status: c.status }),
+            ...(c.kind === "created"
+              ? { quoteNonce: c.quoteNonce }
+              : c.kind === "closed"
+                ? { status: c.status }
+                : {}),
           });
         },
       });
@@ -157,6 +161,52 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
       await indexer.poll();
       expect((await locks.active()).map((l) => l.key)).toEqual([]);
       expect((await locks.all()).find((l) => l.key === `${CHAIN}:1`)!.status).toBe("settled");
+    });
+  });
+
+  it("moves a lock's maturity on the sandbox's MaturityAdvanced, once", async () => {
+    await inTx(async (tx) => {
+      const logs = [
+        log(10n, 0, created(1n, 0, 1_000_000n)),
+        log(
+          11n,
+          0,
+          encode("MaturityAdvanced", { lockId: 1n, fromMaturity: 87_400n, toMaturity: 2_000n }),
+        ),
+      ];
+      const changes: Array<{ kind: string; mirrorId: string }> = [];
+      const indexer = new Indexer({
+        db: tx,
+        transact: (fn) => fn(tx),
+        source: {
+          head: async () => 20n,
+          logs: async (_a, from, to) =>
+            logs.filter((l) => l.blockNumber >= from && l.blockNumber <= to),
+        },
+        chainId: CHAIN,
+        lockManager: LM,
+        startBlock: 5n,
+        confirmations: 0n,
+        batchBlocks: 100n,
+        onLockEvent: async () => {},
+        onLockChange: async (_tx, c) => {
+          changes.push({ kind: c.kind, mirrorId: c.mirrorId });
+        },
+      });
+      await indexer.poll();
+      const row = await tx.lock.findUniqueOrThrow({
+        where: { chainId_onchainId: { chainId: CHAIN, onchainId: "1" } },
+      });
+      expect(row.maturity.getTime()).toBe(2_000_000);
+      expect(row.status).toBe("active");
+      expect(changes).toEqual([
+        { kind: "created", mirrorId: row.id },
+        { kind: "maturity", mirrorId: row.id },
+      ]);
+
+      await tx.indexerCursor.update({ where: { id: indexer.cursorId }, data: { blockNumber: 4n } });
+      await indexer.poll();
+      expect(changes).toHaveLength(2);
     });
   });
 
@@ -218,6 +268,39 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
       await tx.indexerCursor.updateMany({ where: { chainId: CHAIN }, data: { blockNumber: 4n } });
       await indexer.poll();
       expect(await tx.chainEvent.count({ where: { chainId: CHAIN } })).toBe(2);
+    });
+  });
+  it("refuses a database that already mirrors another LockManager's locks on the chain", async () => {
+    await inTx(async (tx) => {
+      const deps = (lockManager: Address) => ({
+        db: tx,
+        transact: <T>(fn: (t: Db) => Promise<T>) => fn(tx),
+        source: {
+          head: async () => 20n,
+          logs: async (address: Address, from: bigint, to: bigint) =>
+            address === LM
+              ? [log(10n, 0, created(1n, 0, 1_000_000n))].filter(
+                  (l) => l.blockNumber >= from && l.blockNumber <= to,
+                )
+              : [],
+        },
+        chainId: CHAIN,
+        lockManager,
+        startBlock: 5n,
+        confirmations: 0n,
+        batchBlocks: 100n,
+        onLockEvent: async () => {},
+      });
+      const first = new Indexer(deps(LM));
+      await first.assertOwnDatabase(); // an empty database is fine
+      await first.poll();
+      await first.assertOwnDatabase(); // and so is its own
+      // Lock ids restart at 1 in every deployment, so a second LockManager (the sandbox
+      // deployment, or a redeploy on a restarted local chain) would collide with these rows.
+      const other = "0x00000000000000000000000000000000000000bb" as Address;
+      await expect(new Indexer(deps(other)).assertOwnDatabase()).rejects.toThrow(
+        /already mirrors locks of LockManager 0x0+aa/,
+      );
     });
   });
 });
