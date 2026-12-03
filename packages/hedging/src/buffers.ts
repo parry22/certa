@@ -6,7 +6,7 @@
  * Restoring divides k back only if k is still the value the monitor wrote. If someone changed
  * k while it was widened, their value stands and nothing is written.
  */
-import type { Prisma } from "@certa/db";
+import type { Prisma, PrismaClient } from "@certa/db";
 import type { Db } from "./prisma.js";
 
 export const RISK_ACTOR = "risk-monitor";
@@ -39,6 +39,12 @@ export interface BufferControl {
 export class PrismaBufferControl implements BufferControl {
   /** k the monitor last wrote, while widened. */
   #widenedK: string | null = null;
+  /**
+   * Whether a widening left by an earlier run has been adopted. Done on first use, so a
+   * restart neither leaves k widened for good (restore found nothing to undo) nor widens an
+   * already-widened k a second time.
+   */
+  #resumed = false;
 
   constructor(
     private readonly db: Db & { $transaction?: unknown },
@@ -54,7 +60,16 @@ export class PrismaBufferControl implements BufferControl {
       : { params: this.base, actor: null };
   }
 
-  async #write(tx: Db, before: ParamsJson, after: ParamsJson, reason: string): Promise<number> {
+  /** The params version and its audit_log row, in one transaction (or neither). */
+  async #write(before: ParamsJson, after: ParamsJson, reason: string): Promise<number> {
+    const work = (tx: Db) => this.#writeIn(tx, before, after, reason);
+    // Inside a caller's transaction (a TransactionClient has no $transaction) run in it.
+    return "$transaction" in this.db && typeof this.db.$transaction === "function"
+      ? (this.db as PrismaClient).$transaction((tx) => work(tx))
+      : work(this.db);
+  }
+
+  async #writeIn(tx: Db, before: ParamsJson, after: ParamsJson, reason: string): Promise<number> {
     const row = await tx.pricingParamVersion.create({
       data: { params: after as unknown as Prisma.InputJsonValue, actor: RISK_ACTOR, reason },
     });
@@ -73,23 +88,20 @@ export class PrismaBufferControl implements BufferControl {
 
   /** Returns the new params version, or null when already widened. */
   async widen(reason: string): Promise<number | null> {
+    await this.#resumeOnce();
     if (this.#widenedK !== null) return null;
     const { params } = await this.#current(this.db);
     const k = params.model.bufferK;
     const wide = fromScaled((toScaled(k) * toScaled(this.multiplier)) / SCALE);
     const after: ParamsJson = { ...params, model: { ...params.model, bufferK: wide } };
-    const version = await this.#write(
-      this.db,
-      params,
-      after,
-      `widen buffer k ${k} → ${wide}: ${reason}`,
-    );
+    const version = await this.#write(params, after, `widen buffer k ${k} → ${wide}: ${reason}`);
     this.#widenedK = wide;
     return version;
   }
 
   /** Returns the new params version, or null when nothing was written. */
   async restore(): Promise<number | null> {
+    await this.#resumeOnce();
     if (this.#widenedK === null) return null;
     const { params } = await this.#current(this.db);
     const widened = this.#widenedK;
@@ -98,15 +110,20 @@ export class PrismaBufferControl implements BufferControl {
     const back = fromScaled((toScaled(widened) * SCALE) / toScaled(this.multiplier));
     const after: ParamsJson = { ...params, model: { ...params.model, bufferK: back } };
     return this.#write(
-      this.db,
       params,
       after,
       `restore buffer k ${widened} → ${back}: no risk event open for the cool-down`,
     );
   }
 
-  /** After a restart: adopt a widening this monitor left in force. */
+  async #resumeOnce(): Promise<void> {
+    if (this.#resumed) return;
+    await this.resume();
+  }
+
+  /** After a restart: adopt a widening this monitor left in force. Runs on first use too. */
   async resume(): Promise<void> {
+    this.#resumed = true;
     const { params, actor } = await this.#current(this.db);
     if (actor === RISK_ACTOR) {
       const last = await this.db.pricingParamVersion.findFirst({ orderBy: { version: "desc" } });

@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { CertaConfig } from "@certa/config";
@@ -19,6 +20,12 @@ export interface ApiDeps {
   /** Bearer token for /admin (ADMIN_API_TOKEN). Unset: every /admin call answers 503. */
   adminToken?: string;
   now?: () => Date;
+  /**
+   * Which proxies may set X-Forwarded-For (Fastify's `trustProxy`): a comma list of proxy
+   * addresses and CIDRs. Unset: none, and `req.ip` is the connecting address. Never `true`:
+   * anyone could then pick the address the rate limits count by. See trustProxyFrom.
+   */
+  trustProxy?: string | false;
   /** The public API. Unset: only health and admin are served (unit tests). */
   v1?: Omit<V1Deps, "env" | "config" | "email" | "kyb" | "screening" | "now">;
 }
@@ -49,6 +56,43 @@ const runJson = (r: ReviewedRun) => ({
   reviewedAt: r.reviewedAt?.toISOString() ?? null,
 });
 
+/** Names proxy-addr accepts for groups of private addresses. */
+const PROXY_RANGES = new Set(["loopback", "linklocal", "uniquelocal"]);
+
+function proxyEntryOk(entry: string): boolean {
+  if (PROXY_RANGES.has(entry)) return true;
+  const [addr = "", bits, extra] = entry.split("/");
+  const v = isIP(addr);
+  if (!v || extra !== undefined) return false;
+  if (bits === undefined) return true;
+  if (!/^\d+$/.test(bits)) return false;
+  const n = Number(bits);
+  // A /0 trusts every address, which is `true` in disguise.
+  return n >= 1 && n <= (v === 4 ? 32 : 128);
+}
+
+/**
+ * Parse API_TRUST_PROXY for Fastify's `trustProxy`. Unset or empty: trust no proxy. Otherwise a
+ * comma list of the proxies' addresses or CIDRs (or loopback, linklocal, uniquelocal), whose
+ * X-Forwarded-For is believed. "true", catch-all ranges and hop counts are refused: Fastify
+ * ignores a hop count for `req.ip`, since it cannot check who the nearest peer is.
+ */
+export function trustProxyFrom(raw: string | undefined): string | false {
+  const v = (raw ?? "").trim();
+  if (v === "") return false;
+  const entries = v
+    .split(",")
+    .map((e) => e.trim())
+    .filter((e) => e !== "");
+  const bad = entries.find((e) => !proxyEntryOk(e));
+  if (bad !== undefined || entries.length === 0) {
+    throw new Error(
+      `API_TRUST_PROXY must be a comma list of the proxy's addresses or CIDRs; "${bad ?? v}" is not one. Never trust every address.`,
+    );
+  }
+  return entries.join(",");
+}
+
 const UNPAUSE_NOTE =
   "Reviewed. The risk event is closed. New locks stay paused until ADMIN unpauses RiskManager on-chain.";
 
@@ -64,12 +108,14 @@ export function buildApi({
   reviews,
   adminToken,
   now = () => new Date(),
+  trustProxy = false,
   v1,
 }: ApiDeps): FastifyInstance {
   const app = Fastify({
     logger,
     genReqId: newRequestId,
     bodyLimit: 256 * 1024,
+    trustProxy,
   });
   // Every response says which request it answers, for support and logs.
   app.addHook("onRequest", async (req, reply) => {

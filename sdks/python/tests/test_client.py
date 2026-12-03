@@ -131,3 +131,64 @@ def test_wait_for_event(monkeypatch):
     e = certa.events.wait_for("lock.settled", lambda e: e["data"]["id"] == "mine")
     assert e["id"] == "e2"
     assert calls[0].url.params["type"] == "lock.settled"
+
+
+def test_retries_idempotency_key_in_use_with_the_same_key(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    calls = []
+    certa = make(
+        [err(409, "IDEMPOTENCY_KEY_IN_USE"), httpx.Response(201, json={"id": "l1"})], calls
+    )
+    assert certa.locks.create("q1")["id"] == "l1"
+    assert len(calls) == 2
+    assert len({c.headers["idempotency-key"] for c in calls}) == 1
+
+
+def test_other_409s_are_raised_not_retried():
+    calls = []
+    certa = make([err(409, "QUOTE_USED")], calls)
+    with pytest.raises(CertaError) as e:
+        certa.locks.create("q1")
+    assert (e.value.status, e.value.code) == (409, "QUOTE_USED")
+    assert len(calls) == 1
+
+
+def replayed(status, body):
+    return httpx.Response(status, json=body, headers={"Idempotent-Replayed": "true"})
+
+
+def test_webhook_create_replayed_without_secret_raises(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    calls = []
+    certa = make([err(503, "UNAVAILABLE"), replayed(201, {"id": "we_1"})], calls)
+    with pytest.raises(CertaError) as e:
+        certa.webhooks.create("https://example.com/h", ["lock.settled"])
+    assert e.value.code == "SECRET_NOT_REPLAYED"
+    assert "does not repeat one-time secrets" in e.value.message
+    assert "we_1" in e.value.message
+
+
+def test_rotate_secret_replayed_without_secret_raises():
+    certa = make([replayed(200, {"id": "we_1"})], [])
+    with pytest.raises(CertaError) as e:
+        certa.webhooks.rotate_secret("we_1")
+    assert e.value.code == "SECRET_NOT_REPLAYED"
+
+
+def test_customer_token_replayed_without_token_raises():
+    certa = make([replayed(201, {"customerId": "c1", "origin": "https://e.com"})], [])
+    with pytest.raises(CertaError) as e:
+        certa.customer_tokens.create("c1", "https://e.com")
+    assert e.value.code == "SECRET_NOT_REPLAYED"
+
+
+def test_one_time_secrets_are_returned_when_present():
+    certa = make(
+        [
+            httpx.Response(201, json={"id": "we_1", "secret": "whsec_a"}),
+            replayed(201, {"customerId": "c1", "token": "ct_secret"}),
+        ],
+        [],
+    )
+    assert certa.webhooks.create("https://e.com/h", ["lock.settled"])["secret"] == "whsec_a"
+    assert certa.customer_tokens.create("c1", "https://e.com")["token"] == "ct_secret"

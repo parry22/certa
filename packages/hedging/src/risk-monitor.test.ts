@@ -239,4 +239,24 @@ describe("risk monitor", () => {
     ).rejects.toThrow("pause transaction failed");
     expect(t.actions.kinds()).toContain("page");
   });
+
+  it("tries a failed pause again on the next tick until it goes through", async () => {
+    const t = setup();
+    t.actions.pauseFails = true;
+    const stale = snap(0).feeds[0]!.feeds.map((f) => ({ ...f, usable: false }));
+    const down = { feeds: [{ pair: PAIR, feeds: stale, disagree: false }] };
+    await expect(t.monitor.tick(snap(0, down))).rejects.toThrow("pause transaction failed");
+    const opened = t.events.events.length;
+    await expect(t.monitor.tick(snap(10, down))).rejects.toThrow("pause transaction failed");
+    expect(t.actions.paused).toBe(false);
+    t.actions.pauseFails = false;
+    const r = await t.monitor.tick(snap(20, down));
+    expect(r.paused).toBe(true);
+    expect(t.actions.paused).toBe(true);
+    // Once through, it is not sent again, and no event is opened twice.
+    expect(t.actions.pauseAttempts).toBe(3);
+    await t.monitor.tick(snap(30, down));
+    expect(t.actions.pauseAttempts).toBe(3);
+    expect(t.events.events).toHaveLength(opened);
+  });
 });

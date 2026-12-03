@@ -125,6 +125,24 @@ describe.skipIf(!url)("/v1 customers and KYB", { timeout: 30_000 }, () => {
     conforms("startKyb", missing);
   });
 
+  it("audits a customer token, never its value", async () => {
+    const ORIGIN = "https://app.partner.test";
+    const c = (
+      await h.post("/v1/customers", { name: "Token Co", country: "DE", wallets: [A] }, p.auth)
+    ).json();
+    const res = await h.post("/v1/customer-tokens", { customerId: c.id, origin: ORIGIN }, p.auth);
+    expect(res.statusCode, res.body).toBe(201);
+    const t = conforms("createCustomerToken", res);
+    const row = await h.db.customerToken.findFirstOrThrow({ where: { customerId: c.id } });
+    const log = await h.db.auditLog.findFirstOrThrow({
+      where: { target: `customer_token:${row.id}`, action: "customer_token.created" },
+    });
+    expect(log.after).toEqual({ customerId: c.id, origin: ORIGIN, expiresAt: t.expiresAt });
+    expect(log.actor).toMatch(/^api_key:/);
+    expect(JSON.stringify(log)).not.toContain(t.token.slice(8));
+    expect(JSON.stringify(log)).not.toContain(row.hash);
+  });
+
   it("needs the admin scope to create customers", async () => {
     const k = await h.post(
       "/v1/api-keys",

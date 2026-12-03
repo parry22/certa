@@ -156,6 +156,8 @@ export function registerCustomers(r: V1Router, d: CustomerDeps): void {
         origin: row.origin,
         expiresAt: row.expiresAt.toISOString(),
       };
+      // Same transaction as the token. Never the token or its hash.
+      await audit(c.db, p, "customer_token.created", `customer_token:${row.id}`, { after: view });
       // The token leaves once, here; the stored idempotent replay never holds it.
       return { status: 201, body: { token: t.secret, ...view }, replayBody: view };
     },

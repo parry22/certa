@@ -15,6 +15,7 @@ import {
   markDeposits,
   sendMaturing,
   settleMatured,
+  settleState,
   type KeeperChain,
   type Log,
 } from "./jobs.js";
@@ -226,6 +227,22 @@ describe.skipIf(!url)("keeper jobs", { timeout: 60_000 }, () => {
       await sendMaturing(db, chainId, new Date(maturity.getTime() - 1_800_000), orgId);
       expect((await events("lock.maturing")).filter((d) => d.id === a.id)).toHaveLength(1);
     });
+
+    it("reaches every due lock in one pass, past one page of them", async () => {
+      const maturity = new Date(T0.getTime() + 50 * DAY_MS);
+      const mine: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const q = await quote({ maturity });
+        const m = await mirror({ maturity });
+        mine.push((await apiLock(q, "active", m.id)).id);
+      }
+      const at = new Date(maturity.getTime() - 2 * DAY_MS);
+      expect(await sendMaturing(db, chainId, at, orgId, { pageSize: 2 })).toBeGreaterThanOrEqual(5);
+      const sent = (await events("lock.maturing")).map((d) => d.id);
+      for (const id of mine) expect(sent.filter((s) => s === id)).toHaveLength(1);
+      // Already notified: a second pass finds nothing left to send.
+      expect(await sendMaturing(db, chainId, at, orgId, { pageSize: 2 })).toBe(0);
+    });
   });
 
   describe("deposit.low", () => {
@@ -288,6 +305,23 @@ describe.skipIf(!url)("keeper jobs", { timeout: 60_000 }, () => {
       expect(r.fired).toBe(0);
       expect(r.skipped).toBeGreaterThan(0);
     });
+
+    it("marks every open lock in one pass, past one page of them", async () => {
+      const flat = new SimClock(T0);
+      const feeds = createAdapters(config, { clock: flat, scenario: [] }).priceFeeds;
+      const at = { config, clock: flat, priceFeeds: feeds, params: mark.params };
+      const worse = mul(N, SPOT, "floor") - mul(N, SPOT, "floor") / 100n;
+      const mine: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const q = await quote({ maturity, receive: worse, deposit: 10_000_000n });
+        const m = await mirror({ maturity });
+        mine.push((await apiLock(q, "active", m.id)).id);
+      }
+      const r = await markDeposits(db, at, chainId, T0, log, orgId, { pageSize: 2 });
+      expect(r.fired).toBeGreaterThanOrEqual(5);
+      const fired = (await events("deposit.low")).map((d) => d.id);
+      for (const id of mine) expect(fired.filter((f) => f === id)).toHaveLength(1);
+    });
   });
 
   describe("deposit.low under a sandbox rate move (decision X8)", () => {
@@ -327,12 +361,21 @@ describe.skipIf(!url)("keeper jobs", { timeout: 60_000 }, () => {
     // Its own chain id: the other tests' mirror locks have matured by this test's clock.
     const settleChainId = chainId + 100_000;
 
-    function fakeChain(o: { settles: Set<bigint>; defaultAt: Map<bigint, number>; now: number }) {
+    function fakeChain(o: {
+      settles: Set<bigint>;
+      defaultAt: Map<bigint, number>;
+      now: number;
+      chainId?: number;
+      fails?: Error;
+    }) {
       const sent: string[] = [];
+      const tried: bigint[] = [];
       const chain: KeeperChain = {
-        chainId: settleChainId,
+        chainId: o.chainId ?? settleChainId,
         quoteNonceUsed: async () => false,
         trySettle: async (id) => {
+          tried.push(id);
+          if (o.fails) throw o.fails;
           if (o.settles.has(id)) {
             sent.push(`settle:${id}`);
             return { sent: "0x01" };
@@ -346,8 +389,9 @@ describe.skipIf(!url)("keeper jobs", { timeout: 60_000 }, () => {
         },
         chainTime: async () => o.now,
       };
-      return { chain, sent };
+      return { chain, sent, tried };
     }
+    const id = (l: { onchainId: { toFixed(): string } }) => BigInt(l.onchainId.toFixed());
 
     it("settles what it can, waits through grace, then defaults outside production", async () => {
       const now = new Date(T0.getTime() + 40 * DAY_MS);
@@ -360,7 +404,6 @@ describe.skipIf(!url)("keeper jobs", { timeout: 60_000 }, () => {
         maturity: new Date(now.getTime() + DAY_MS),
         chain: settleChainId,
       });
-      const id = (l: { onchainId: { toFixed(): string } }) => BigInt(l.onchainId.toFixed());
       const opts = {
         settles: new Set([id(ready)]),
         defaultAt: new Map([
@@ -380,6 +423,109 @@ describe.skipIf(!url)("keeper jobs", { timeout: 60_000 }, () => {
       expect(s).toEqual({ settled: 1, defaulted: 1, waiting: 1, needsPerson: 0 });
       expect(sandbox.sent).toContain(`default:${id(pastGrace)}`);
       expect(sandbox.sent.some((x) => x.endsWith(`:${id(future)}`))).toBe(false);
+    });
+
+    it("reaches a newer matured lock however many older ones cannot settle", async () => {
+      // In production, locks past grace wait for a person and stay active; locks in grace
+      // whose customer cannot pay are retried. Both mature first, and outnumber one pass.
+      const ownChain = settleChainId + 1_000 + Math.floor(Math.random() * 1_000);
+      const now = new Date(T0.getTime() + 40 * DAY_MS);
+      const nowS = Math.floor(now.getTime() / 1000);
+      const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000);
+      const stuck = [];
+      for (let i = 0; i < 4; i++)
+        stuck.push(await mirror({ maturity: minutesAgo(100 - i), chain: ownChain }));
+      const inGrace = [];
+      for (let i = 0; i < 2; i++)
+        inGrace.push(await mirror({ maturity: minutesAgo(50 - i), chain: ownChain }));
+      const ready = await mirror({ maturity: minutesAgo(1), chain: ownChain });
+      const opts = {
+        chainId: ownChain,
+        settles: new Set([id(ready)]),
+        defaultAt: new Map([
+          ...stuck.map((l) => [id(l), nowS - 1] as [bigint, number]),
+          ...inGrace.map((l) => [id(l), nowS + 3_600] as [bigint, number]),
+        ]),
+        now: nowS,
+      };
+      const prod = fakeChain(opts);
+      const state = settleState();
+      const pass = () =>
+        settleMatured(db, prod.chain, "production", now, log, { pageSize: 2, maxTries: 3, state });
+
+      expect(await pass()).toEqual({ settled: 0, defaulted: 0, waiting: 0, needsPerson: 3 });
+      expect(await pass()).toEqual({ settled: 0, defaulted: 0, waiting: 2, needsPerson: 1 });
+      expect(await pass()).toEqual({ settled: 1, defaulted: 0, waiting: 0, needsPerson: 0 });
+      expect(prod.sent).toEqual([`settle:${id(ready)}`]);
+      // Each lock was tried once in the cycle, oldest first.
+      expect(prod.tried).toEqual([...stuck, ...inGrace, ready].map(id));
+
+      // The next cycle leaves out the locks waiting for a person; the others are retried.
+      prod.tried.length = 0;
+      expect(await pass()).toEqual({ settled: 1, defaulted: 0, waiting: 2, needsPerson: 0 });
+      expect(prod.tried).toEqual([...inGrace, ready].map(id));
+      // After the recheck interval they are tried again (the customer may since have paid).
+      const later = new Date(now.getTime() + 2 * 3_600_000);
+      prod.tried.length = 0;
+      await settleMatured(db, prod.chain, "production", later, log, {
+        pageSize: 2,
+        maxTries: 3,
+        state,
+      });
+      expect(prod.tried).toEqual(stuck.slice(0, 3).map(id));
+    });
+
+    it("still defaults after grace outside production when paging", async () => {
+      const ownChain = settleChainId + 2_000 + Math.floor(Math.random() * 1_000);
+      const now = new Date(T0.getTime() + 40 * DAY_MS);
+      const nowS = Math.floor(now.getTime() / 1000);
+      const locks = [];
+      for (let i = 0; i < 5; i++) {
+        locks.push(
+          await mirror({ maturity: new Date(now.getTime() - (10 - i) * 60_000), chain: ownChain }),
+        );
+      }
+      const sandbox = fakeChain({
+        chainId: ownChain,
+        settles: new Set(),
+        defaultAt: new Map(locks.map((l) => [id(l), nowS - 1] as [bigint, number])),
+        now: nowS,
+      });
+      const state = settleState();
+      const totals = { settled: 0, defaulted: 0, waiting: 0, needsPerson: 0 };
+      for (let i = 0; i < 3; i++) {
+        const r = await settleMatured(db, sandbox.chain, "sandbox", now, log, {
+          pageSize: 2,
+          maxTries: 2,
+          state,
+        });
+        for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += r[k];
+      }
+      expect(totals).toEqual({ settled: 0, defaulted: 5, waiting: 0, needsPerson: 0 });
+      expect(sandbox.sent).toEqual(locks.map((l) => `default:${id(l)}`));
+    });
+
+    it("logs a failed lock without the RPC URL, which can carry a provider key", async () => {
+      const ownChain = settleChainId + 3_000 + Math.floor(Math.random() * 1_000);
+      const now = new Date(T0.getTime() + 40 * DAY_MS);
+      await mirror({ maturity: new Date(now.getTime() - DAY_MS), chain: ownChain });
+      const objects: object[] = [];
+      const capture: Log = {
+        info: (o) => objects.push(o),
+        warn: (o) => objects.push(o),
+        error: (o) => objects.push(o),
+      };
+      const failing = fakeChain({
+        chainId: ownChain,
+        settles: new Set(),
+        defaultAt: new Map(),
+        now: Math.floor(now.getTime() / 1000),
+        fails: new Error("HTTP request failed.\n\nURL: https://arc.example.com/v2/s3cr3t-key"),
+      });
+      await settleMatured(db, failing.chain, "sandbox", now, capture);
+      expect(objects).toHaveLength(1);
+      expect(JSON.stringify(objects)).not.toContain("s3cr3t");
+      expect(objects[0]).toMatchObject({ err: { message: "HTTP request failed.\n\nURL: <url>" } });
     });
   });
 });

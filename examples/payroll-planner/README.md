@@ -12,4 +12,6 @@ pnpm --filter @certa/example-payroll-planner start -- --lock  # and lock them
 ```
 
 Locking takes the deposits and fees from the sandbox wallet: the faucet's 25 USDC covers the
-sample file.
+sample file. The faucet funds each organisation once per 24 hours and every run makes a new
+company and wallet, so to lock again within a day use a new sandbox key. The Fee+markup column
+is Certa's fee plus your partner markup, as in the total.

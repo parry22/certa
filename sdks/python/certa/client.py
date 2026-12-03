@@ -2,7 +2,10 @@
 
 - Every POST gets an Idempotency-Key (a fresh UUID unless you pass one), kept across
   retries, so a retried request never does the work twice.
-- 429, 5xx and network failures are retried with backoff, honouring Retry-After.
+- 429, 5xx, 409 IDEMPOTENCY_KEY_IN_USE and network failures are retried with backoff,
+  honouring Retry-After.
+- A replayed response that lacks a one-time secret (webhook secret, customer token) is
+  raised as SECRET_NOT_REPLAYED rather than returned without it.
 - Errors are raised as CertaError with the API's code, message and request id.
 """
 
@@ -10,13 +13,18 @@ from __future__ import annotations
 
 import builtins
 import random
+import sys
 import time
 import uuid
 from collections.abc import Iterator, Mapping
 from typing import Any, Callable, TypeVar, cast
 
 import httpx
-from typing_extensions import Self
+
+if sys.version_info >= (3, 11):
+    from typing import Self
+else:
+    from typing_extensions import Self
 
 from .errors import CertaError
 from .models import (
@@ -59,6 +67,28 @@ def _backoff(attempt: int) -> float:
 
 def _clean(d: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in d.items() if v is not None}
+
+
+def _error_code(res: httpx.Response) -> str | None:
+    try:
+        b = res.json()
+    except ValueError:
+        return None
+    code = b.get("code") if isinstance(b, dict) else None
+    return code if isinstance(code, str) else None
+
+
+def _require_secret(body: Any, replayed: bool, field: str, what_to_do: str) -> Any:
+    """Raise when an idempotent replay comes back without the one-time secret it first carried."""
+    if isinstance(body, dict) and isinstance(body.get(field), str):
+        return body
+    message = (
+        "The first response was lost and the API does not repeat one-time secrets, "
+        f"so this replay has no {field}. {what_to_do}"
+        if replayed
+        else f"The response has no {field}."
+    )
+    raise CertaError(0, "SECRET_NOT_REPLAYED", message)
 
 
 class _Resource:
@@ -188,9 +218,10 @@ class CustomerTokens(_Resource):
     ) -> CustomerToken:
         """For the Lock button widget: call from your server, hand the token to the browser."""
         body = _clean({"customerId": customer_id, "origin": origin, "ttlSeconds": ttl_seconds})
-        return self._c.request(
+        res, replayed = self._c._send(
             "POST", "/v1/customer-tokens", body=body, idempotency_key=idempotency_key
         )
+        return _require_secret(res, replayed, "token", "Create a new customer token.")
 
 
 class RatesResource(_Resource):
@@ -225,7 +256,16 @@ class Webhooks(_Resource):
         idempotency_key: str | None = None,
     ) -> WebhookWithSecret:
         body = _clean({"url": url, "events": events, "description": description})
-        return self._c.request("POST", "/v1/webhooks", body=body, idempotency_key=idempotency_key)
+        res, replayed = self._c._send(
+            "POST", "/v1/webhooks", body=body, idempotency_key=idempotency_key
+        )
+        endpoint = res.get("id") if isinstance(res, dict) else None
+        return _require_secret(
+            res,
+            replayed,
+            "secret",
+            f"Rotate the secret of webhook endpoint {endpoint}, or delete it and create a new one.",
+        )
 
     def list(self) -> dict[str, builtins.list[Webhook]]:
         return self._c.request("GET", "/v1/webhooks")
@@ -236,8 +276,11 @@ class Webhooks(_Resource):
     def rotate_secret(
         self, webhook_id: str, *, idempotency_key: str | None = None
     ) -> WebhookWithSecret:
-        return self._c.request(
+        res, replayed = self._c._send(
             "POST", f"/v1/webhooks/{webhook_id}/rotate-secret", idempotency_key=idempotency_key
+        )
+        return _require_secret(
+            res, replayed, "secret", "Rotate the secret again (with a new idempotency key)."
         )
 
 
@@ -363,6 +406,18 @@ class Certa:
         idempotency_key: str | None = None,
     ) -> Any:
         """Send one request; the resource methods are thin wrappers around this."""
+        return self._send(method, path, body=body, query=query, idempotency_key=idempotency_key)[0]
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: Mapping[str, Any] | None = None,
+        query: Mapping[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> tuple[Any, bool]:
+        """request(), plus whether the API replayed a stored response (Idempotent-Replayed)."""
         headers = {"authorization": f"Bearer {self._key}", "accept": "application/json"}
         if method == "POST":
             headers["idempotency-key"] = idempotency_key or str(uuid.uuid4())
@@ -384,13 +439,17 @@ class Certa:
                     continue
                 raise CertaError(0, "NETWORK_ERROR", f"Could not reach {self.base_url}: {e}") from e
             if res.is_success:
-                return None if res.status_code == 204 else res.json()
+                replayed = res.headers.get("idempotent-replayed", "").lower() == "true"
+                return (None if res.status_code == 204 else res.json()), replayed
             after = res.headers.get("retry-after", "")
             # A wait longer than a minute (the faucet's once a day) is an answer, not a blip.
-            waitable = not (after.isdigit() and int(after) > _MAX_RETRY_AFTER_S)
-            retryable = res.status_code == 429 or res.status_code >= 500
+            seconds = after.isascii() and after.isdigit()
+            waitable = not (seconds and int(after) > _MAX_RETRY_AFTER_S)
+            # The same key is still running: wait, then ask again with that key for its result.
+            in_use = res.status_code == 409 and _error_code(res) == "IDEMPOTENCY_KEY_IN_USE"
+            retryable = res.status_code == 429 or res.status_code >= 500 or in_use
             if retryable and waitable and attempt < self._max_retries:
-                time.sleep(float(after) if after.isdigit() else _backoff(attempt))
+                time.sleep(float(after) if seconds else _backoff(attempt))
                 attempt += 1
                 continue
             raise CertaError.from_response(res)

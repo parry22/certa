@@ -336,6 +336,13 @@ export function conditions(
 interface Tracked {
   since: number;
   eventId: string | null;
+  /**
+   * A hard event whose pause transaction failed. The pause is tried again every tick until it
+   * goes through or the condition clears; without this a failed pause was never retried and
+   * new locks stayed open for the whole breach. Not set for events adopted after a restart:
+   * ADMIN may have unpaused on purpose, and only ADMIN unpauses (D8).
+   */
+  pauseReason?: string;
 }
 
 export interface TickResult {
@@ -400,6 +407,19 @@ export class RiskMonitor {
       }
     }
 
+    // The first pause failure this tick; thrown once every condition has been handled.
+    let pauseError: unknown = null;
+    const tryPause = async (t: Tracked, reason: string): Promise<void> => {
+      try {
+        await this.d.actions.pause(reason);
+        paused = true;
+        delete t.pauseReason;
+      } catch (err) {
+        t.pauseReason = reason;
+        pauseError ??= err;
+      }
+    };
+
     // Conditions that hold: start their clock, or open an event once the duration has passed.
     for (const [k, c] of live) {
       let t = this.#tracked.get(k);
@@ -407,7 +427,11 @@ export class RiskMonitor {
         t = { since: now, eventId: null };
         this.#tracked.set(k, t);
       }
-      if (t.eventId !== null || now - t.since < c.forMs) continue;
+      if (t.eventId !== null) {
+        if (t.pauseReason !== undefined) await tryPause(t, t.pauseReason);
+        continue;
+      }
+      if (now - t.since < c.forMs) continue;
       const hard = c.severity === "hard";
       const action = hard ? "pause, page, widen buffers" : "alert, widen buffers";
       const event = await this.d.events.open({
@@ -424,19 +448,10 @@ export class RiskMonitor {
       opened.push(event);
       const reason = `${c.severity} breach: ${c.rule} on ${c.subject} at ${c.value} (limit ${c.threshold})`;
       // Pause first: it is the step that protects the pool. Alerts follow even if it failed.
-      let pauseError: unknown = null;
-      if (hard) {
-        try {
-          await this.d.actions.pause(reason);
-          paused = true;
-        } catch (err) {
-          pauseError = err;
-        }
-      }
+      if (hard) await tryPause(t, reason);
       await this.d.actions.alert(event, { page: hard });
       await this.d.actions.widenBuffers(reason);
       this.#widened = true;
-      if (pauseError !== null) throw pauseError;
     }
 
     const anyOpen = [...this.#tracked.values()].some((t) => t.eventId !== null);
@@ -452,6 +467,7 @@ export class RiskMonitor {
       this.#lastOpenAt = null;
     }
 
+    if (pauseError !== null) throw pauseError;
     return { conditions: conds, opened, resolved, paused, buffersWidened: this.#widened };
   }
 

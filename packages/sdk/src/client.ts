@@ -1,10 +1,13 @@
 /**
  * The Certa API client. One instance per API key; no runtime dependencies (fetch and Web
- * Crypto), so it runs in Node 18+, Deno, Bun, edge runtimes and browsers.
+ * Crypto), so it runs in Node 20+, Deno, Bun, edge runtimes and browsers.
  *
  * - Every POST gets an Idempotency-Key (a fresh UUID unless you pass one), kept across
  *   retries, so a retried request never does the work twice.
- * - 429, 5xx and network failures are retried with backoff, honouring Retry-After.
+ * - 429, 5xx, 409 IDEMPOTENCY_KEY_IN_USE and network failures are retried with backoff,
+ *   honouring Retry-After.
+ * - A replayed response that lacks a one-time secret (webhook secret, customer token) is
+ *   thrown as SECRET_NOT_REPLAYED rather than returned without it.
  * - Errors are thrown as CertaError with the API's code, message and request id.
  */
 import { CertaError } from "./errors.js";
@@ -55,7 +58,10 @@ export interface CertaOptions {
   apiKey: string;
   /** Default `https://api.certa.xyz` is not live yet; set your sandbox URL. */
   baseUrl?: string;
-  /** Retries after the first attempt, for 429, 5xx and network failures. Default 2. */
+  /**
+   * Retries after the first attempt, for 429, 5xx, 409 IDEMPOTENCY_KEY_IN_USE and network
+   * failures. Default 2.
+   */
   maxRetries?: number;
   /** Per-attempt timeout. Default 30 seconds. */
   timeoutMs?: number;
@@ -74,6 +80,35 @@ type Query = { [k: string]: string | number | undefined } | object;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const uuid = () => globalThis.crypto.randomUUID();
+
+/** The error code of an API error response, read without consuming the body. */
+async function errorCode(res: Response): Promise<string | undefined> {
+  try {
+    const b = (await res.clone().json()) as { code?: unknown };
+    return typeof b.code === "string" ? b.code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Throw when an idempotent replay comes back without the one-time secret it first carried. */
+function requireSecret<T, K extends string>(
+  r: { body: T; replayed: boolean },
+  field: K,
+  whatToDo: string,
+): T & { [P in K]: string } {
+  const value = (r.body as Record<string, unknown> | null)?.[field];
+  if (typeof value !== "string") {
+    throw new CertaError({
+      status: 0,
+      code: "SECRET_NOT_REPLAYED",
+      message: r.replayed
+        ? `The first response was lost and the API does not repeat one-time secrets, so this replay has no ${field}. ${whatToDo}`
+        : `The response has no ${field}.`,
+    });
+  }
+  return r.body as T & { [P in K]: string };
+}
 
 export class Certa {
   readonly baseUrl: string;
@@ -97,11 +132,22 @@ export class Certa {
     path: string,
     o: { body?: unknown; query?: Query } & RequestOptions = {},
   ): Promise<T> {
+    return (await this.#send<T>(method, path, o)).body;
+  }
+
+  /** `request`, plus whether the API replayed a stored response (`Idempotent-Replayed`). */
+  async #send<T>(
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    o: { body?: unknown; query?: Query } & RequestOptions = {},
+  ): Promise<{ body: T; replayed: boolean }> {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(o.query ?? {}) as [string, unknown][]) {
       if (v !== undefined) qs.set(k, String(v));
     }
-    const url = `${this.baseUrl}${path}${qs.size ? `?${qs}` : ""}`;
+    // Not qs.size: it is undefined in Node < 18.16 and Safari < 17.
+    const search = qs.toString();
+    const url = `${this.baseUrl}${path}${search ? `?${search}` : ""}`;
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.#key}`,
       accept: "application/json",
@@ -134,12 +180,17 @@ export class Certa {
         });
       }
       if (res.ok) {
-        return (res.status === 204 ? undefined : await res.json()) as T;
+        return {
+          body: (res.status === 204 ? undefined : await res.json()) as T,
+          replayed: res.headers.get("idempotent-replayed")?.toLowerCase() === "true",
+        };
       }
       const after = Number(res.headers.get("retry-after"));
       // A wait longer than a minute (the faucet's once a day) is an answer, not a blip.
       const waitable = !(Number.isFinite(after) && after > MAX_RETRY_AFTER_S);
-      const retryable = (res.status === 429 || res.status >= 500) && waitable;
+      // The same key is still running: wait, then ask again with that key for its result.
+      const inUse = res.status === 409 && (await errorCode(res)) === "IDEMPOTENCY_KEY_IN_USE";
+      const retryable = (res.status === 429 || res.status >= 500 || inUse) && waitable;
       if (retryable && attempt < this.#maxRetries) {
         await sleep(Number.isFinite(after) && after > 0 ? after * 1000 : backoff(attempt));
         continue;
@@ -242,8 +293,12 @@ export class Certa {
 
   readonly customerTokens = {
     /** For the Lock button widget: call from your server, hand the token to the browser. */
-    create: (body: CustomerTokenRequest, o?: RequestOptions) =>
-      this.request<CustomerToken>("POST", "/v1/customer-tokens", { body, ...o }),
+    create: async (body: CustomerTokenRequest, o?: RequestOptions) =>
+      requireSecret(
+        await this.#send<CustomerToken>("POST", "/v1/customer-tokens", { body, ...o }),
+        "token",
+        "Create a new customer token.",
+      ),
   };
 
   readonly rates = {
@@ -267,12 +322,22 @@ export class Certa {
   };
 
   readonly webhooks = {
-    create: (body: WebhookRequest, o?: RequestOptions) =>
-      this.request<WebhookWithSecret>("POST", "/v1/webhooks", { body, ...o }),
+    create: async (body: WebhookRequest, o?: RequestOptions) => {
+      const r = await this.#send<WebhookWithSecret>("POST", "/v1/webhooks", { body, ...o });
+      return requireSecret(
+        r,
+        "secret",
+        `Rotate the secret of webhook endpoint ${r.body.id}, or delete it and create a new one.`,
+      );
+    },
     list: () => this.request<{ data: Webhook[] }>("GET", "/v1/webhooks"),
     delete: (id: string) => this.request<void>("DELETE", `/v1/webhooks/${id}`),
-    rotateSecret: (id: string, o?: RequestOptions) =>
-      this.request<WebhookWithSecret>("POST", `/v1/webhooks/${id}/rotate-secret`, { ...o }),
+    rotateSecret: async (id: string, o?: RequestOptions) =>
+      requireSecret(
+        await this.#send<WebhookWithSecret>("POST", `/v1/webhooks/${id}/rotate-secret`, { ...o }),
+        "secret",
+        "Rotate the secret again (with a new Idempotency-Key).",
+      ),
   };
 
   readonly events = {

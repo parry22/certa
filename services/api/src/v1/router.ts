@@ -20,6 +20,7 @@ import {
   SESSION_COOKIE,
   requestHash,
   requireScope,
+  safeError,
   type Db,
   type Principal,
   type RequestLimiter,
@@ -145,7 +146,8 @@ export class V1Router {
 
   sendError(reply: FastifyReply, e: unknown, requestId: string) {
     const err = toApiError(e);
-    if (err.status >= 500) reply.log.error({ err: e }, "request failed");
+    // The short message only: viem errors carry the RPC URL, which may hold a provider key.
+    if (err.status >= 500) reply.log.error({ error: safeError(e) }, "request failed");
     for (const [k, v] of Object.entries(err.headers)) void reply.header(k, v);
     return reply.code(err.status).send(errorBody(err, requestId, this.d.docsBase));
   }

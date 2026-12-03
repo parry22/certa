@@ -7,6 +7,7 @@
 import type { Db } from "./auth.js";
 import { audit, emit } from "./events.js";
 import type { Mode } from "./keys.js";
+import { safeError } from "./safe-error.js";
 
 /** The slice of the KYB adapter used here (structurally the @certa/adapters KybProvider). */
 export interface KybChecks {
@@ -98,45 +99,69 @@ export interface KybSyncDeps {
   /** Approve the addresses on LockManager (setKyb). Must be idempotent; returns the tx hash. */
   approveOnChain(addresses: string[]): Promise<string>;
   now: () => Date;
+  /** Where a case that failed this pass is reported (the keeper's logger). */
+  log?: { warn(detail: object, message: string): void };
+}
+
+export interface KybSyncResult {
+  decided: number;
+  onchain: number;
+  /** Cases that failed this pass (provider or chain error); the next pass retries them. */
+  failed: string[];
 }
 
 /**
  * One pass of the keeper's KYB job: poll pending cases, then put approved ones on-chain.
  * Restart-safe: a case is marked on-chain only after setKyb succeeded, and setKyb is
- * idempotent, so a crash in between repeats the call harmlessly.
+ * idempotent, so a crash in between repeats the call harmlessly. A case that fails (the
+ * provider or the chain throws) is reported and skipped, so it never holds up the cases after it.
  */
-export async function syncKyb(d: KybSyncDeps): Promise<{ decided: number; onchain: number }> {
+export async function syncKyb(d: KybSyncDeps): Promise<KybSyncResult> {
   let decided = 0;
   let onchain = 0;
+  const failed: string[] = [];
+  const attempt = async (caseId: string, step: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (e) {
+      failed.push(caseId);
+      d.log?.warn(
+        { caseId, step, error: safeError(e).message },
+        "KYB case failed; retrying next pass",
+      );
+    }
+  };
   const pending = await d.db.kybCase.findMany({ where: { status: "pending" }, take: 100 });
   for (const k of pending) {
-    const status = kybStatusOf((await d.checks.getCase(k.providerCaseId)).status);
-    if (status === "pending") continue;
-    const now = d.now();
-    await d.db.$transaction(async (tx) => {
-      const n = await tx.kybCase.updateMany({
-        where: { id: k.id, status: "pending" },
-        data: { status },
-      });
-      if (n.count === 0) return; // another keeper got there first
-      decided++;
-      if (status === "rejected") {
-        const c = await tx.customer.update({
-          where: { id: k.customerId },
-          data: { kybStatus: "rejected" },
+    await attempt(k.id, "poll", async () => {
+      const status = kybStatusOf((await d.checks.getCase(k.providerCaseId)).status);
+      if (status === "pending") return;
+      const now = d.now();
+      await d.db.$transaction(async (tx) => {
+        const n = await tx.kybCase.updateMany({
+          where: { id: k.id, status: "pending" },
+          data: { status },
         });
-        await audit(tx, { actor: "keeper" }, "kyb.rejected", `customer:${c.id}`);
-        await emit(
-          tx,
-          {
-            organisationId: c.organisationId,
-            mode: c.mode as Mode,
-            type: "customer.kyb_updated",
-            data: customerView(c),
-          },
-          now,
-        );
-      }
+        if (n.count === 0) return; // another keeper got there first
+        decided++;
+        if (status === "rejected") {
+          const c = await tx.customer.update({
+            where: { id: k.customerId },
+            data: { kybStatus: "rejected" },
+          });
+          await audit(tx, { actor: "keeper" }, "kyb.rejected", `customer:${c.id}`);
+          await emit(
+            tx,
+            {
+              organisationId: c.organisationId,
+              mode: c.mode as Mode,
+              type: "customer.kyb_updated",
+              data: customerView(c),
+            },
+            now,
+          );
+        }
+      });
     });
   }
 
@@ -145,34 +170,36 @@ export async function syncKyb(d: KybSyncDeps): Promise<{ decided: number; onchai
     take: 100,
   });
   for (const k of approved) {
-    const customer = await d.db.customer.findUniqueOrThrow({ where: { id: k.customerId } });
-    const tx = await d.approveOnChain(kybAddresses(customer));
-    const now = d.now();
-    await d.db.$transaction(async (db) => {
-      const n = await db.kybCase.updateMany({
-        where: { id: k.id, onchainAt: null },
-        data: { onchainAt: now },
+    await attempt(k.id, "approve", async () => {
+      const customer = await d.db.customer.findUniqueOrThrow({ where: { id: k.customerId } });
+      const tx = await d.approveOnChain(kybAddresses(customer));
+      const now = d.now();
+      await d.db.$transaction(async (db) => {
+        const n = await db.kybCase.updateMany({
+          where: { id: k.id, onchainAt: null },
+          data: { onchainAt: now },
+        });
+        if (n.count === 0) return;
+        onchain++;
+        const c = await db.customer.update({
+          where: { id: customer.id },
+          data: { kybStatus: "approved" },
+        });
+        await audit(db, { actor: "keeper" }, "kyb.approved", `customer:${c.id}`, {
+          after: { addresses: kybAddresses(c), tx },
+        });
+        await emit(
+          db,
+          {
+            organisationId: c.organisationId,
+            mode: c.mode as Mode,
+            type: "customer.kyb_updated",
+            data: customerView(c),
+          },
+          now,
+        );
       });
-      if (n.count === 0) return;
-      onchain++;
-      const c = await db.customer.update({
-        where: { id: customer.id },
-        data: { kybStatus: "approved" },
-      });
-      await audit(db, { actor: "keeper" }, "kyb.approved", `customer:${c.id}`, {
-        after: { addresses: kybAddresses(c), tx },
-      });
-      await emit(
-        db,
-        {
-          organisationId: c.organisationId,
-          mode: c.mode as Mode,
-          type: "customer.kyb_updated",
-          data: customerView(c),
-        },
-        now,
-      );
     });
   }
-  return { decided, onchain };
+  return { decided, onchain, failed };
 }

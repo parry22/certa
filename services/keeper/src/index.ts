@@ -13,11 +13,25 @@ import type { Hex } from "viem";
 import { createAdapters, systemClock } from "@certa/adapters";
 import { loadConfig, mockPricesAllowed } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
-import { Idempotency, deliverDue, secretBoxFor, syncKyb, urlPolicyFor } from "@certa/platform";
+import {
+  Idempotency,
+  deliverDue,
+  safeError,
+  secretBoxFor,
+  syncKyb,
+  urlPolicyFor,
+} from "@certa/platform";
 import { PrismaParamsStore, defaultParams, readSpot } from "@certa/quoting";
 import { startWorker } from "@certa/runtime";
 import { feedChain, keeperChain, kybApprover } from "./chain.js";
-import { expireQuotes, markDeposits, pushFeeds, sendMaturing, settleMatured } from "./jobs.js";
+import {
+  expireQuotes,
+  markDeposits,
+  pushFeeds,
+  sendMaturing,
+  settleMatured,
+  settleState,
+} from "./jobs.js";
 
 /** Anvil's well-known account 0: a public test key, only ever used on the local chain. */
 const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -60,7 +74,7 @@ function every(name: string, ms: number, fn: () => Promise<unknown>) {
           log.info({ job: name, count: r }, "keeper pass");
         }
       })
-      .catch((err) => log.error({ err, job: name }, "keeper pass failed"))
+      .catch((err) => log.error({ err: safeError(err), job: name }, "keeper pass failed"))
       .finally(() => {
         running = false;
       });
@@ -68,7 +82,19 @@ function every(name: string, ms: number, fn: () => Promise<unknown>) {
   onClose(() => clearInterval(timer));
 }
 
-const seconds = (name: string, fallback: number) => Number(env[name] ?? fallback) * 1000;
+/**
+ * An interval in seconds from env, as milliseconds. Empty counts as unset (`KEY=` in `.env`
+ * reads as ""; `Number("")` is 0, which made the job run in a tight loop). Anything that is not
+ * a positive number stops the keeper at start.
+ */
+const seconds = (name: string, fallback: number) => {
+  const raw = env[name]?.trim();
+  const s = raw ? Number(raw) : fallback;
+  if (!Number.isFinite(s) || s <= 0) {
+    throw new Error(`${name} must be a positive number of seconds, not "${raw}"`);
+  }
+  return s * 1000;
+};
 
 every("webhooks", seconds("KEEPER_WEBHOOK_INTERVAL_S", 2), () =>
   deliverDue(db, { secretBox, policy: urlPolicyFor(config.env) }),
@@ -85,7 +111,7 @@ every("deposits", seconds("KEEPER_MARK_INTERVAL_S", 60), () =>
 
 if (approveOnChain) {
   every("kyb", seconds("KEEPER_KYB_INTERVAL_S", 10), () =>
-    syncKyb({ db, checks: adapters.kyb, approveOnChain, now: () => new Date() }),
+    syncKyb({ db, checks: adapters.kyb, approveOnChain, now: () => new Date(), log }),
   );
 } else {
   log.warn({}, "No LockManager or COMPLIANCE_PRIVATE_KEY: KYB cases are not being decided.");
@@ -95,8 +121,10 @@ if (chain) {
   every("quotes", seconds("KEEPER_EXPIRY_INTERVAL_S", 30), () =>
     expireQuotes(db, chain, new Date()),
   );
+  // Where the last settlement pass stopped, so the next carries on from there.
+  const settlement = settleState();
   every("settlement", seconds("KEEPER_SETTLE_INTERVAL_S", 60), () =>
-    settleMatured(db, chain, config.env, new Date(), log),
+    settleMatured(db, chain, config.env, new Date(), log, { state: settlement }),
   );
 } else {
   log.warn(

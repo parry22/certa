@@ -178,16 +178,16 @@ has no contract addresses when it doesn't.
 
 ### Decisions approved
 
-| #   | Decision              | Choice                                                                                                                                           |
-| --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | Upgradeability        | **None in v1.** No proxies. Fix by pause, redeploy, migrate                                                                                      |
-| 2   | Deposit and fee       | Both in USDC at creation. Deposit 5–10% of the USDC notional (set by the quote, bounded on-chain). Fee bounded at 1%                             |
-| 3   | EURC at maturity      | Settlement holds a USDC/EURC float, topped up by TREASURY (buying EURC through StableFX). Exact payout; a short float is owed (Q1 below)         |
-| 4   | Pool reserve per lock | 10% of the USDC notional, inside the 60% utilisation cap                                                                                         |
-| 5   | Default grace         | 48 hours after maturity; then KEEPER seizes the deposit to the pool                                                                              |
-| 6   | Fee split             | 50% pool / 50% protocol; partner share comes out of the protocol half                                                                            |
-| 7   | Min tenor             | ~~7 days on mainnet~~ 1 hour on mainnet since 2026-12-02 (weekend and intraday locks); 10 minutes on testnet and local (deploy-time `MIN_TENOR`) |
-| 8   | ADMIN                 | Deployer EOA on testnet; a Safe on mainnet                                                                                                       |
+| #   | Decision              | Choice                                                                                                                                                              |
+| --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Upgradeability        | **None in v1.** No proxies. Fix by pause, redeploy, migrate                                                                                                         |
+| 2   | Deposit and fee       | Both in USDC at creation. Deposit 5–10% of the USDC notional (set by the quote, bounded on-chain). Fee capped at 1% (`maxFeeBps` 100; `setParams` refuses over 10%) |
+| 3   | EURC at maturity      | Settlement holds a USDC/EURC float, topped up by TREASURY (buying EURC through StableFX). Exact payout; a short float is owed (Q1 below)                            |
+| 4   | Pool reserve per lock | 10% of the USDC notional, inside the 60% utilisation cap                                                                                                            |
+| 5   | Default grace         | 48 hours after maturity; then KEEPER seizes the deposit to the pool                                                                                                 |
+| 6   | Fee split             | 50% pool / 50% protocol; partner share comes out of the protocol half                                                                                               |
+| 7   | Min tenor             | ~~7 days on mainnet~~ 1 hour on mainnet since 2026-12-02 (weekend and intraday locks); 10 minutes on testnet and local (deploy-time `MIN_TENOR`)                    |
+| 8   | ADMIN                 | Deployer EOA on testnet; a Safe on mainnet                                                                                                                          |
 
 Also decided while building (within the approved plan):
 
@@ -807,3 +807,82 @@ Made while building Phase 5, inside the approved decisions. Each can be changed 
   is 20 minutes old (a third of OracleAdapter's 1-hour staleness limit) or 5 bps away from the
   mock price (inside the oracle's 15 bps feed agreement and LockManager's 300 bps quote
   check). A real feed adapter still needs approval before it replaces this.
+
+## Gaps closed before Phase 6 (2026-12-03)
+
+A review of Phases 1–5 (contracts, engine, API, keeper, SDKs, widget, docs, deploy) before
+planning Phase 6. No contract, fee, buffer, limit or lock-lifecycle change; nothing on mainnet.
+The contracts review found no fund-loss, access-control or rounding defect. Uncommitted.
+
+| Item                             | What changed and why                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A failed pause was never retried | The risk monitor set an event's id before sending the pause, so after one failed pause transaction every later tick skipped it and new locks stayed open for the whole hard breach. A failed pause is now tried again every tick until it goes through or the condition clears. Events adopted after a restart are not re-paused: ADMIN may have unpaused on purpose (D8) |
+| Reconciliation raced the indexer | The chain was read at the latest block while the mirror trails by the confirmations and a poll, so a lock created or settled just before the daily run was a hard mismatch and paused new locks. The chain is now read at the LockManager indexer cursor's block, with the mirror read between two equal cursor reads                                                     |
+| Buffer widening after a restart  | `PrismaBufferControl.resume()` was never called, so after a restart a widened k was never restored (D4 says 15 minutes after) and a new soft breach widened it a second time. The control adopts an earlier widening on first use. The params version and its audit row are now one transaction                                                                           |
+| Indexer covers every contract    | FeeRouter (fees, partner markups, deferred payments), CollateralEscrow (deposit releases) and OracleAdapter (`PairOracleSet`) are recorded into `chain_event`. The ABI drift test now checks every streamed contract                                                                                                                                                      |
+| Webhook SSRF guard               | `[::ffff:169.254.169.254]` (which Node rewrites to `::ffff:a9fe:a9fe`) passed as public. IPv4-mapped and -translated addresses are checked as the IPv4 inside; `::/96`, 6to4, NAT64 and Teredo ranges are refused outright                                                                                                                                                |
+| Customer tokens and markup       | A `ct_` token could send `markupBps: 0` (skipping the partner's markup) or its own `receiver`. Both now get 403 `FORBIDDEN`; the organisation's default markup applies and the payout goes to the customer's wallet                                                                                                                                                       |
+| Client IP behind a proxy         | `API_TRUST_PROXY` (unset: none; a comma list of IPs or CIDRs, or `loopback`, `linklocal`, `uniquelocal`; `true`, `*` and hop counts refused). Without it every caller behind Coolify shared one IP: 5 sandbox sign-ups an hour for everyone, and one unauthenticated rate-limit bucket                                                                                    |
+| `Retry-After` on every 429 (P11) | The per-customer quote cap now sends it                                                                                                                                                                                                                                                                                                                                   |
+| Secrets in logs                  | `safeError` (`@certa/platform`) logs viem's short message with every URL replaced by `<url>`; the API and keeper use it. An RPC URL can carry a provider key                                                                                                                                                                                                              |
+| KYB sync                         | One case that throws no longer stops every later case; failures come back as `failed`                                                                                                                                                                                                                                                                                     |
+| Customer token audit             | Creating a token writes `customer_token.created` to `audit_log` (never the token)                                                                                                                                                                                                                                                                                         |
+| Keeper paging                    | Settlement at maturity tried only the first 200 matured locks, and locks waiting for a person in production stayed first for ever. Each pass now continues where the last stopped and wraps round; waiting locks are rechecked hourly. `lock.maturing` and `deposit.low` page through every lock, not the first 500                                                       |
+| Keeper intervals                 | An empty `KEEPER_*_INTERVAL_S` read as 0 ms; empty now means the default, and anything not positive stops the keeper at start                                                                                                                                                                                                                                             |
+| SDKs                             | Both retry `409 IDEMPOTENCY_KEY_IN_USE` with the same key; a replayed create without its one-time secret throws `SECRET_NOT_REPLAYED` instead of returning an object without it; Python imports on 3.13+ (CI runs 3.9, 3.12, 3.13); Python webhook checks return false on non-ASCII input; TS needs Node 20 and no longer relies on `URLSearchParams.size`                |
+| Widget                           | The locked state shows the guaranteed amount with its currency                                                                                                                                                                                                                                                                                                            |
+| Docs and samples                 | The TS Quickstart runs as `quickstart.mts` (top-level await); the faucet's once-a-day limit is explained; the payroll planner's fee column includes the partner markup like its total; `packages/sdk` has a README                                                                                                                                                        |
+| Hosted sandbox                   | The hedger had no `RISK_PRIVATE_KEY` and would crash-loop (with mock venues it runs the risk loop). Added to `deploy/compose.sandbox.yml` and the README. `.env.example` gains the Phase 5 variables and `API_TRUST_PROXY`                                                                                                                                                |
+| Flaky test                       | The quote engine's "reads together" test used a 140 ms wall-clock bound and failed when every suite ran at once. It now counts reads in flight                                                                                                                                                                                                                            |
+| Docs                             | Phase 1 decision 2 now says the fee is capped at 1% (`setParams` refuses over 10%); the audit notes mark the Postgres-owner issue fixed                                                                                                                                                                                                                                   |
+
+### Still open (proposed, not built)
+
+| Item                                                 | Why it is not fixed yet                                                                                                                                                                                                                                                                                                                         | Proposed                    |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| Reconciliation never runs while venues are mocks     | The risk worker skips it and the hedger never schedules it (D8 says daily). Mock venue positions live in memory, so after any hedger restart the venue check would report a mismatch and pause the hosted sandbox. **Needs your call:** run it in the hedger without the venue check while venues are mocks, or leave it off until a real venue | Your decision               |
+| P&L day lost on a restart across midnight            | `PnlTracker` keeps the day start in memory. Needs a stored day-start snapshot and catch-up at start                                                                                                                                                                                                                                             | Phase 8 (pool P&L)          |
+| Reconciliation compares fewer fields than it could   | Maturity, deposit, customer, receiver, escrow totals and per-customer exposure are not compared                                                                                                                                                                                                                                                 | With the item above         |
+| Dead config                                          | `onchainMaxFeedStalenessSeconds`, `maxPoolUtilisationBps`, `poolWithdrawNoticeDays` are read by nothing; they can drift from the chain                                                                                                                                                                                                          | Phase 10 (checks vs chain)  |
+| Sandbox endpoints answer 422 outside the sandbox     | The Phase 5 plan says 404; the spec and code use 422 `NOT_AVAILABLE_IN_MODE`. **Needs your call** on which the docs should promise                                                                                                                                                                                                              | Your decision               |
+| On-behalf-of reads are not audited (P4)              | Only writes are audited; `startKyb` records the customer, not the acting principal                                                                                                                                                                                                                                                              | Phase 9 (partner dashboard) |
+| Spec error descriptions differ from code in 3 places | Wrong-origin customer token (401 vs 403 in the docs), `TRANSACTION_FAILED` detail, `PARTNER_NOT_ACTIVE` wording                                                                                                                                                                                                                                 | Phase 6 step 0              |
+| Guide snippets are not run in CI (X14)               | About a dozen snippets are typed inline in `sites/docs/app/guides`; only the Quickstart's three files run                                                                                                                                                                                                                                       | Phase 6 step 0              |
+| Widget focus is lost on every re-quote (~28 s)       | Each state change replaces the shadow DOM; a keyboard user on "Lock rate" drops to `<body>`. Phase 5 acceptance 3 (accessibility) depends on it                                                                                                                                                                                                 | Phase 6 step 0              |
+| Phase 5 acceptance 1 and 4                           | The timed Quickstart and the 0.1.0 publish wait for your go (X13) and a tester                                                                                                                                                                                                                                                                  | Your go                     |
+
+## Phase 6: Marketing website (2026-12-03)
+
+### Decisions approved
+
+Approved 2026-12-03 as recommended in [phase-6-plan.md](phase-6-plan.md) (W1–W14). In short:
+build on the uncommitted `apps/web` redesign once its author agrees, after fixing its wrong
+claims (W1); keep the competitor-review headline with the brief's subline (W2); the brief's
+three paths as the hero's actions, "Lock your runway" opening a waitlist until Phase 7 (W3); a
+site server route calling the sandbox `/v1/rates` with a server-only `sk_test_` key and a
+labelled fallback (W4, W5); the brief's routes (W6); only approved prices, no volume tiers (W7);
+`POST /v1/site/interest` for waitlists and demo requests, no email sent (W8); a booking link
+from config (W9); self-hosted Umami on the Alpha VPS (W10); legal, security and compliance pages
+as structure marked "Draft: for counsel" (W11); two MDX blog posts published only after you
+approve the text (W12); English only, ready for more locales (W13); hosted with Coolify on the
+Alpha VPS, no domain bought, status link hidden until X16 (W14).
+
+### One design system for the site and every app (2026-12-03)
+
+The site's look from `ed44063` (near-black field, white ink, hairline borders, a white pill as
+the only accent, Geist and Geist Mono, tabular figures) now lives in `@certa/ui/styles.css`, so
+the site, Runway Lock, Pool, Partners, Admin and both docs apps share one source. The teal
+accent and the light theme are gone: apps are dark only, like the site.
+
+- **Tokens:** `paper`, `surface`, `surface-2/3`, `ink`, `ink-muted`, `ink-dim`, `line`,
+  `line-strong`; the accent scale is tints of white, with `accent-ink` for text on the pill.
+  Status colours stay, for badges and alerts only.
+- **Shared classes:** `fyn-wrap`, `fyn-h1`, `fyn-h2`, `fyn-card`, `fyn-pill-light`,
+  `fyn-pill-dark`, `fyn-link-underline`, the entrance motion and an `eyebrow` utility. The site's
+  stylesheet keeps only its own motion (charts, reveals, module motifs).
+- **Components:** Button, Badge, Table and Input restyled to match; new `BrandMark`, `Wordmark`,
+  `AppHeader`, `AppFooter` and `LockSummary`. `LockSummary` requires the fee, deposit,
+  settlement date and counterparty beside the rate (the brief's rule).
+- **App shells** (runway, pool, partners, admin) restyled. Figures are labelled examples or come
+  from approved config (0.30% fee, 5% deposit, risk limits); counterparty "<name> (testnet)".
+  The Scalar reference on the docs site is forced dark with the same colours.

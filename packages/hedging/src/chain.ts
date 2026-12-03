@@ -49,6 +49,27 @@ export const SETTLEMENT_EVENTS = parseAbi([
   "event Claimed(address indexed token, address indexed account, uint256 amount)",
 ]);
 
+export const FEE_ROUTER_EVENTS = parseAbi([
+  "event FeeDistributed(uint256 indexed lockId, bytes32 indexed partnerId, uint256 fee, uint256 toPool, uint256 toProtocol, uint256 toPartner)",
+  "event MarkupPaid(uint256 indexed lockId, bytes32 indexed partnerId, address payout, uint256 amount)",
+  "event PartnerSet(bytes32 indexed partnerId, address payout, uint16 shareBps, bool active)",
+  "event TreasurySet(address treasury)",
+  "event PoolShareSet(uint16 poolShareBps)",
+  "event PaymentDeferred(address indexed token, address indexed to, uint256 amount)",
+  "event Claimed(address indexed token, address indexed account, uint256 amount)",
+]);
+
+export const ESCROW_EVENTS = parseAbi([
+  "event DepositRecorded(uint256 indexed lockId, uint256 amount)",
+  "event DepositReleased(uint256 indexed lockId, address indexed to, uint256 amount, uint256 remaining)",
+  "event PaymentDeferred(address indexed token, address indexed to, uint256 amount)",
+  "event Claimed(address indexed token, address indexed account, uint256 amount)",
+]);
+
+export const ORACLE_ADAPTER_EVENTS = parseAbi([
+  "event PairOracleSet(bytes32 indexed pairId, (address feed, bool invert, uint32 maxStaleness) primary, (address feed, bool invert, uint32 maxStaleness) secondary, uint16 maxDeviationBps)",
+]);
+
 export const RISK_MANAGER_EVENTS = parseAbi([
   "event LimitsSet(uint256 maxPerLock, uint256 maxPerCustomer, uint256 maxNetPerPair, uint16 maxUtilisationBps)",
   "event Paused(address indexed by)",
@@ -192,6 +213,11 @@ export function publicClient(rpcUrl: string): PublicClient {
 }
 
 /** Reads every lock straight from LockManager, in batches. */
+/** `{ blockNumber }` for a read at a fixed block, or nothing for the latest block. */
+function atBlock(at: bigint | undefined): { blockNumber?: bigint } {
+  return at === undefined ? {} : { blockNumber: at };
+}
+
 export class OnchainState implements ChainState, PoolReader {
   constructor(
     private readonly client: PublicClient,
@@ -200,26 +226,28 @@ export class OnchainState implements ChainState, PoolReader {
     private readonly batch = 25,
   ) {}
 
-  async getLock(id: bigint): Promise<OnchainLock> {
+  async getLock(id: bigint, at?: bigint): Promise<OnchainLock> {
     return (await this.client.readContract({
       address: this.a.LockManager,
       abi: LOCK_MANAGER_ABI,
       functionName: "getLock",
       args: [id],
+      ...atBlock(at),
     })) as OnchainLock;
   }
 
-  async locks(): Promise<ChainLock[]> {
+  async locks(at?: bigint): Promise<ChainLock[]> {
     const next = await this.client.readContract({
       address: this.a.LockManager,
       abi: LOCK_MANAGER_ABI,
       functionName: "nextLockId",
+      ...atBlock(at),
     });
     const out: ChainLock[] = [];
     for (let start = 1n; start < next; start += BigInt(this.batch)) {
       const ids: bigint[] = [];
       for (let id = start; id < next && id < start + BigInt(this.batch); id++) ids.push(id);
-      const locks = await Promise.all(ids.map((id) => this.getLock(id)));
+      const locks = await Promise.all(ids.map((id) => this.getLock(id, at)));
       locks.forEach((l, i) => {
         const pair = pairOfId(l.pairId);
         const status = statusOf(l.status);
@@ -238,20 +266,22 @@ export class OnchainState implements ChainState, PoolReader {
     return out;
   }
 
-  async netExposure(pair: Pair): Promise<bigint> {
+  async netExposure(pair: Pair, at?: bigint): Promise<bigint> {
     return this.client.readContract({
       address: this.a.RiskManager,
       abi: RISK_MANAGER_ABI,
       functionName: "netExposure",
       args: [pairIdOf(pair)],
+      ...atBlock(at),
     });
   }
 
-  async reservedAssets(): Promise<bigint> {
+  async reservedAssets(at?: bigint): Promise<bigint> {
     return this.client.readContract({
       address: this.a.CertaPool,
       abi: POOL_ABI,
       functionName: "reservedAssets",
+      ...atBlock(at),
     });
   }
 

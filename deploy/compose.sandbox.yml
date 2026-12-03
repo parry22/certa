@@ -69,6 +69,8 @@ services:
       FAUCET_PRIVATE_KEY: ${FAUCET_PRIVATE_KEY:?}
       SANDBOX_TIME_TRAVEL_PRIVATE_KEY: ${SANDBOX_TIME_TRAVEL_PRIVATE_KEY:?}
       CERTA_MOCK_KYB_DELAY_SECONDS: "5"
+      # Proxy addresses or hop count to trust for the client IP (Coolify's proxy). Optional.
+      API_TRUST_PROXY: ${API_TRUST_PROXY:-}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -99,7 +101,11 @@ services:
 
   hedger:
     build: { <<: *build, target: hedger }
-    environment: *app-env
+    environment:
+      <<: *app-env
+      # With mock venues the risk loop runs here and must be able to pause new locks
+      # (RISK role on the sandbox RiskManager).
+      RISK_PRIVATE_KEY: ${RISK_PRIVATE_KEY:?}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }

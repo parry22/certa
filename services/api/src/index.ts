@@ -4,7 +4,7 @@ import { createDb, pingDb, requireAppRole } from "@certa/db";
 import { PrismaReconciliationStore } from "@certa/hedging";
 import { RedisRequestLimiter, secretBoxFor } from "@certa/platform";
 import { createHealthRedis, createRedis, onShutdown, pingRedis } from "@certa/runtime";
-import { buildApi } from "./app.js";
+import { buildApi, trustProxyFrom } from "./app.js";
 import { lockChainFromConfig, quotingFromEnv, sandboxChainFromConfig } from "./v1/wiring.js";
 
 const config = loadConfig();
@@ -28,6 +28,8 @@ const app = buildApi({
   adapters,
   checks: { db: () => pingDb(db), redis: () => pingRedis(redis) },
   logger: true,
+  // Behind Coolify's proxy, so rate limits and sign-up limits count the client, not the proxy.
+  trustProxy: trustProxyFrom(process.env.API_TRUST_PROXY),
   reviews: new PrismaReconciliationStore(db),
   ...(process.env.ADMIN_API_TOKEN ? { adminToken: process.env.ADMIN_API_TOKEN } : {}),
   v1: {

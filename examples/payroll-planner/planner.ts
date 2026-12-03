@@ -49,8 +49,10 @@ await certa.customers.startKyb(company.id, { company: "Example Payroll Ltd", cou
 await certa.customers.waitForKyb(company.id);
 if (lockThem) {
   await certa.sandbox.faucet({ customerId: company.id }).catch((e: unknown) => {
-    // Once per organisation a day: a second run today uses the wallet it already funded.
+    // Once per organisation per 24 hours. Each run makes a new company and wallet, so on a
+    // second run this wallet stays empty and the locks below are refused: use a new key.
     if (!(e instanceof CertaError && e.code === "RATE_LIMITED")) throw e;
+    console.warn("Faucet already used by this organisation today: locks will lack funds.\n");
   });
 }
 
@@ -63,7 +65,7 @@ console.log(
     "Pay date".padEnd(12),
     "USDC".padStart(9),
     "EURC guaranteed".padStart(19),
-    "Fee".padStart(8),
+    "Fee+markup".padStart(10),
     "Deposit".padStart(9),
     "Lock",
   ].join("  "),
@@ -83,8 +85,10 @@ for (const r of rows) {
       const done = await certa.locks.waitFor(lock.id, ["active", "expired"]);
       lockNote = `${done.status} ${done.id.slice(0, 8)}`;
     }
+    // Certa's fee plus your partner markup: what the company pays on top of the deposit.
+    const fee = BigInt(quote.fee) + BigInt(quote.partnerMarkup);
     totalEurc += BigInt(quote.receiveAmount);
-    totalFee += BigInt(quote.fee) + BigInt(quote.partnerMarkup);
+    totalFee += fee;
     totalDeposit += BigInt(quote.deposit);
     console.log(
       [
@@ -92,7 +96,7 @@ for (const r of rows) {
         r.payDate.padEnd(12),
         show(r.usdc).padStart(9),
         show(quote.receiveAmount).padStart(19),
-        show(quote.fee).padStart(8),
+        show(fee).padStart(10),
         show(quote.deposit).padStart(9),
         lockNote,
       ].join("  "),
@@ -104,7 +108,7 @@ for (const r of rows) {
   }
 }
 console.log(
-  `\nTotal: ${show(totalEurc)} EURC guaranteed, ${show(totalFee)} USDC in fees, ` +
+  `\nTotal: ${show(totalEurc)} EURC guaranteed, ${show(totalFee)} USDC in fees and markup, ` +
     `${show(totalDeposit)} USDC in deposits (returned at settlement).`,
 );
 if (!lockThem) console.log("Quotes only. Run with --lock to lock these rates.");

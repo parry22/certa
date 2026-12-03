@@ -33,10 +33,13 @@ def verify_webhook(
     """True when header is a fresh signature of raw_body by secret (or any of secret's entries)."""
     if not header:
         return False
-    body = raw_body.decode() if isinstance(raw_body, bytes) else raw_body
+    try:
+        body = raw_body if isinstance(raw_body, bytes) else raw_body.encode()
+    except UnicodeError:
+        return False
     parts = [p.split("=", 1) for p in header.split(",") if "=" in p]
     ts = [v.strip() for k, v in parts if k.strip() == "t"]
-    if not ts or not ts[0].isdigit():
+    if not ts or not (ts[0].isascii() and ts[0].isdigit()):
         return False
     t = int(ts[0])
     if abs((time.time() if now is None else now) - t) > tolerance_seconds:
@@ -44,10 +47,18 @@ def verify_webhook(
     given = [v.strip() for k, v in parts if k.strip() == "v1"]
     secrets = [secret] if isinstance(secret, str) else list(secret)
     for s in secrets:
-        want = hmac.new(s.encode(), f"{t}.{body}".encode(), hashlib.sha256).hexdigest()
-        if any(hmac.compare_digest(g, want) for g in given):
+        want = hmac.new(s.encode(), f"{t}.".encode() + body, hashlib.sha256).hexdigest().encode()
+        if any(_equal(g, want) for g in given):
             return True
     return False
+
+
+def _equal(given: str, want: bytes) -> bool:
+    # compare_digest refuses non-ASCII str, so compare bytes; anything unencodable is a mismatch.
+    try:
+        return hmac.compare_digest(given.encode(), want)
+    except UnicodeError:
+        return False
 
 
 def construct_event(

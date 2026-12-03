@@ -39,8 +39,18 @@ type QuoteBody = {
   markupBps?: number;
 };
 
-/** Map an engine refusal to the public error. */
-export function refusal(e: unknown): never {
+/**
+ * Seconds until a refused quote may be retried. The per-customer cap counts in fixed one-minute
+ * windows, so without timing from the engine it is the seconds left in the current minute.
+ */
+export function retryAfterSeconds(e: Refusal, now: Date): number {
+  const given = e.detail?.retryAfterSeconds;
+  if (typeof given === "number" && Number.isFinite(given)) return Math.max(1, Math.ceil(given));
+  return Math.max(1, Math.ceil((60_000 - (now.getTime() % 60_000)) / 1000));
+}
+
+/** Map an engine refusal to the public error. `now` is the engine's clock, for Retry-After. */
+export function refusal(e: unknown, now: Date = new Date()): never {
   if (e instanceof Refusal) {
     const issues = (e.detail?.issues ?? []) as Array<{ path: string }>;
     throw new ApiError(
@@ -49,6 +59,8 @@ export function refusal(e: unknown): never {
       e.message,
       issues[0]?.path ? issues[0].path : null,
       e.detail,
+      // Every 429 says when to come back (decision P11).
+      e.status === 429 ? { "Retry-After": String(retryAfterSeconds(e, now)) } : {},
     );
   }
   throw e;
@@ -102,6 +114,20 @@ export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
       if (!d) throw unavailable();
       const p = c.principal;
       const b = c.body;
+      // A customer token lives in the customer's browser: the markup and where the payout goes
+      // are the partner's to choose, from its server (decision X9).
+      if (p.customerId) {
+        for (const field of ["markupBps", "receiver"] as const) {
+          if (b[field] !== undefined) {
+            throw new ApiError(
+              403,
+              "FORBIDDEN",
+              `A customer token cannot set ${field}. Leave it out: the organisation's default markup applies and the payout goes to the customer's wallet. To set it, quote from your server with an API key.`,
+              field,
+            );
+          }
+        }
+      }
       const customer = await customerOf(c.db, p, b.customerId);
       if (customer.kybStatus !== "approved") {
         throw new ApiError(
@@ -166,7 +192,7 @@ export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
           mode: p.mode,
           caller: callerOf(p),
         },
-      ).catch(refusal);
+      ).catch((e: unknown) => refusal(e, d.engine.clock.now()));
       // Read back, so the answer is the stored quote (createdAt included), as GET returns it.
       const stored = (await engine.quotes.get(q.quoteId)) as StoredQuote & { createdAt: Date };
       return { status: 201, body: quoteView(stored, "open", q.eip712.signer) };
@@ -228,7 +254,7 @@ export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
         tier: org.feeTier,
         markupBps: org.markupBps,
       },
-    ).catch(refusal);
+    ).catch((e: unknown) => refusal(e, d.engine.clock.now()));
     return {
       status: 200,
       body: {

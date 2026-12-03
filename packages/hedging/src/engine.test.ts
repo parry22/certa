@@ -472,6 +472,41 @@ describe("reconciliation", () => {
     expect(s.paused).toEqual([]);
   });
 
+  it("reads the chain at the block the mirror has indexed, so a newer lock is no mismatch", async () => {
+    const s = await setup();
+    // Block 101 has a third lock the indexer (cursor at block 100) has not reached yet.
+    const c = lock("sell_base", 5_000n, T0);
+    const late = { ...c, reserve: c.reserve! };
+    const at: Array<bigint | undefined> = [];
+    const chainAt = {
+      locks: async (b?: bigint) => {
+        at.push(b);
+        return b !== undefined && b <= 100n ? s.chain : [...s.chain, late];
+      },
+      netExposure: async (_p: unknown, b?: bigint) =>
+        b !== undefined && b <= 100n ? 60_000n * USDC : 65_000n * USDC,
+      reservedAssets: async (b?: bigint) =>
+        b !== undefined && b <= 100n ? s.pool.reserved : s.pool.reserved + late.reserve,
+    };
+    const deps = {
+      chain: chainAt,
+      mirror: s.locks,
+      venues: s.venues,
+      hedges: s.store,
+      events: s.events,
+      runs: s.runs,
+      actions: { alert: async () => {}, pause: async () => {} },
+      clock: s.clock,
+      pairs: [PAIR],
+    };
+    // Read at the latest block (no cursor), the run races the indexer and reports mismatches.
+    expect((await new Reconciler(deps).run()).ok).toBe(false);
+    // Read at the cursor, the same chain agrees.
+    const run = await new Reconciler({ ...deps, mirrorBlock: async () => 100n }).run();
+    expect(run.ok).toBe(true);
+    expect(at.at(-1)).toBe(100n);
+  });
+
   it("catches a lock row changed in the database", async () => {
     const s = await setup();
     s.locks.upsert({ ...s.a, usdcNotional: s.a.usdcNotional + 1n });

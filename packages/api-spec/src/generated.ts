@@ -674,9 +674,9 @@ export interface components {
       customerId: components["schemas"]["Uuid"];
       /** @description Which of the customer's wallets locks. Default the first. */
       wallet?: components["schemas"]["Address"];
-      /** @description Who receives the payout. Default the wallet. */
+      /** @description Who receives the payout. Default the wallet. A customer token cannot set it (`403 FORBIDDEN`); its quotes pay the wallet. */
       receiver?: components["schemas"]["Address"];
-      /** @description The partner's markup for this quote, 0 to 500. Default the partner's own. */
+      /** @description The partner's markup for this quote, 0 to 500. Default the partner's own. A customer token cannot set it (`403 FORBIDDEN`); its quotes carry the partner's default. */
       markupBps?: number;
     };
     Quote: {

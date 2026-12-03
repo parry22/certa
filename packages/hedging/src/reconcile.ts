@@ -35,12 +35,17 @@ export interface ChainLock {
   reserve: bigint;
 }
 
+/**
+ * The chain, read at block `at` when given (else at the latest block). Reconciliation reads at
+ * the block the mirror has indexed up to, so a lock created or settled in the last few blocks
+ * is not a mismatch only because the indexer has not reached it yet.
+ */
 export interface ChainState {
   /** Every lock the chain knows about. */
-  locks(): Promise<ChainLock[]>;
-  netExposure(pair: Pair): Promise<bigint>;
+  locks(at?: bigint): Promise<ChainLock[]>;
+  netExposure(pair: Pair, at?: bigint): Promise<bigint>;
   /** CertaPool.reservedAssets. */
-  reservedAssets(): Promise<bigint>;
+  reservedAssets(at?: bigint): Promise<bigint>;
 }
 
 /** The database's copy of every lock (all statuses). */
@@ -58,7 +63,16 @@ export interface ReconcilerDeps {
   actions: Pick<RiskActions, "alert" | "pause">;
   clock: Clock;
   pairs: readonly Pair[];
+  /**
+   * The last block the mirror has indexed (the LockManager indexer cursor), or null before the
+   * first range. When given, the chain is read at that block. Without it the chain is read at
+   * the latest block, which races the indexer.
+   */
+  mirrorBlock?: () => Promise<bigint | null>;
 }
+
+/** Attempts to read the mirror while its cursor stands still, before reading it anyway. */
+const MIRROR_READ_ATTEMPTS = 5;
 
 const FIELDS = ["pair", "side", "status", "usdcNotional", "eurcAmount"] as const;
 
@@ -114,13 +128,30 @@ export function compareLocks(chain: readonly ChainLock[], db: readonly LockView[
 export class Reconciler {
   constructor(private readonly d: ReconcilerDeps) {}
 
+  /**
+   * The mirror and the block it is complete up to. The indexer commits each range with its
+   * cursor, so a mirror read between two equal cursor reads is exactly the chain at that block.
+   */
+  async #readMirror(): Promise<{ at: bigint | undefined; dbLocks: LockView[] }> {
+    if (!this.d.mirrorBlock) return { at: undefined, dbLocks: await this.d.mirror.all() };
+    for (let attempt = 1; ; attempt++) {
+      const before = await this.d.mirrorBlock();
+      const dbLocks = await this.d.mirror.all();
+      const after = await this.d.mirrorBlock();
+      if (before === after || attempt >= MIRROR_READ_ATTEMPTS) {
+        return { at: after ?? undefined, dbLocks };
+      }
+    }
+  }
+
   async run(): Promise<ReconciliationRecord> {
     const startedAt = this.d.clock.now();
-    const [chainLocks, dbLocks] = await Promise.all([this.d.chain.locks(), this.d.mirror.all()]);
+    const { at, dbLocks } = await this.#readMirror();
+    const chainLocks = await this.d.chain.locks(at);
     const mismatches = compareLocks(chainLocks, dbLocks);
 
     for (const pair of this.d.pairs) {
-      const onchain = await this.d.chain.netExposure(pair);
+      const onchain = await this.d.chain.netExposure(pair, at);
       const mirrored = netExposure(dbLocks, pair);
       if (onchain !== mirrored) {
         mismatches.push({
@@ -134,7 +165,7 @@ export class Reconciler {
     }
 
     // The pool's reserves must be exactly the active locks' reserves, on-chain and mirrored.
-    const reserved = await this.d.chain.reservedAssets();
+    const reserved = await this.d.chain.reservedAssets(at);
     const activeReserve = (ls: ReadonlyArray<{ status: LockStatus; reserve?: bigint }>) =>
       ls.filter((l) => l.status === "active").reduce((sum, l) => sum + (l.reserve ?? 0n), 0n);
     const fromChain = activeReserve(chainLocks);

@@ -4,6 +4,7 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "@certa/db";
+import { PrismaBufferControl, toScaled } from "./buffers.js";
 import { Hedger } from "./hedger.js";
 import { Ledger } from "./ledger.js";
 import {
@@ -262,6 +263,37 @@ describe.skipIf(!url)("Postgres stores", { timeout: 30_000 }, () => {
       expect(
         await runs.review("00000000-0000-4000-8000-000000000000", { actor: "b", reason: "x", at }),
       ).toEqual({ status: "not_found" });
+    });
+  });
+  it("buffer widening survives a restart: no second widening, and restore still undoes it", async () => {
+    await inTx(async (tx) => {
+      const base = { model: CONFIG.pricing.model, feeTiers: CONFIG.fees.tiers };
+      const latestK = async () => {
+        const row = await tx.pricingParamVersion.findFirst({ orderBy: { version: "desc" } });
+        return row
+          ? (row.params as { model: { bufferK: string } }).model.bufferK
+          : base.model.bufferK;
+      };
+      const k0 = await latestK();
+      const first = new PrismaBufferControl(tx, base, "2");
+      expect(await first.widen("soft breach")).not.toBeNull();
+      const wide = await latestK();
+      expect(toScaled(wide)).toBe(toScaled(k0) * 2n);
+
+      // A restart: a fresh control knows nothing in memory.
+      const again = new PrismaBufferControl(tx, base, "2");
+      expect(await again.widen("another soft breach")).toBeNull();
+      expect(await latestK()).toBe(wide);
+      expect(await again.restore()).not.toBeNull();
+      expect(toScaled(await latestK())).toBe(toScaled(k0));
+
+      // Each change wrote its audit row.
+      const audits = await tx.auditLog.findMany({
+        where: { actor: "risk-monitor", action: "pricing.params.set" },
+        orderBy: { id: "desc" },
+        take: 2,
+      });
+      expect(audits.map((a) => (a.reason ?? "").split(" ")[0])).toEqual(["restore", "widen"]);
     });
   });
 });

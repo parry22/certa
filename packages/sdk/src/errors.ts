@@ -1,9 +1,15 @@
 /** An error from the Certa API, or from reaching it. */
 export class CertaError extends Error {
   override name = "CertaError";
-  /** HTTP status; 0 when the API was not reached or a wait timed out. */
+  /**
+   * HTTP status; 0 when the API was not reached, a wait timed out, or the SDK refused a
+   * response (`SECRET_NOT_REPLAYED`).
+   */
   readonly status: number;
-  /** The API's error code (`QUOTE_EXPIRED`, `KYB_REQUIRED`…), or `NETWORK_ERROR` / `TIMEOUT`. */
+  /**
+   * The API's error code (`QUOTE_EXPIRED`, `KYB_REQUIRED`…), or the SDK's own `NETWORK_ERROR`,
+   * `TIMEOUT` or `SECRET_NOT_REPLAYED`.
+   */
   readonly code: string;
   /** The request field at fault, if any. */
   readonly field: string | null;

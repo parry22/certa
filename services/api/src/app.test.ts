@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "@certa/config";
 import { createAdapters, type FxVenue } from "@certa/adapters";
 import { MemoryReconciliationStore, MemoryRiskEventStore } from "@certa/hedging";
-import { buildApi } from "./app.js";
+import { buildApi, trustProxyFrom } from "./app.js";
 
 const env = { DATABASE_URL: "postgresql://x", REDIS_URL: "redis://x" };
 const opts = { localDeploymentsFile: null };
@@ -65,6 +65,47 @@ describe("GET /health", { timeout: 15_000 }, () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().adapters.fxVenue).toBe("real");
+  });
+});
+
+describe("behind a proxy", { timeout: 15_000 }, () => {
+  const clientIp = async (trustProxy?: string | false) => {
+    const app = buildApi({
+      config,
+      adapters: createAdapters(config),
+      checks: up,
+      ...(trustProxy !== undefined ? { trustProxy } : {}),
+    });
+    app.get("/ip", async (req) => ({ ip: req.ip }));
+    // inject() connects from 127.0.0.1.
+    const res = await app.inject({
+      method: "GET",
+      url: "/ip",
+      headers: { "x-forwarded-for": "203.0.113.7" },
+    });
+    return res.json().ip as string;
+  };
+
+  it("believes X-Forwarded-For only from a proxy it trusts", async () => {
+    expect(await clientIp()).toBe("127.0.0.1");
+    expect(await clientIp(false)).toBe("127.0.0.1");
+    expect(await clientIp("127.0.0.1")).toBe("203.0.113.7");
+    expect(await clientIp("10.0.0.0/8,127.0.0.0/8")).toBe("203.0.113.7");
+    expect(await clientIp("10.0.0.0/8")).toBe("127.0.0.1");
+  });
+
+  it("reads API_TRUST_PROXY: off when unset, else proxy addresses, never everyone", () => {
+    expect(trustProxyFrom(undefined)).toBe(false);
+    expect(trustProxyFrom("")).toBe(false);
+    expect(trustProxyFrom("  ")).toBe(false);
+    expect(trustProxyFrom(" 10.0.0.0/8, 127.0.0.1 ,uniquelocal")).toBe(
+      "10.0.0.0/8,127.0.0.1,uniquelocal",
+    );
+    expect(trustProxyFrom("fd00::/8")).toBe("fd00::/8");
+    // A hop count is refused too: Fastify ignores it for req.ip (it cannot check the peer).
+    for (const bad of ["true", "*", "1", "0.0.0.0/0", "::/0", "proxy.internal", "10.0.0.0/33"]) {
+      expect(() => trustProxyFrom(bad), bad).toThrow(/API_TRUST_PROXY/);
+    }
   });
 });
 

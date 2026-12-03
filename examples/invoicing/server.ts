@@ -66,7 +66,7 @@ async function invoicePage(inv: Invoice): Promise<string> {
   });
   const button =
     inv.status === "open"
-      ? `<certa-lock-button api-url="${esc(certa.baseUrl)}" token="${esc(token!)}"
+      ? `<certa-lock-button api-url="${esc(certa.baseUrl)}" token="${esc(token)}"
            customer-id="${esc(inv.customerId)}" amount="${inv.usdc}" tenor="${inv.dueInSeconds}"
            theme="light" counterparty="Certa (testnet)"${DOCS ? ` terms-url="${esc(DOCS)}/sandbox-terms"` : ""}></certa-lock-button>`
       : `<p>Rate locked (lock ${esc(inv.lockId ?? "")}). Status: <strong>${inv.status}</strong>.</p>`;

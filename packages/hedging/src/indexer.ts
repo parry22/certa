@@ -14,8 +14,11 @@
  */
 import type { Prisma } from "@certa/db";
 import {
+  ESCROW_EVENTS,
+  FEE_ROUTER_EVENTS,
   HEDGE_VAULT_EVENTS,
   LOCK_MANAGER_EVENTS,
+  ORACLE_ADAPTER_EVENTS,
   POOL_EVENTS,
   RISK_MANAGER_EVENTS,
   SETTLEMENT_EVENTS,
@@ -122,11 +125,16 @@ export interface EventStream {
   abi: Abi;
 }
 
-const STREAM_ABIS: Record<string, Abi> = {
+export const STREAM_ABIS: Record<string, Abi> = {
   Settlement: SETTLEMENT_EVENTS,
   RiskManager: RISK_MANAGER_EVENTS,
   CertaPool: POOL_EVENTS,
   HedgeVault: HEDGE_VAULT_EVENTS,
+  // Fees, partner markups, deposit releases and owed (deferred) payments, so every payout has
+  // a trail in Postgres; and oracle configuration changes.
+  FeeRouter: FEE_ROUTER_EVENTS,
+  CollateralEscrow: ESCROW_EVENTS,
+  OracleAdapter: ORACLE_ADAPTER_EVENTS,
 };
 
 /** The record-only streams for the contracts in config that exist. */

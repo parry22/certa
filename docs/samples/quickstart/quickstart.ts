@@ -1,5 +1,6 @@
 // Quickstart: from a sandbox key to a settled lock.
-// Run: CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… npx tsx quickstart.ts
+// Save as quickstart.mts (it uses top-level await), then run:
+// CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… npx tsx quickstart.mts
 import { Certa } from "@certa/sdk";
 
 const certa = new Certa({

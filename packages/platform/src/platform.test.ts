@@ -21,6 +21,7 @@ import {
   randomToken,
   requestHash,
   requireScope,
+  safeError,
   secretBoxFor,
   send,
   sign,
@@ -103,6 +104,62 @@ describe("webhook signatures", () => {
     expect(() => checkUrlShape("https://169.254.169.254/latest", strict)).toThrow(/public/);
     expect(() => checkUrlShape("https://u:p@example.com", strict)).toThrow(/credentials/);
     expect(checkUrlShape("https://example.com/hook", strict).host).toBe("example.com");
+  });
+
+  it("judges an IPv4 address carried inside IPv6 as that IPv4 address", () => {
+    for (const ip of [
+      // IPv4-mapped, dotted and hex (the URL parser writes [::ffff:169.254.169.254] as hex).
+      "::ffff:127.0.0.1",
+      "::ffff:7f00:1",
+      "::ffff:169.254.169.254",
+      "::ffff:a9fe:a9fe",
+      "::FFFF:A9FE:A9FE",
+      "0:0:0:0:0:ffff:a9fe:a9fe",
+      "::ffff:10.0.0.1",
+      "::ffff:0:0",
+      // IPv4-translated (::ffff:0:a.b.c.d).
+      "::ffff:0:127.0.0.1",
+      "::ffff:0:a9fe:a9fe",
+      // IPv4-compatible (deprecated): ::/96 is refused outright.
+      "::127.0.0.1",
+      "::7f00:1",
+      "::8.8.8.8",
+      // 6to4, NAT64 and Teredo carry an IPv4 address too: refused outright.
+      "2002:7f00:1::",
+      "2002:808:808::1",
+      "64:ff9b::7f00:1",
+      "64:ff9b::8.8.8.8",
+      "64:ff9b:1::a9fe:a9fe",
+      "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+    ]) {
+      expect(isPublicAddress(ip), ip).toBe(false);
+    }
+    // A public IPv4 address stays public in its mapped forms.
+    expect(isPublicAddress("::ffff:8.8.8.8")).toBe(true);
+    expect(isPublicAddress("::ffff:808:808")).toBe(true);
+
+    const strict = { allowLocal: false };
+    for (const raw of [
+      "https://[::ffff:169.254.169.254]/latest",
+      "https://[::ffff:127.0.0.1]/x",
+      "https://[::ffff:0:127.0.0.1]/x",
+      "https://[::127.0.0.1]/x",
+      "https://[2002:a9fe:a9fe::]/x",
+      "https://[64:ff9b::169.254.169.254]/x",
+    ]) {
+      expect(() => checkUrlShape(raw, strict), raw).toThrow(/public/);
+    }
+  });
+
+  it("will not send to a name that resolves to a mapped private address", async () => {
+    const r = await send(
+      "https://hooks.example.com/x",
+      "{}",
+      "t=1",
+      { allowLocal: false },
+      async () => ["::ffff:a9fe:a9fe"],
+    );
+    expect(r.error).toBe("hooks.example.com resolves to a private address.");
   });
 
   it("will not send to a name that resolves to a private address", async () => {
@@ -365,5 +422,45 @@ describe("request limits", () => {
     for (let i = 0; i < 150; i++) if ((await l.take("k", 1_000)).ok) later++;
     expect(later).toBe(100);
     expect((await l.take("other", 1_000)).ok).toBe(true);
+  });
+});
+
+describe("safeError", () => {
+  it("keeps viem's short message and drops the RPC URL a provider key may sit in", () => {
+    const viemLike = Object.assign(
+      new Error(
+        "HTTP request failed.\n\nURL: https://arc-testnet.example.com/v2/SECRETKEY123\nRequest body: {}",
+      ),
+      { name: "HttpRequestError", shortMessage: "HTTP request failed.", code: -32603 },
+    );
+    expect(safeError(viemLike)).toEqual({
+      message: "HTTP request failed.",
+      name: "HttpRequestError",
+      code: "-32603",
+    });
+  });
+
+  it("strips every URL from a plain message, database URLs included", () => {
+    const e = Object.assign(
+      new Error(
+        "connect to https://rpc.example.com/key/abc?x=1 and postgresql://app:hunter2@db:5432/certa failed",
+      ),
+      { code: "ECONNREFUSED" },
+    );
+    const s = safeError(e);
+    expect(s).toEqual({
+      message: "connect to <url> and <url> failed",
+      name: "Error",
+      code: "ECONNREFUSED",
+    });
+    expect(JSON.stringify(safeError({ shortMessage: "see http://x.test/SECRET" }))).not.toContain(
+      "SECRET",
+    );
+  });
+
+  it("copes with things that are not errors", () => {
+    expect(safeError("boom at https://x.test/k")).toEqual({ message: "boom at <url>" });
+    expect(safeError(undefined)).toEqual({ message: "undefined" });
+    expect(safeError(null)).toEqual({ message: "null" });
   });
 });

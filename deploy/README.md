@@ -48,7 +48,9 @@ database that already mirrors another LockManager's locks.
    | `FEEDER_PRIVATE_KEY`              | FEEDER role on both stand-in price feeds                  |
    | `SANDBOX_TIME_TRAVEL_PRIVATE_KEY` | TIME_TRAVEL role on the sandbox LockManager               |
    | `FAUCET_PRIVATE_KEY`              | the faucet wallet                                         |
+   | `RISK_PRIVATE_KEY`                | RISK role on the sandbox RiskManager (hedger's risk loop) |
    | `INDEXER_START_BLOCK`             | the sandbox deploy block                                  |
+   | `API_TRUST_PROXY` (optional)      | proxy IPs or CIDRs (comma list) trusted for the client IP |
 
    Use testnet-only keys, each holding only what its job needs. Never reuse a key that has
    held real funds.

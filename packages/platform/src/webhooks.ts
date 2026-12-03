@@ -71,11 +71,19 @@ for (const [net, bits] of [
 ] as const) {
   blocked4.addSubnet(net, bits, "ipv4");
 }
+// Prefixes that carry an IPv4 address are refused outright, whatever address they carry: a
+// receiver has no reason to use them, and judging the embedded address would mean decoding
+// each scheme. IPv4-mapped and IPv4-translated addresses are judged by the IPv4 address they
+// carry (in isPublicAddress) before this list; their prefixes are here as a backstop.
 const blocked6 = new BlockList();
 for (const [net, bits] of [
-  ["::", 128],
-  ["::1", 128],
-  ["64:ff9b::", 96],
+  ["::", 96], // unspecified, loopback and IPv4-compatible (::a.b.c.d, deprecated)
+  ["::ffff:0:0", 96], // IPv4-mapped
+  ["::ffff:0:0:0", 96], // IPv4-translated
+  ["64:ff9b::", 96], // NAT64
+  ["64:ff9b:1::", 48], // NAT64, local use
+  ["2001::", 32], // Teredo
+  ["2002::", 16], // 6to4
   ["fc00::", 7],
   ["fe80::", 10],
   ["ff00::", 8],
@@ -83,13 +91,46 @@ for (const [net, bits] of [
   blocked6.addSubnet(net, bits, "ipv6");
 }
 
+/** The eight 16-bit words of an IPv6 address, or null if it does not parse. */
+function ipv6Words(ip: string): number[] | null {
+  let host: string;
+  try {
+    // The URL parser normalises every spelling (dotted tails, case, zeros) to compressed hex.
+    host = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
+  const [head = "", tail] = host.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const words =
+    tail === undefined ? h : [...h, ...Array<string>(8 - h.length - t.length).fill("0"), ...t];
+  if (words.length !== 8) return null;
+  return words.map((w) => parseInt(w, 16));
+}
+
+/**
+ * The IPv4 address an IPv4-mapped (::ffff:a.b.c.d) or IPv4-translated (::ffff:0:a.b.c.d)
+ * address carries, in either the dotted or the hex spelling; null for any other address.
+ */
+function embeddedIpv4(w: number[]): string | null {
+  const zero = (n: number) => w.slice(0, n).every((x) => x === 0);
+  const mapped = zero(5) && w[5] === 0xffff;
+  const translated = zero(4) && w[4] === 0xffff && w[5] === 0;
+  if (!mapped && !translated) return null;
+  return [w[6]! >> 8, w[6]! & 0xff, w[7]! >> 8, w[7]! & 0xff].join(".");
+}
+
 export function isPublicAddress(ip: string): boolean {
   const v = isIP(ip);
   if (v === 4) return !blocked4.check(ip, "ipv4");
   if (v !== 6) return false;
-  // An IPv4-mapped IPv6 address (::ffff:10.0.0.1) is judged as the IPv4 address it carries.
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
-  if (mapped) return isPublicAddress(mapped[1]!);
+  const words = ipv6Words(ip);
+  if (!words) return false;
+  // An IPv4-mapped IPv6 address (::ffff:10.0.0.1, ::ffff:a00:1) is judged as the IPv4 address
+  // it carries.
+  const v4 = embeddedIpv4(words);
+  if (v4) return isPublicAddress(v4);
   return !blocked6.check(ip, "ipv6");
 }
 

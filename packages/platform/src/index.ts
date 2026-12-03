@@ -14,3 +14,4 @@ export * from "./kyb.js";
 export * from "./locks.js";
 export * from "./quotes.js";
 export * from "./sandbox.js";
+export * from "./safe-error.js";

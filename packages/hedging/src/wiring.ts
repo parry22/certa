@@ -28,6 +28,7 @@ import {
   type TxSigner,
 } from "./chain.js";
 import { Hedger } from "./hedger.js";
+import { Indexer } from "./indexer.js";
 import { Ledger } from "./ledger.js";
 import { HedgeLoop, RiskLoop, ServiceRiskActions, type LoopLog, type PairLock } from "./loops.js";
 import {
@@ -283,6 +284,15 @@ export function wireEngine(
           actions,
           clock,
           pairs,
+          mirrorBlock: async () => {
+            const id = Indexer.cursorOf(
+              config.chain.id,
+              "LockManager",
+              chainAddresses(config.contracts).LockManager,
+            );
+            const c = await db.indexerCursor.findUnique({ where: { id } });
+            return c ? c.blockNumber : null;
+          },
         })
       : null;
     return { loop, monitor, reconciler, buffers, actions };

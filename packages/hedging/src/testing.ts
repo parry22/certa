@@ -95,6 +95,8 @@ export class RecordingActions implements RiskActions {
   paused = false;
   widened = false;
   pauseFails = false;
+  /** Every call to pause, including failed ones and calls when already paused. */
+  pauseAttempts = 0;
   async alert(e: RiskEventRecord, opts: { page: boolean }) {
     this.calls.push({
       kind: opts.page ? "page" : "alert",
@@ -110,6 +112,7 @@ export class RecordingActions implements RiskActions {
     this.widened = false;
   }
   async pause(reason: string) {
+    this.pauseAttempts += 1;
     if (this.pauseFails) throw new Error("pause transaction failed");
     if (!this.paused) this.calls.push({ kind: "pause", detail: reason });
     this.paused = true;

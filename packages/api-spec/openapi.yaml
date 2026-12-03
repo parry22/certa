@@ -1253,10 +1253,10 @@ components:
           description: Which of the customer's wallets locks. Default the first.
           $ref: "#/components/schemas/Address"
         receiver:
-          description: Who receives the payout. Default the wallet.
+          description: Who receives the payout. Default the wallet. A customer token cannot set it (`403 FORBIDDEN`); its quotes pay the wallet.
           $ref: "#/components/schemas/Address"
         markupBps:
-          description: The partner's markup for this quote, 0 to 500. Default the partner's own.
+          description: The partner's markup for this quote, 0 to 500. Default the partner's own. A customer token cannot set it (`403 FORBIDDEN`); its quotes carry the partner's default.
           type: integer
           minimum: 0
           maximum: 500
