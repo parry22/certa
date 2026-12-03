@@ -283,7 +283,8 @@ describe("acceptance: a seeded month of random locks", () => {
       pairs: [PAIR],
     }).run();
     expect(run.mismatches).toEqual([]);
-  }, 300_000);
+    // About 50 s alone; 350 s on a CI runner while every package builds at once.
+  }, 900_000);
 });
 
 describe("acceptance: shocks are detected within 30 seconds", () => {
