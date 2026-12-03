@@ -2,8 +2,16 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { applyBps, convert, formatMoney, parseMoney, type Rate } from "@certa/money";
-import { LINKS } from "../lib/links";
+import { applyBps, formatMoney, formatRate, fromMinorString, type Rate } from "@certa/money";
+import {
+  bpsPercent,
+  indicativeMoney,
+  maturityDate,
+  maturityDateTime,
+  parseUsdc,
+} from "../lib/indicative";
+import { demoHref, LINKS } from "../lib/links";
+import { useIndicative, type CalculatorTerms } from "../lib/use-indicative";
 
 const TENOR_PRESETS = [
   { label: "48h", days: 2 },
@@ -17,46 +25,56 @@ const TENOR_PRESETS = [
 export function PricingWorkbench({
   rateScaled,
   rateDate,
-  now,
+  terms,
+  nowMs,
 }: {
   rateScaled: string;
   rateDate: string;
-  now: string;
+  terms: CalculatorTerms;
+  nowMs: number;
 }) {
   const rate: Rate = useMemo(
     () => ({ scaled: BigInt(rateScaled), base: "USDC", quote: "EURC" }),
     [rateScaled],
   );
+  const maxLimit = useMemo(
+    () => fromMinorString(terms.maxPerLockUsdcMinor, "USDC"),
+    [terms.maxPerLockUsdcMinor],
+  );
+  // Presets scale with the per-lock maximum from config: $5,000 … $100,000 at $100K.
+  const presets = useMemo(
+    () => [20n, 10n, 2n, 1n].map((d) => (maxLimit.minor / d / 1_000_000n).toString()),
+    [maxLimit],
+  );
   const [amountInput, setAmountInput] = useState("25000");
   const [days, setDays] = useState(30);
   const [markupBps, setMarkupBps] = useState(0);
 
-  const amount = useMemo(() => {
-    try {
-      const m = parseMoney(amountInput.replace(/,/g, "").trim() || "0", "USDC");
-      return m.minor > 0n ? m : null;
-    } catch {
-      return null;
-    }
-  }, [amountInput]);
-
-  const maxLimit = parseMoney("50000", "USDC");
+  const amount = useMemo(() => parseUsdc(amountInput), [amountInput]);
   const overLimit = amount !== null && amount.minor > maxLimit.minor;
-  const payout = amount && !overLimit ? convert(amount, rate, "floor") : null;
-  const deposit = amount && !overLimit ? applyBps(amount, 500n, "ceil") : null;
-  const baseFee = amount && !overLimit ? applyBps(amount, 30n, "ceil") : null;
+  const tenorSeconds = days * 86400;
+  const quote = useIndicative({
+    amount,
+    tenorSeconds,
+    fallbackRate: rate,
+    terms,
+    nowMs,
+    disabled: overLimit,
+  });
+  const figures = quote ? indicativeMoney(quote) : null;
+  const payout = figures?.receive ?? null;
+  const deposit = figures?.deposit ?? null;
+  const baseFee = figures?.fee ?? null;
   const partnerMarkup =
     amount && !overLimit && markupBps > 0 ? applyBps(amount, BigInt(markupBps), "ceil") : null;
+  const maxLabel = formatMoney(maxLimit, { display: "code" }).replace(".00 ", " ");
+  const maxWhole = maxLabel.replace(" USDC", "");
 
-  const maturityLabel = useMemo(() => {
-    const d = new Date(new Date(now).getTime() + days * 86400 * 1000);
-    return d.toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-  }, [days, now]);
+  const maturityLabel = quote
+    ? days <= 2
+      ? maturityDateTime(quote.maturity)
+      : maturityDate(quote.maturity)
+    : maturityDate(new Date(nowMs + tenorSeconds * 1000).toISOString());
 
   return (
     <div className="grid gap-8 lg:grid-cols-12">
@@ -65,26 +83,32 @@ export function PricingWorkbench({
           <div>
             <label
               htmlFor="pricer-amount"
-              className="font-mono-ui block text-[11px] tracking-[0.14em] text-[#737373] uppercase"
+              className="font-mono-ui block text-[11px] tracking-[0.14em] text-[#808080] uppercase"
             >
               Notional Amount (USDC)
             </label>
             <input
               id="pricer-amount"
               type="text"
+              inputMode="decimal"
               value={amountInput}
               onChange={(e) => setAmountInput(e.target.value)}
               className="mt-2 h-12 w-full rounded-xl border border-white/[0.12] bg-[#0a0a0a] px-4 text-xl font-medium text-white outline-none focus:border-white/40"
             />
             <div className="mt-2.5 flex flex-wrap gap-2">
-              {["5000", "10000", "25000", "50000"].map((val) => (
+              {presets.map((val) => (
                 <button
                   key={val}
                   type="button"
+                  aria-pressed={amountInput === val}
                   onClick={() => setAmountInput(val)}
-                  className="rounded-full border border-white/[0.1] bg-[#1b1b1b] px-3 py-1 font-mono-ui text-xs text-[#8c8c8c] transition hover:text-white"
+                  className={`rounded-full px-3 py-1 font-mono-ui text-xs transition ${
+                    amountInput === val
+                      ? "bg-white text-[#0a0a0a]"
+                      : "border border-white/[0.1] bg-[#1b1b1b] text-[#8c8c8c] hover:text-white"
+                  }`}
                 >
-                  ${Number(val).toLocaleString("en-US")}
+                  ${BigInt(val).toLocaleString("en-US")}
                 </button>
               ))}
             </div>
@@ -94,7 +118,7 @@ export function PricingWorkbench({
             <div className="flex items-center justify-between">
               <label
                 htmlFor="pricer-days"
-                className="font-mono-ui text-[11px] tracking-[0.14em] text-[#737373] uppercase"
+                className="font-mono-ui text-[11px] tracking-[0.14em] text-[#808080] uppercase"
               >
                 Tenor ({days} days)
               </label>
@@ -114,6 +138,7 @@ export function PricingWorkbench({
                 <button
                   key={p.label}
                   type="button"
+                  aria-pressed={days === p.days}
                   onClick={() => setDays(p.days)}
                   className={`rounded-full px-3 py-1 font-mono-ui text-xs transition ${
                     days === p.days
@@ -131,11 +156,11 @@ export function PricingWorkbench({
             <div className="flex items-center justify-between">
               <label
                 htmlFor="pricer-markup"
-                className="font-mono-ui text-[11px] tracking-[0.14em] text-[#737373] uppercase"
+                className="font-mono-ui text-[11px] tracking-[0.14em] text-[#808080] uppercase"
               >
                 Partner Markup ({(markupBps / 100).toFixed(2)}%)
               </label>
-              <span className="font-mono-ui text-xs text-[#737373]">0% – 5% optional</span>
+              <span className="font-mono-ui text-xs text-[#808080]">0% – 5% optional</span>
             </div>
             <input
               id="pricer-markup"
@@ -152,18 +177,18 @@ export function PricingWorkbench({
       </div>
 
       <div className="fyn-card flex flex-col justify-between rounded-2xl p-7 sm:p-9 lg:col-span-6">
-        {payout && deposit && baseFee ? (
+        {quote && payout && deposit && baseFee && amount ? (
           <>
             <div>
               <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
                 <span className="text-sm font-medium text-white">Indicative Quote</span>
                 <span className="font-mono-ui text-[11px] tracking-[0.12em] text-[#8c8c8c] uppercase">
-                  ECB REF · {rateDate}
+                  {quote.source === "api" ? "SANDBOX /v1/rates" : `ECB REF · ${rateDate}`}
                 </span>
               </div>
 
               <div className="mt-6">
-                <p className="font-mono-ui text-[11px] tracking-[0.14em] text-[#737373] uppercase">
+                <p className="font-mono-ui text-[11px] tracking-[0.14em] text-[#808080] uppercase">
                   Guaranteed Payout
                 </p>
                 <p
@@ -173,36 +198,47 @@ export function PricingWorkbench({
                   {formatMoney(payout)}{" "}
                   <span className="text-lg font-normal text-[#8c8c8c]">EURC</span>
                 </p>
+                <p className="font-mono-ui mt-2 text-[11px] text-[#808080]" role="status">
+                  Rate{" "}
+                  {formatRate({ scaled: BigInt(quote.rateScaled), base: "USDC", quote: "EURC" }, 4)}{" "}
+                  EURC per USDC · {quote.label}
+                </p>
               </div>
 
               <dl className="mt-7 divide-y divide-white/[0.06] border-t border-white/[0.06] text-[14px]">
-                <div className="flex justify-between py-3">
+                <div className="flex justify-between gap-4 py-3">
                   <dt className="text-[#8c8c8c]">Maturity Date</dt>
-                  <dd className="font-mono-ui text-white">{maturityLabel}</dd>
+                  <dd className="font-mono-ui text-right text-white">{maturityLabel}</dd>
                 </div>
-                <div className="flex justify-between py-3">
-                  <dt className="text-[#8c8c8c]">Escrow Deposit (5%)</dt>
+                <div className="flex justify-between gap-4 py-3">
+                  <dt className="text-[#8c8c8c]">
+                    Escrow Deposit ({bpsPercent(terms.depositBps)})
+                  </dt>
                   <dd className="font-mono-ui text-white">
                     {formatMoney(deposit, { display: "code" })}
                   </dd>
                 </div>
-                <div className="flex justify-between py-3">
-                  <dt className="text-[#8c8c8c]">Protocol Fee (0.30%)</dt>
+                <div className="flex justify-between gap-4 py-3">
+                  <dt className="text-[#8c8c8c]">Protocol Fee ({bpsPercent(terms.feeBps)})</dt>
                   <dd className="font-mono-ui text-white">
                     {formatMoney(baseFee, { display: "code" })}
                   </dd>
                 </div>
                 {partnerMarkup ? (
-                  <div className="flex justify-between py-3">
+                  <div className="flex justify-between gap-4 py-3">
                     <dt className="text-[#8c8c8c]">Partner Markup Revenue</dt>
                     <dd className="font-mono-ui text-white">
                       {formatMoney(partnerMarkup, { display: "code" })}
                     </dd>
                   </div>
                 ) : null}
-                <div className="flex justify-between py-3">
+                <div className="flex justify-between gap-4 py-3">
                   <dt className="text-[#8c8c8c]">Settlement Fee</dt>
                   <dd className="font-mono-ui text-white">0.00 USDC</dd>
+                </div>
+                <div className="flex justify-between gap-4 py-3">
+                  <dt className="text-[#8c8c8c]">Counterparty</dt>
+                  <dd className="font-mono-ui text-right text-white">{terms.counterparty}</dd>
                 </div>
               </dl>
             </div>
@@ -214,7 +250,7 @@ export function PricingWorkbench({
                   ›
                 </span>
               </a>
-              <Link href="/demo" className="fyn-pill-dark">
+              <Link href={demoHref("runway")} className="fyn-pill-dark">
                 <span>Request block quote</span>
                 <span className="fyn-chevron" aria-hidden="true">
                   ›
@@ -229,9 +265,19 @@ export function PricingWorkbench({
             </h2>
             <p className="mt-2 text-[14px] text-[#8c8c8c]">
               {overLimit
-                ? "Self-serve quotes support up to 50,000 USDC per lock. Book a demo for higher desk limits."
-                : "Enter a positive USDC amount up to 50,000."}
+                ? `Self-serve quotes support up to ${maxLabel} per lock. Book a demo for higher desk limits.`
+                : `Enter a positive USDC amount up to ${maxWhole}.`}
             </p>
+            {overLimit ? (
+              <div className="mt-6">
+                <Link href={demoHref("runway")} className="fyn-pill-dark">
+                  <span>Request block quote</span>
+                  <span className="fyn-chevron" aria-hidden="true">
+                    ›
+                  </span>
+                </Link>
+              </div>
+            ) : null}
           </div>
         )}
       </div>

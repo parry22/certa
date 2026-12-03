@@ -3,10 +3,21 @@
 import { useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { applyBps, convert, formatMoney, parseMoney, type Rate } from "@certa/money";
+import { applyBps, formatMoney, formatRate, fromMinorString, type Rate } from "@certa/money";
 import { CONTRACTS, LOCK_ONE as L, short, txUrl, utc } from "../lib/contracts";
+import {
+  bpsPercent,
+  indicativeMoney,
+  maturityDate,
+  maturityDateTime,
+  parseUsdc,
+  wholeUsdc,
+} from "../lib/indicative";
+import { LINKS, runwayNewLockHref } from "../lib/links";
+import { useIndicative, type CalculatorTerms } from "../lib/use-indicative";
 import ribbedOne from "../public/images/hero-ribbed-metal.jpg";
 import monolithImg from "../public/images/monolith-dark.jpg";
+import { AmbientVideo } from "./ambient-video";
 
 const QUICK_TENORS = [
   { label: "48 Hours", seconds: 48 * 3600 },
@@ -14,33 +25,64 @@ const QUICK_TENORS = [
   { label: "90 Days", seconds: 90 * 86400 },
 ] as const;
 
+/** Whole-thousand USDC label: "$10k", "$100k". */
+function presetLabel(minor: string): string {
+  return `$${(BigInt(minor) / 1_000_000_000n).toString()}k`;
+}
+
 export function ProductSections({
   rateScaled,
   annualSwing,
+  terms,
+  nowMs,
 }: {
   rateScaled: string;
   annualSwing: string;
+  terms: CalculatorTerms;
+  nowMs: number;
 }) {
   const rate: Rate = useMemo(
     () => ({ scaled: BigInt(rateScaled), base: "USDC", quote: "EURC" }),
     [rateScaled],
   );
+  const maxLock = useMemo(
+    () => fromMinorString(terms.maxPerLockUsdcMinor, "USDC"),
+    [terms.maxPerLockUsdcMinor],
+  );
+  // Presets scale with the per-lock maximum from config: $10k, $25k, $50k, $100k at $100K.
+  const presets = useMemo(
+    () => [10n, 4n, 2n, 1n].map((d) => (maxLock.minor / d).toString()),
+    [maxLock],
+  );
   const [notionalStr, setNotionalStr] = useState("25000");
   const [tenorIdx, setTenorIdx] = useState(0);
+  const tenor = QUICK_TENORS[tenorIdx]!;
 
-  const parsedMoney = useMemo(() => {
-    try {
-      const m = parseMoney(notionalStr.replace(/,/g, "").trim() || "0", "USDC");
-      return m.minor > 0n ? m : null;
-    } catch {
-      return null;
-    }
-  }, [notionalStr]);
-
-  const payout = parsedMoney ? convert(parsedMoney, rate, "floor") : null;
+  const parsedMoney = useMemo(() => parseUsdc(notionalStr), [notionalStr]);
+  const overLimit = parsedMoney !== null && parsedMoney.minor > maxLock.minor;
+  const quote = useIndicative({
+    amount: parsedMoney,
+    tenorSeconds: tenor.seconds,
+    fallbackRate: rate,
+    terms,
+    nowMs,
+    disabled: overLimit,
+  });
+  const figures = quote ? indicativeMoney(quote) : null;
+  const payout = figures?.receive ?? null;
   const protectedDelta = payout ? applyBps(payout, 500n, "floor") : null;
-  const deposit = parsedMoney ? applyBps(parsedMoney, 500n, "ceil") : null;
-  const fee = parsedMoney ? applyBps(parsedMoney, 30n, "ceil") : null;
+  const deposit = figures?.deposit ?? null;
+  const fee = figures?.fee ?? null;
+  const maxLabel = formatMoney(maxLock, { display: "code" }).replace(".00 ", " ");
+  const lockHref =
+    parsedMoney && !overLimit
+      ? runwayNewLockHref(wholeUsdc(parsedMoney), tenor.seconds)
+      : `${LINKS.runway.replace(/\/$/, "")}/new`;
+  const maturityText = quote
+    ? tenor.seconds < 2 * 86400 + 1
+      ? maturityDateTime(quote.maturity)
+      : maturityDate(quote.maturity)
+    : null;
 
   return (
     <div className="bg-[#0a0a0a]">
@@ -49,7 +91,7 @@ export function ProductSections({
         <div className="fyn-wrap">
           <div className="fyn-reveal grid gap-8 lg:grid-cols-12">
             <div className="lg:col-span-4">
-              <span className="font-mono-ui text-xs tracking-[0.14em] text-[#737373] uppercase">
+              <span className="font-mono-ui text-xs tracking-[0.14em] text-[#808080] uppercase">
                 01 &nbsp; Weekend &amp; Intraday
               </span>
             </div>
@@ -71,7 +113,7 @@ export function ProductSections({
           >
             <Image
               src={ribbedOne}
-              alt="Dark brushed steel fluted architectural pattern"
+              alt=""
               fill
               className="object-cover opacity-45"
               sizes="(max-width: 1240px) 100vw, 1240px"
@@ -90,7 +132,7 @@ export function ProductSections({
 
               <div className="mt-6 grid gap-4 sm:grid-cols-3">
                 <div className="rounded-lg bg-[#0d0d0d] p-4 transition-colors duration-150 hover:bg-[#161616]">
-                  <p className="font-mono-ui text-[10px] tracking-[0.12em] text-[#6e6e6e] uppercase">
+                  <p className="font-mono-ui text-[10px] tracking-[0.12em] text-[#808080] uppercase">
                     Market Close
                   </p>
                   <p className="mt-1.5 text-base font-medium text-white">Fri 17:00 EST</p>
@@ -102,7 +144,7 @@ export function ProductSections({
                   <p className="mt-1.5 text-base font-medium text-white">63h Rate Held</p>
                 </div>
                 <div className="rounded-lg bg-[#0d0d0d] p-4 transition-colors duration-150 hover:bg-[#161616]">
-                  <p className="font-mono-ui text-[10px] tracking-[0.12em] text-[#6e6e6e] uppercase">
+                  <p className="font-mono-ui text-[10px] tracking-[0.12em] text-[#808080] uppercase">
                     Rebalance
                   </p>
                   <p className="mt-1.5 text-base font-medium text-white">Mon 08:00 CET</p>
@@ -139,7 +181,7 @@ export function ProductSections({
         <div className="fyn-wrap">
           <div className="fyn-reveal grid gap-8 lg:grid-cols-12">
             <div className="lg:col-span-4">
-              <span className="font-mono-ui text-xs tracking-[0.14em] text-[#737373] uppercase">
+              <span className="font-mono-ui text-xs tracking-[0.14em] text-[#808080] uppercase">
                 02 &nbsp; Treasury &amp; Pricing
               </span>
             </div>
@@ -162,7 +204,7 @@ export function ProductSections({
           >
             <Image
               src={monolithImg}
-              alt="Monochrome architectural smoked glass monoliths"
+              alt=""
               fill
               className="object-cover opacity-50"
               sizes="(max-width: 1240px) 100vw, 1240px"
@@ -171,7 +213,7 @@ export function ProductSections({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-medium text-white">Indicative Forward Quote</h3>
-                  <p className="mt-0.5 text-[12px] text-[#737373]">
+                  <p className="mt-0.5 text-[12px] text-[#808080]">
                     Locked exchange rate, zero settlement spread
                   </p>
                 </div>
@@ -186,6 +228,7 @@ export function ProductSections({
                   <button
                     key={t.label}
                     type="button"
+                    aria-pressed={tenorIdx === i}
                     onClick={() => setTenorIdx(i)}
                     className={`h-8 rounded-lg font-mono-ui text-[11px] transition-[background-color,color,transform] duration-150 active:scale-95 ${
                       tenorIdx === i
@@ -203,25 +246,29 @@ export function ProductSections({
                 <div className="flex items-center justify-between">
                   <label
                     htmlFor="home-notional"
-                    className="font-mono-ui text-[10px] tracking-[0.14em] text-[#737373] uppercase"
+                    className="font-mono-ui text-[10px] tracking-[0.14em] text-[#808080] uppercase"
                   >
                     Amount to Hedge
                   </label>
                   <div className="flex gap-1.5">
-                    {["10000", "25000", "50000"].map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() => setNotionalStr(amt)}
-                        className={`rounded-md px-2 py-0.5 font-mono-ui text-[11px] transition-colors ${
-                          notionalStr === amt
-                            ? "bg-white/15 text-white"
-                            : "text-[#6e6e6e] hover:text-white"
-                        }`}
-                      >
-                        ${Number(amt) / 1000}k
-                      </button>
-                    ))}
+                    {presets.map((minor) => {
+                      const amt = (BigInt(minor) / 1_000_000n).toString();
+                      return (
+                        <button
+                          key={minor}
+                          type="button"
+                          aria-pressed={notionalStr === amt}
+                          onClick={() => setNotionalStr(amt)}
+                          className={`rounded-md px-2 py-0.5 font-mono-ui text-[11px] transition-colors ${
+                            notionalStr === amt
+                              ? "bg-white/15 text-white"
+                              : "text-[#808080] hover:text-white"
+                          }`}
+                        >
+                          {presetLabel(minor)}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -233,7 +280,7 @@ export function ProductSections({
                     onChange={(e) => setNotionalStr(e.target.value)}
                     className="h-12 w-full bg-transparent text-xl font-medium text-white outline-none"
                   />
-                  <span className="font-mono-ui ml-2 shrink-0 text-xs tracking-[0.1em] text-[#737373]">
+                  <span className="font-mono-ui ml-2 shrink-0 text-xs tracking-[0.1em] text-[#808080]">
                     USDC
                   </span>
                 </div>
@@ -242,12 +289,10 @@ export function ProductSections({
               {/* Guaranteed output highlight */}
               <div className="mt-5 rounded-xl border border-white/[0.08] bg-[#0d0d0d] p-5">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono-ui text-[10px] tracking-[0.14em] text-[#737373] uppercase">
+                  <span className="font-mono-ui text-[10px] tracking-[0.14em] text-[#808080] uppercase">
                     Guaranteed Payout
                   </span>
-                  <span className="text-[12px] text-[#8c8c8c]">
-                    {QUICK_TENORS[tenorIdx]!.label}
-                  </span>
+                  <span className="text-[12px] text-[#8c8c8c]">{tenor.label}</span>
                 </div>
                 <p
                   key={`${notionalStr}-${tenorIdx}`}
@@ -262,35 +307,62 @@ export function ProductSections({
                     against a 5% adverse spot move.
                   </p>
                 ) : null}
+                {overLimit ? (
+                  <p className="mt-2 text-[12px] text-[#8c8c8c]" role="status">
+                    Self-serve quotes support up to {maxLabel} per lock. Book a demo for higher desk
+                    limits.
+                  </p>
+                ) : quote ? (
+                  <p className="font-mono-ui mt-2 text-[11px] text-[#808080]" role="status">
+                    Rate{" "}
+                    {formatRate(
+                      { scaled: BigInt(quote.rateScaled), base: "USDC", quote: "EURC" },
+                      4,
+                    )}{" "}
+                    EURC per USDC · {quote.label}
+                  </p>
+                ) : null}
               </div>
 
-              {/* Clean 2-column terms */}
+              {/* Terms beside the rate: deposit, fee, maturity date, counterparty */}
               <dl className="mt-4 grid grid-cols-2 gap-3 text-[13px]">
                 <div className="rounded-lg bg-[#0d0d0d] px-4 py-3">
-                  <dt className="text-[11px] text-[#737373]">Segregated Escrow (5%)</dt>
+                  <dt className="text-[11px] text-[#808080]">
+                    Segregated Escrow ({bpsPercent(terms.depositBps)})
+                  </dt>
                   <dd className="font-mono-ui mt-1 text-white">
                     {deposit ? formatMoney(deposit, { display: "code" }) : "—"}
                   </dd>
                 </div>
                 <div className="rounded-lg bg-[#0d0d0d] px-4 py-3">
-                  <dt className="text-[11px] text-[#737373]">Upfront Fee (0.30%)</dt>
+                  <dt className="text-[11px] text-[#808080]">
+                    Upfront Fee ({bpsPercent(terms.feeBps)})
+                  </dt>
                   <dd className="font-mono-ui mt-1 text-white">
                     {fee ? formatMoney(fee, { display: "code" }) : "—"}
                   </dd>
+                </div>
+                <div className="rounded-lg bg-[#0d0d0d] px-4 py-3">
+                  <dt className="text-[11px] text-[#808080]">Maturity Date</dt>
+                  <dd className="font-mono-ui mt-1 text-white">{maturityText ?? "—"}</dd>
+                </div>
+                <div className="rounded-lg bg-[#0d0d0d] px-4 py-3">
+                  <dt className="text-[11px] text-[#808080]">Counterparty</dt>
+                  <dd className="font-mono-ui mt-1 text-white">{terms.counterparty}</dd>
                 </div>
               </dl>
 
               {/* Conversion CTAs */}
               <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <Link
-                  href="/demo"
+                <a
+                  href={lockHref}
                   className="fyn-pill-light h-11 w-full justify-center sm:w-auto sm:px-6"
                 >
                   <span>Lock this rate</span>
                   <span className="fyn-chevron" aria-hidden="true">
                     ›
                   </span>
-                </Link>
+                </a>
                 <Link
                   href="/pricing"
                   className="fyn-link-underline justify-center text-[13px] sm:justify-start"
@@ -311,7 +383,7 @@ export function ProductSections({
         <div className="fyn-wrap">
           <div className="fyn-reveal grid gap-8 lg:grid-cols-12">
             <div className="lg:col-span-4">
-              <span className="font-mono-ui text-xs tracking-[0.14em] text-[#737373] uppercase">
+              <span className="font-mono-ui text-xs tracking-[0.14em] text-[#808080] uppercase">
                 03 &nbsp; Escrow &amp; Settlement
               </span>
             </div>
@@ -332,18 +404,11 @@ export function ProductSections({
             className="fyn-reveal relative mt-12 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111111] p-6 sm:p-10"
             style={{ ["--stagger" as string]: 1 }}
           >
-            <video
-              autoPlay
-              muted
-              loop
-              playsInline
-              preload="metadata"
+            <AmbientVideo
+              src="/video/ocean-night.webm"
               poster="/video/ocean-night-poster.jpg"
               className="absolute inset-0 h-full w-full object-cover opacity-35"
-              aria-hidden="true"
-            >
-              <source src="/video/ocean-night.webm" type="video/webm" />
-            </video>
+            />
 
             <div className="relative z-10 mx-auto max-w-2xl rounded-xl border border-white/[0.1] bg-[#131313]/95 p-6 transition-colors duration-200 hover:border-white/[0.18] sm:p-8">
               <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">

@@ -10,11 +10,11 @@ export const metadata: Metadata = {
     "Terms of service, risk disclosures, segregated escrow custody architecture, and verified contracts.",
 };
 
-const SECTIONS = [
+const sections = (name: string) => [
   {
     id: "terms",
     title: "Terms of Service",
-    body: "Access to Certa forward FX locking facilities is restricted to onboarded commercial entities and authorized platform partners following KYB verification. Each lock constitutes a binding settlement obligation defined by the EIP-712 signed quote recorded on-chain.",
+    body: `Access to ${name} forward FX locking facilities is restricted to onboarded commercial entities and authorized platform partners following KYB verification. Each lock constitutes a binding settlement obligation defined by the EIP-712 signed quote recorded on-chain.`,
   },
   {
     id: "risk",
@@ -24,7 +24,7 @@ const SECTIONS = [
   {
     id: "counterparty",
     title: "Segregated Escrow vs. Title-Transfer Custody",
-    body: "Unlike off-chain desks that take collateral on a title-transfer basis, Certa isolates customer deposits and matching pool reserves per lock inside non-custodial CollateralEscrow smart contracts on Arc. No operator role can withdraw customer collateral outside settlement rules.",
+    body: `Unlike off-chain desks that take collateral on a title-transfer basis, ${name} isolates customer deposits and matching pool reserves per lock inside non-custodial CollateralEscrow smart contracts on Arc. No operator role can withdraw customer collateral outside settlement rules.`,
   },
   {
     id: "privacy",
@@ -35,6 +35,16 @@ const SECTIONS = [
 
 const CONTRACT_LIST = Object.entries(CONTRACTS);
 
+const DRAFT = "Draft — for counsel to complete";
+
+function DraftMarker() {
+  return (
+    <p className="font-mono-ui inline-flex rounded-full border border-white/[0.16] px-3 py-1 text-[11px] tracking-[0.12em] text-white uppercase">
+      {DRAFT}
+    </p>
+  );
+}
+
 export default function LegalPage() {
   const name = productName();
 
@@ -43,18 +53,22 @@ export default function LegalPage() {
       <SiteHeader name={name} />
       <main className="bg-[#0a0a0a] pt-14 pb-12 text-white sm:pt-20 sm:pb-14">
         <div className="fyn-wrap max-w-4xl">
-          <span className="font-mono-ui text-xs tracking-[0.16em] text-[#737373] uppercase">
+          <span className="font-mono-ui text-xs tracking-[0.16em] text-[#808080] uppercase">
             Governance &amp; Custody
           </span>
           <h1 className="fyn-h1 mt-4 text-white">
             Legal &amp; compliance
             <span className="block text-[#8c8c8c]">Transparent on-chain safeguards</span>
           </h1>
+          <div className="mt-6">
+            <DraftMarker />
+          </div>
 
           <div className="mt-12 space-y-5">
-            {SECTIONS.map((s) => (
+            {sections(name).map((s) => (
               <section key={s.id} id={s.id} className="fyn-card rounded-2xl p-7 sm:p-8">
-                <h2 className="text-xl font-medium text-white">{s.title}</h2>
+                <DraftMarker />
+                <h2 className="mt-4 text-xl font-medium text-white">{s.title}</h2>
                 <p className="mt-3 text-[15px] leading-relaxed text-[#8c8c8c]">{s.body}</p>
               </section>
             ))}

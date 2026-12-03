@@ -8,6 +8,12 @@
       "port": 3000
     },
     {
+      "name": "certa-stack",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["turbo", "run", "dev", "--concurrency=32", "--filter=!@certa/contracts"],
+      "port": 3000
+    },
+    {
       "name": "docs-site",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "@certa/docs-site", "dev"],

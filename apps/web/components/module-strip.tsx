@@ -257,7 +257,7 @@ export function ModuleStrip() {
                   <div className="flex items-center justify-between">
                     <h3 className="text-[17px] font-medium text-white">{mod.title}</h3>
                     <span
-                      className="inline-block text-sm text-[#737373] transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-white"
+                      className="inline-block text-sm text-[#808080] transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-white"
                       aria-hidden="true"
                     >
                       ↗
@@ -293,7 +293,7 @@ export function ModuleStrip() {
           })}
         </div>
 
-        <div className="font-mono-ui mt-6 flex items-center justify-between text-[11px] tracking-[0.14em] text-[#5a5a5a] uppercase">
+        <div className="font-mono-ui mt-6 flex items-center justify-between text-[11px] tracking-[0.14em] text-[#808080] uppercase">
           <span>• Scroll horizontally to explore</span>
           <span>08 Modules</span>
         </div>

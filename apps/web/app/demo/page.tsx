@@ -3,6 +3,7 @@ import { productName } from "@certa/config";
 import { DemoForm } from "../../components/demo-form";
 import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
+import { isInterestKind } from "../../lib/links";
 
 export const metadata: Metadata = {
   title: "Book a Demo",
@@ -25,8 +26,13 @@ const STEPS = [
   },
 ];
 
-export default function DemoPage() {
+export default async function DemoPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const name = productName();
+  const { kind } = await searchParams;
 
   return (
     <>
@@ -34,7 +40,7 @@ export default function DemoPage() {
       <main className="bg-[#0a0a0a] pt-14 pb-12 text-white sm:pt-20 sm:pb-14">
         <div className="fyn-wrap grid gap-14 lg:grid-cols-12 lg:items-start">
           <div className="lg:col-span-5">
-            <span className="font-mono-ui text-xs tracking-[0.16em] text-[#737373] uppercase">
+            <span className="font-mono-ui text-xs tracking-[0.16em] text-[#808080] uppercase">
               Onboarding
             </span>
             <h1 className="fyn-h1 mt-4 text-white">
@@ -48,7 +54,7 @@ export default function DemoPage() {
             <div className="mt-10 space-y-5 border-t border-white/[0.08] pt-8">
               {STEPS.map((s) => (
                 <div key={s.code} className="flex gap-4">
-                  <span className="font-mono-ui text-xs text-[#6e6e6e]">{s.code}</span>
+                  <span className="font-mono-ui text-xs text-[#808080]">{s.code}</span>
                   <div>
                     <p className="text-[15px] font-medium text-white">{s.title}</p>
                     <p className="text-[13px] text-[#8c8c8c]">{s.text}</p>
@@ -59,7 +65,7 @@ export default function DemoPage() {
           </div>
 
           <div className="lg:col-span-7">
-            <DemoForm />
+            <DemoForm key={String(kind)} kind={isInterestKind(kind) ? kind : "demo"} />
           </div>
         </div>
       </main>

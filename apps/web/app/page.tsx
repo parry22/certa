@@ -8,6 +8,7 @@ import { SiteFooter } from "../components/site-footer";
 import { SiteHeader } from "../components/site-header";
 import { StatsFaq } from "../components/stats-faq";
 import { HUNDRED_K, eurcPerUsdc, latest, swingOf } from "../lib/market";
+import { siteTerms } from "../lib/terms";
 
 export default function Home() {
   const name = productName();
@@ -23,7 +24,12 @@ export default function Home() {
       <main id="top">
         <HeroSection />
         <ModuleStrip />
-        <ProductSections rateScaled={rate.scaled.toString()} annualSwing={annualSwing} />
+        <ProductSections
+          rateScaled={rate.scaled.toString()}
+          annualSwing={annualSwing}
+          terms={siteTerms()}
+          nowMs={Date.now()}
+        />
         <StatsFaq />
       </main>
       <SiteFooter name={name} />

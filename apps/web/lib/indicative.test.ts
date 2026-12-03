@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { parseMoney, parseRate } from "@certa/money";
+import {
+  amountBucket,
+  bpsPercent,
+  FALLBACK_LABEL,
+  parseUsdc,
+  quoteIndicative,
+  wholeUsdc,
+} from "./indicative";
+import { runwayNewLockHref } from "./links";
+import { siteTerms } from "./terms";
+
+const terms = { feeBps: 30, depositBps: 500, counterparty: "Certa (testnet)" };
+
+describe("quoteIndicative", () => {
+  it("shows fee, deposit, maturity and counterparty beside the rate, in exact minor units", () => {
+    const q = quoteIndicative({
+      amount: parseMoney("5", "USDC"),
+      rate: parseRate("0.918", "USDC", "EURC"),
+      tenorSeconds: 120,
+      nowMs: Date.UTC(2026, 11, 1, 12, 0, 0),
+      terms,
+      source: "api",
+    });
+    // Lock 1 on Arc testnet: 5 USDC at 0.918 → 4.59 EURC, fee 0.015, deposit 0.25.
+    expect(q.receiveAmount).toBe("4590000");
+    expect(q.fee).toBe("15000");
+    expect(q.deposit).toBe("250000");
+    expect(q.maturity).toBe("2026-12-01T12:02:00.000Z");
+    expect(q.counterparty).toBe("Certa (testnet)");
+    expect(q.label).toBe("indicative");
+  });
+
+  it("labels the ECB fallback as such", () => {
+    const q = quoteIndicative({
+      amount: parseMoney("100", "USDC"),
+      rate: parseRate("0.85", "USDC", "EURC"),
+      tenorSeconds: 3600,
+      nowMs: 0,
+      terms,
+      source: "ecb",
+    });
+    expect(q.label).toBe(FALLBACK_LABEL);
+    expect(FALLBACK_LABEL).toBe("indicative, API unavailable, before forward points");
+  });
+});
+
+describe("helpers", () => {
+  it("parses typed amounts", () => {
+    expect(parseUsdc("25,000")?.minor).toBe(25_000_000_000n);
+    expect(parseUsdc("0")).toBeNull();
+    expect(parseUsdc("abc")).toBeNull();
+  });
+
+  it("buckets amounts up to the next 5,000 USDC", () => {
+    expect(amountBucket(parseMoney("1", "USDC"))).toBe(5_000_000_000n);
+    expect(amountBucket(parseMoney("5000", "USDC"))).toBe(5_000_000_000n);
+    expect(amountBucket(parseMoney("5000.01", "USDC"))).toBe(10_000_000_000n);
+  });
+
+  it("formats bps", () => {
+    expect(bpsPercent(30)).toBe("0.30%");
+    expect(bpsPercent(500)).toBe("5%");
+  });
+
+  it("links a lock to the Runway app with whole USDC and the tenor", () => {
+    const href = runwayNewLockHref(wholeUsdc(parseMoney("25000.75", "USDC")), 2_592_000);
+    expect(href).toMatch(/\/new\?amount=25000&tenorSeconds=2592000&side=sell_base$/);
+  });
+
+  it("reads fee, deposit and the per-lock maximum from config", () => {
+    const t = siteTerms();
+    expect(t.feeBps).toBe(30);
+    expect(t.depositBps).toBe(500);
+    expect(t.maxPerLockUsdcMinor).toBe("100000000000");
+    expect(t.counterparty).toMatch(/ \(testnet\)$/);
+  });
+});

@@ -4,6 +4,7 @@ import { PricingWorkbench } from "../../components/pricing-workbench";
 import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
 import { eurcPerUsdc, latest } from "../../lib/market";
+import { siteTerms } from "../../lib/terms";
 
 export const metadata: Metadata = {
   title: "Indicative Pricing",
@@ -37,7 +38,7 @@ export default function PricingPage() {
         <section className="pt-16 pb-20 sm:pt-24">
           <div className="fyn-wrap">
             <div className="max-w-2xl">
-              <span className="font-mono-ui text-xs tracking-[0.16em] text-[#737373] uppercase">
+              <span className="font-mono-ui text-xs tracking-[0.16em] text-[#808080] uppercase">
                 Indicative Pricing
               </span>
               <h1 className="fyn-h1 mt-4 text-white">
@@ -54,7 +55,8 @@ export default function PricingPage() {
               <PricingWorkbench
                 rateScaled={rate.scaled.toString()}
                 rateDate={ecbDate(spot.date)}
-                now={`${spot.date}T12:00:00Z`}
+                terms={siteTerms()}
+                nowMs={Date.now()}
               />
             </div>
           </div>
@@ -70,7 +72,7 @@ export default function PricingPage() {
             <div className="mt-10 grid gap-6 md:grid-cols-3">
               {TIERS.map((t) => (
                 <div key={t.tier} className="fyn-card rounded-2xl p-7">
-                  <span className="font-mono-ui text-xs tracking-[0.14em] text-[#737373] uppercase">
+                  <span className="font-mono-ui text-xs tracking-[0.14em] text-[#808080] uppercase">
                     {t.volume}
                   </span>
                   <h3 className="mt-3 text-xl font-medium text-white">{t.tier}</h3>

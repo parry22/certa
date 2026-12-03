@@ -66,7 +66,7 @@ export default function HedgingPage() {
         <section className="pt-16 pb-20 sm:pt-24">
           <div className="fyn-wrap">
             <div className="max-w-2xl">
-              <span className="font-mono-ui text-xs tracking-[0.16em] text-[#737373] uppercase">
+              <span className="font-mono-ui text-xs tracking-[0.16em] text-[#808080] uppercase">
                 Hedging Instruments
               </span>
               <h1 className="fyn-h1 mt-4 text-white">
@@ -74,7 +74,7 @@ export default function HedgingPage() {
                 <span className="block text-[#8c8c8c]">from one hour to one year</span>
               </h1>
               <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-[#8c8c8c]">
-                Keep your existing bank, exchange, and wallets. Certa locks the USDC to EURC
+                Keep your existing bank, exchange, and wallets. {name} locks the USDC to EURC
                 exchange rate on-chain with segregated escrow and deterministic settlement.
               </p>
 
@@ -93,10 +93,10 @@ export default function HedgingPage() {
             <div className="relative mt-14 h-56 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#131313] sm:h-72">
               <Image
                 src={ribbedImg}
-                alt="Dark anodized metal architectural surface"
+                alt=""
                 fill
                 className="object-cover opacity-55"
-                sizes="1240px"
+                sizes="(max-width: 1240px) 100vw, 1240px"
               />
               <div className="relative z-10 flex h-full items-end p-7 sm:p-10">
                 <div className="grid w-full gap-6 sm:grid-cols-3">
@@ -136,7 +136,7 @@ export default function HedgingPage() {
               >
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="font-mono-ui text-xs text-[#6e6e6e]">{inst.code}</span>
+                    <span className="font-mono-ui text-xs text-[#808080]">{inst.code}</span>
                     <span className="font-mono-ui text-[11px] tracking-[0.12em] text-[#8c8c8c] uppercase">
                       {inst.tenor}
                     </span>
@@ -154,7 +154,7 @@ export default function HedgingPage() {
         <section id="settlement" className="border-t border-white/[0.08] pt-20 pb-12">
           <div className="fyn-wrap">
             <h2 className="fyn-h2 text-white">
-              Certa vs. traditional FX desks
+              {name} vs. traditional FX desks
               <span className="block text-[#8c8c8c]">
                 Transparent execution without credit lines
               </span>
@@ -163,9 +163,9 @@ export default function HedgingPage() {
             <div className="mt-12 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#131313]">
               <table className="w-full border-collapse text-left text-[14px]">
                 <thead>
-                  <tr className="border-b border-white/[0.08] text-[#737373]">
+                  <tr className="border-b border-white/[0.08] text-[#808080]">
                     <th className="px-6 py-4 font-medium">Dimension</th>
-                    <th className="px-6 py-4 font-medium text-white">Certa</th>
+                    <th className="px-6 py-4 font-medium text-white">{name}</th>
                     <th className="px-6 py-4 font-medium">Bank FX Desk</th>
                   </tr>
                 </thead>
@@ -174,7 +174,7 @@ export default function HedgingPage() {
                     <tr key={row.dim}>
                       <td className="px-6 py-4 text-[#8c8c8c]">{row.dim}</td>
                       <td className="px-6 py-4 font-medium text-white">{row.certa}</td>
-                      <td className="px-6 py-4 text-[#737373]">{row.bank}</td>
+                      <td className="px-6 py-4 text-[#808080]">{row.bank}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -1,0 +1,89 @@
+// Every page of the production build in real Chromium, checked by axe with every rule on
+// (colour contrast included), on desktop and phone widths. Also checks that internal links
+// and anchors resolve, and that the background video respects reduced motion.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+
+const axeSource = readFileSync(fileURLToPath(import.meta.resolve("axe-core/axe.min.js")), "utf8");
+
+const PAGES = ["/", "/hedging", "/pricing", "/treasury", "/demo", "/demo?kind=pool", "/legal"];
+
+async function axeViolations(page: Page): Promise<string[]> {
+  await page.addScriptTag({ content: axeSource });
+  return page.evaluate(async () => {
+    const axe = (
+      window as unknown as {
+        axe: {
+          run: (n: Node) => Promise<{
+            violations: { id: string; help: string; nodes: { target: string[] }[] }[];
+          }>;
+        };
+      }
+    ).axe;
+    const r = await axe.run(document);
+    return r.violations.map(
+      (v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(" ")).join(", ")})`,
+    );
+  });
+}
+
+for (const width of [1280, 390] as const) {
+  for (const path of PAGES) {
+    test(`${path} at ${width}px: no axe violations`, async ({ page }) => {
+      // Reduced motion shows the scroll-reveal content at full opacity, so axe can check it.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(path);
+      await expect(page.locator("h1")).toHaveCount(1);
+      expect(await axeViolations(page)).toEqual([]);
+    });
+  }
+}
+
+test("internal links and anchors resolve", async ({ page, request }) => {
+  const seen = new Set<string>();
+  for (const path of PAGES) {
+    await page.goto(path);
+    const hrefs = await page.$$eval("a[href]", (as) => as.map((a) => a.getAttribute("href")!));
+    for (const href of hrefs) {
+      if (!href.startsWith("/") || seen.has(href)) continue;
+      seen.add(href);
+      const [target, hash] = href.split("#");
+      const res = await request.get(target || "/");
+      expect(res.status(), href).toBe(200);
+      if (hash) expect(await res.text(), href).toContain(`id="${hash}"`);
+    }
+  }
+  expect(seen.size).toBeGreaterThan(5);
+});
+
+test("calculators show fee, deposit, maturity date and counterparty, labelled when the API is down", async ({
+  page,
+}) => {
+  for (const path of ["/", "/pricing"]) {
+    await page.goto(path);
+    const body = page.locator("main");
+    await expect(body).toContainText("Counterparty");
+    await expect(body).toContainText("(testnet)");
+    await expect(body).toContainText("Maturity Date");
+    await expect(body).toContainText("indicative, API unavailable, before forward points");
+  }
+  await page.goto("/");
+  const lock = page.getByRole("link", { name: /Lock this rate/ });
+  await expect(lock).toHaveAttribute(
+    "href",
+    /\/new\?amount=25000&tenorSeconds=172800&side=sell_base$/,
+  );
+});
+
+test("the background video does not play or preload with reduced motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const video = page.locator("video");
+  await video.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  expect(await video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+  expect(await video.getAttribute("preload")).toBe("none");
+  expect(await video.getAttribute("autoplay")).toBeNull();
+});

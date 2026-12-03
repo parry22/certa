@@ -1,6 +1,10 @@
+import Link from "next/link";
 import { productName } from "@certa/config";
 import { parseMoney } from "@certa/money";
-import { AppFooter, AppHeader, Badge, LockSummary, Money } from "@certa/ui";
+import { AppFooter, Badge, LockSummary, Money } from "@certa/ui";
+import { PublicHeader } from "../components/public-header";
+import { session } from "../lib/certa";
+import { DOCS_URL, WEB_URL } from "../lib/links";
 
 const SNIPPET = `const quote = await certa.quotes.create({
   customerId,
@@ -12,7 +16,10 @@ const SNIPPET = `const quote = await certa.quotes.create({
 });`;
 
 const STEPS = [
-  { title: "Sandbox key", body: "Sign up on the docs and get an sk_test_ key on screen." },
+  {
+    title: "Sandbox key",
+    body: "Create a sandbox account here and get an sk_test_ key on screen.",
+  },
   { title: "Quote and lock", body: "One call quotes, one call locks. Webhooks report each step." },
   {
     title: "Earn on every lock",
@@ -20,57 +27,39 @@ const STEPS = [
   },
 ];
 
-export default function Home() {
+export default async function Home() {
   const name = productName();
-  const webUrl = process.env.NEXT_PUBLIC_CERTA_WEB_URL ?? "http://localhost:3000";
-  const docsUrl = process.env.NEXT_PUBLIC_CERTA_DOCS_URL ?? "http://localhost:3010";
+  const webUrl = WEB_URL;
+  const docsUrl = DOCS_URL;
+  const signedIn = (await session()) !== null;
   return (
     <>
-      <AppHeader
-        name={name}
-        app="Partners"
-        homeHref={webUrl}
-        nav={
-          <>
-            <a href={`${docsUrl}/quickstart`} className="transition-colors hover:text-ink">
-              Quickstart
-            </a>
-            <a href={`${docsUrl}/reference`} className="transition-colors hover:text-ink">
-              API reference
-            </a>
-          </>
-        }
-        actions={
-          <a href={`${docsUrl}/signup`} className="fyn-pill-light h-9 px-4 text-[13px]">
-            <span>Get a sandbox key</span>
-            <span className="fyn-chevron" aria-hidden="true">
-              ›
-            </span>
-          </a>
-        }
-      />
+      <PublicHeader name={name} signedIn={signedIn} />
       <main className="fyn-wrap py-16 sm:py-24">
         <div className="grid gap-12 lg:grid-cols-12 lg:gap-16">
-          <section className="fyn-enter-1 lg:col-span-6">
+          <section className="fyn-enter-1 min-w-0 lg:col-span-6">
             <div className="flex items-center gap-3">
               <span className="eyebrow">Partner dashboard</span>
-              <Badge>In development</Badge>
+              <Badge>Sandbox</Badge>
             </div>
             <h1 className="fyn-h1 mt-5 text-ink">
               Guaranteed-rate payments,
               <span className="block text-ink-muted">in one API call.</span>
             </h1>
             <p className="mt-6 max-w-lg text-[15px] leading-relaxed text-ink-muted">
-              API keys, signed webhooks and the embeddable Lock button. The dashboard is on its way;
-              the sandbox API and docs are live now.
+              Customers and their checks, quotes with your markup, locks, signed webhooks and the
+              embeddable Lock button, on the sandbox API.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <a href={`${docsUrl}/signup`} className="fyn-pill-light">
-                <span>Get a sandbox key</span>
+              <Link href={signedIn ? "/overview" : "/sign-in"} className="fyn-pill-light">
+                <span>{signedIn ? "Open the dashboard" : "Sign in with a sandbox key"}</span>
                 <span className="fyn-chevron" aria-hidden="true">
                   ›
                 </span>
-              </a>
+              </Link>
+              <Link href="/sign-in#signup" className="fyn-pill-dark">
+                Create a sandbox account
+              </Link>
               <a href={docsUrl} className="fyn-pill-dark">
                 Read the docs
               </a>
@@ -80,7 +69,7 @@ export default function Home() {
             </pre>
           </section>
 
-          <div className="fyn-enter-2 lg:col-span-6">
+          <div className="fyn-enter-2 min-w-0 lg:col-span-6">
             <LockSummary
               eyebrow="Your customer's lock · 30 days"
               status={<Badge tone="accent">Example</Badge>}

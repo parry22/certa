@@ -22,7 +22,7 @@ export function SiteFooter({ name }: { name: string }) {
             </p>
 
             <div className="mt-6">
-              <Link href="/demo" className="fyn-link-underline">
+              <Link href="/demo?kind=demo" className="fyn-link-underline">
                 <span>Book a demo</span>
                 <span className="fyn-arrow" aria-hidden="true">
                   ↗
@@ -30,16 +30,19 @@ export function SiteFooter({ name }: { name: string }) {
               </Link>
             </div>
 
-            <p className="mt-10 max-w-md text-[12px] leading-relaxed text-[#5a5a5a]">
+            <p className="mt-10 max-w-md text-[12px] leading-relaxed text-[#808080]">
               © {new Date().getFullYear()} {name}. Available to onboarded commercial entities
               subject to KYB verification. Indicative reference rates reflect live market pricing
               prior to execution.
+            </p>
+            <p className="font-mono-ui mt-3 text-[11px] tracking-[0.12em] text-[#808080] uppercase">
+              Running on Arc testnet (chain 5042002): test tokens only
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-10 sm:grid-cols-3 lg:col-span-7">
             <div>
-              <h3 className="text-[13px] font-medium text-[#5a5a5a]">Product</h3>
+              <h3 className="text-[13px] font-medium text-[#808080]">Product</h3>
               <ul className="mt-4 space-y-3 text-[14px] text-white/85">
                 <li>
                   <Link href="/hedging" className="transition hover:text-white">
@@ -65,7 +68,7 @@ export function SiteFooter({ name }: { name: string }) {
             </div>
 
             <div>
-              <h3 className="text-[13px] font-medium text-[#5a5a5a]">Platform</h3>
+              <h3 className="text-[13px] font-medium text-[#808080]">Platform</h3>
               <ul className="mt-4 space-y-3 text-[14px] text-white/85">
                 <li>
                   <a href={LINKS.docs} className="transition hover:text-white">
@@ -96,7 +99,7 @@ export function SiteFooter({ name }: { name: string }) {
             </div>
 
             <div>
-              <h3 className="text-[13px] font-medium text-[#5a5a5a]">Governance</h3>
+              <h3 className="text-[13px] font-medium text-[#808080]">Governance</h3>
               <ul className="mt-4 space-y-3 text-[14px] text-white/85">
                 <li>
                   <Link href="/legal" className="transition hover:text-white">
@@ -114,7 +117,7 @@ export function SiteFooter({ name }: { name: string }) {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/demo" className="transition hover:text-white">
+                  <Link href="/demo?kind=demo" className="transition hover:text-white">
                     Contact
                   </Link>
                 </li>

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import Image from "next/image";
-import Link from "next/link";
 import { productName } from "@certa/config";
 import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
@@ -39,7 +38,7 @@ export default function TreasuryPage() {
         <section className="pt-16 pb-20 sm:pt-24">
           <div className="fyn-wrap">
             <div className="max-w-2xl">
-              <span className="font-mono-ui text-xs tracking-[0.16em] text-[#737373] uppercase">
+              <span className="font-mono-ui text-xs tracking-[0.16em] text-[#808080] uppercase">
                 Treasury &amp; Pool
               </span>
               <h1 className="fyn-h1 mt-4 text-white">
@@ -66,10 +65,10 @@ export default function TreasuryPage() {
             <div className="relative mt-14 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111111] p-6 sm:p-10">
               <Image
                 src={monolithImg}
-                alt="Dark smoked glass monoliths on carbon surface"
+                alt=""
                 fill
                 className="object-cover opacity-45"
-                sizes="1240px"
+                sizes="(max-width: 1240px) 100vw, 1240px"
               />
               <div className="relative z-10 fyn-card mx-auto max-w-3xl rounded-xl p-6 sm:p-8">
                 <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
@@ -86,7 +85,7 @@ export default function TreasuryPage() {
                     >
                       <div>
                         <p className="font-medium text-white">{t.item}</p>
-                        <p className="font-mono-ui text-xs text-[#737373]">Matures {t.maturity}</p>
+                        <p className="font-mono-ui text-xs text-[#808080]">Matures {t.maturity}</p>
                       </div>
                       <div className="text-right">
                         <p className="font-mono-ui text-white">{t.amount}</p>
@@ -106,25 +105,25 @@ export default function TreasuryPage() {
           <div className="fyn-wrap grid gap-10 lg:grid-cols-12">
             <div className="lg:col-span-5">
               <h2 className="fyn-h2 text-white">
-                CertaPool
+                {name}Pool
                 <span className="block text-[#8c8c8c]">Returns from FX locks, not token beta</span>
               </h2>
               <p className="mt-4 text-[15px] leading-relaxed text-[#8c8c8c]">
-                Liquidity providers deposit USDC into CertaPool to underwrite rate locks, earning
+                Liquidity providers deposit USDC into {name}Pool to underwrite rate locks, earning
                 hedging fees alongside underlying treasury yield while every position stays
                 delta-managed.
               </p>
               <div className="mt-6">
-                <Link href="/demo" className="fyn-link-underline">
+                <a href={LINKS.pool} className="fyn-link-underline">
                   <span>Request LP onboarding</span>
                   <span aria-hidden="true">↗</span>
-                </Link>
+                </a>
               </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2 lg:col-span-7">
               <div className="fyn-card rounded-2xl p-6">
-                <span className="font-mono-ui text-xs text-[#737373] uppercase">
+                <span className="font-mono-ui text-xs text-[#808080] uppercase">
                   01 · Isolation
                 </span>
                 <h3 className="mt-3 text-lg font-medium text-white">1:1 Reserve Backing</h3>
@@ -133,7 +132,7 @@ export default function TreasuryPage() {
                 </p>
               </div>
               <div className="fyn-card rounded-2xl p-6">
-                <span className="font-mono-ui text-xs text-[#737373] uppercase">02 · Hedging</span>
+                <span className="font-mono-ui text-xs text-[#808080] uppercase">02 · Hedging</span>
                 <h3 className="mt-3 text-lg font-medium text-white">Automated Rebalancing</h3>
                 <p className="mt-2 text-[14px] text-[#8c8c8c]">
                   Net exposure hedges continuously across Circle StableFX and on-chain venues.

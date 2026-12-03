@@ -48,12 +48,12 @@ export function SiteHeader({ name }: { name: string }) {
 
         <div className="hidden items-center gap-5 lg:flex">
           <Link
-            href="/demo"
+            href="/demo?kind=demo"
             className="text-[14px] font-medium text-[#8c8c8c] transition-colors duration-150 hover:text-white"
           >
             Contact
           </Link>
-          <Link href="/demo" className="fyn-pill-light h-9 px-4 text-[13px]">
+          <Link href="/demo?kind=demo" className="fyn-pill-light h-9 px-4 text-[13px]">
             <span>Get Started</span>
             <span className="fyn-chevron" aria-hidden="true">
               ›
@@ -107,7 +107,7 @@ export function SiteHeader({ name }: { name: string }) {
               API Docs
             </a>
             <Link
-              href="/demo"
+              href="/demo?kind=demo"
               onClick={() => setMenuOpen(false)}
               className="fyn-pill-light mt-2 w-full justify-center"
             >

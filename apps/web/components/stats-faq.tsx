@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { productName } from "@certa/config";
 
 const STATS = [
   { figure: "< 30 s", label: "Quote, sign, and lock on-chain vs. days at a bank FX desk" },
@@ -7,10 +8,10 @@ const STATS = [
   { figure: "0.00", label: "Difference between locked and delivered payout at maturity" },
 ];
 
-const FAQ = [
+const faq = (name: string) => [
   {
     q: "What pairs and tenors can we hedge?",
-    a: "Certa supports USDC and EURC forward rate locks from 1 hour over weekends up to 365 days on any exact date, settled 24/7 on Arc.",
+    a: `${name} supports USDC and EURC forward rate locks from 1 hour over weekends up to 365 days on any exact date, settled 24/7 on Arc.`,
   },
   {
     q: "How is a forward lock priced?",
@@ -31,6 +32,7 @@ const FAQ = [
 ];
 
 export function StatsFaq() {
+  const FAQ = faq(productName());
   return (
     <div className="bg-[#0a0a0a]">
       {/* 2x2 Bordered Metric Grid */}
@@ -76,7 +78,7 @@ export function StatsFaq() {
               Pricing, collateral custody, and platform API integration.
             </p>
             <div className="mt-6">
-              <Link href="/demo" className="fyn-pill-light">
+              <Link href="/demo?kind=demo" className="fyn-pill-light">
                 <span>Book a demo</span>
                 <span className="fyn-chevron" aria-hidden="true">
                   ›

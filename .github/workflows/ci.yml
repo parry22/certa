@@ -158,3 +158,36 @@ jobs:
         run: pnpm --filter @certa/widget exec playwright install --with-deps chromium
       - name: Accessibility (axe, light and dark) and keyboard
         run: pnpm --filter @certa/widget test:a11y
+
+  web-checks:
+    # Marketing site (apps/web), Phase 6 acceptance 1: axe on every page and Lighthouse on
+    # mobile (performance and accessibility at least 0.9), against the production build.
+    # Pinned like widget-a11y: Playwright 1.57 has no Chromium build for ubuntu-latest yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the site
+        run: pnpm turbo run build --filter=@certa/web
+      - name: Browsers
+        run: pnpm --filter @certa/web exec playwright install --with-deps chromium
+      - name: Accessibility (axe on every page, desktop and phone), links, calculator fallback
+        run: pnpm --filter @certa/web test:a11y
+      - name: Lighthouse CI (mobile; performance and accessibility at least 0.9)
+        working-directory: apps/web
+        run: |
+          export CHROME_PATH="$(node -e 'import("@playwright/test").then(m => console.log(m.chromium.executablePath()))')"
+          pnpm lighthouse
+      - name: Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-web
+          path: apps/web/test-results/lighthouse
+          if-no-files-found: ignore
