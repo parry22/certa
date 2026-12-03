@@ -2,11 +2,29 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { BrandMark } from "@certa/ui";
 import { LINKS } from "../lib/links";
 
-// The mark lives in @certa/ui so the apps share it; re-exported for the footer.
-export { BrandMark };
+/** The site's mark; the footer imports it from here. */
+export function BrandMark({ className = "h-5 w-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M5 5.5H18.5M5 5.5V18.5M5 12H14.5M5 18.5H18.5"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="square"
+      />
+      <circle
+        cx="18.5"
+        cy="12"
+        r="1.75"
+        fill="currentColor"
+        className="transition-transform duration-200 ease-out group-hover:scale-125 motion-reduce:transition-none"
+        style={{ transformBox: "fill-box", transformOrigin: "center" }}
+      />
+    </svg>
+  );
+}
 
 export function SiteHeader({ name }: { name: string }) {
   const [menuOpen, setMenuOpen] = useState(false);
