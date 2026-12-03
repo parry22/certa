@@ -1,0 +1,157 @@
+/** The keeper's chain: LockManager reads and Settlement calls, as KEEPER and COMPLIANCE. */
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  defineChain,
+  type Address,
+  type Hex,
+} from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { publicClient, sendTx, type TxSigner } from "@certa/hedging";
+import type { CertaConfig } from "@certa/config";
+import type { KeeperChain } from "./jobs.js";
+
+const LOCK_MANAGER_ABI = [
+  {
+    type: "function",
+    name: "quoteNonceUsed",
+    stateMutability: "view",
+    inputs: [{ name: "nonce", type: "uint256" }],
+    outputs: [{ type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "setKyb",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "accounts", type: "address[]" },
+      { name: "approved", type: "bool" },
+    ],
+    outputs: [],
+  },
+] as const;
+
+const SETTLEMENT_ABI = [
+  {
+    type: "function",
+    name: "settle",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "lockId", type: "uint256" }],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "settleDefault",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "lockId", type: "uint256" }],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "defaultableAt",
+    stateMutability: "view",
+    inputs: [{ name: "lockId", type: "uint256" }],
+    outputs: [{ type: "uint256" }],
+  },
+] as const;
+
+function signerFor(config: CertaConfig, key: Hex): TxSigner {
+  return {
+    client: publicClient(config.chain.rpcUrl),
+    account: privateKeyToAccount(key),
+    chain: defineChain({
+      id: config.chain.id,
+      name: config.chain.name,
+      nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
+      rpcUrls: { default: { http: [config.chain.rpcUrl] } },
+    }),
+    rpcUrl: config.chain.rpcUrl,
+    minMaxFeePerGas: BigInt(config.chain.minMaxFeePerGasWei),
+  };
+}
+
+/** Settlement calls as KEEPER, LockManager reads. Null until the contracts are deployed. */
+export function keeperChain(config: CertaConfig, keeperKey: Hex): KeeperChain | null {
+  const lockManager = config.contracts.LockManager as Address | undefined;
+  const settlement = config.contracts.Settlement as Address | undefined;
+  if (!lockManager || !settlement) return null;
+  const s = signerFor(config, keeperKey);
+  return {
+    chainId: config.chain.id,
+    quoteNonceUsed: (nonce) =>
+      s.client.readContract({
+        address: lockManager,
+        abi: LOCK_MANAGER_ABI,
+        functionName: "quoteNonceUsed",
+        args: [nonce],
+      }),
+    async trySettle(lockId) {
+      try {
+        await s.client.simulateContract({
+          account: s.account,
+          address: settlement,
+          abi: SETTLEMENT_ABI,
+          functionName: "settle",
+          args: [lockId],
+        });
+      } catch (e) {
+        return { refused: revertReason(e) };
+      }
+      return {
+        sent: await sendTx(s, {
+          address: settlement,
+          abi: SETTLEMENT_ABI,
+          functionName: "settle",
+          args: [lockId],
+        }),
+      };
+    },
+    async defaultableAt(lockId) {
+      const at = await s.client.readContract({
+        address: settlement,
+        abi: SETTLEMENT_ABI,
+        functionName: "defaultableAt",
+        args: [lockId],
+      });
+      return Number(at);
+    },
+    settleDefault: (lockId) =>
+      sendTx(s, {
+        address: settlement,
+        abi: SETTLEMENT_ABI,
+        functionName: "settleDefault",
+        args: [lockId],
+      }),
+    async chainTime() {
+      return Number((await s.client.getBlock()).timestamp);
+    },
+  };
+}
+
+/** LockManager.setKyb(addresses, true) as COMPLIANCE, for the KYB job. */
+export function kybApprover(
+  config: CertaConfig,
+  complianceKey: Hex,
+): ((addresses: string[]) => Promise<string>) | null {
+  const lockManager = config.contracts.LockManager as Address | undefined;
+  if (!lockManager) return null;
+  const s = signerFor(config, complianceKey);
+  return (addresses) =>
+    sendTx(s, {
+      address: lockManager,
+      abi: LOCK_MANAGER_ABI,
+      functionName: "setKyb",
+      args: [addresses as Address[], true],
+    });
+}
+
+function revertReason(e: unknown): string {
+  if (e instanceof BaseError) {
+    const r = e.walk((x) => x instanceof ContractFunctionRevertedError);
+    if (r instanceof ContractFunctionRevertedError) {
+      return r.data?.errorName ?? r.reason ?? r.shortMessage;
+    }
+    return e.shortMessage;
+  }
+  return String(e);
+}

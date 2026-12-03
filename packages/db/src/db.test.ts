@@ -68,9 +68,15 @@ describe.skipIf(!url)("database", { timeout: 30_000 }, () => {
       ).toBe("ok");
     });
 
+    it("can delete expired idempotency records, and nothing else", async () => {
+      expect(await asApp("DELETE FROM idempotency_key WHERE expires_at < now()")).toBe("ok");
+    });
+
     it.each([
       ["update an append-only table", "UPDATE audit_log SET reason = 'x'"],
       ["update the ledger", "UPDATE ledger_entry SET amount = 0"],
+      ["update the event log", "UPDATE event SET type = 'x'"],
+      ["delete a customer", "DELETE FROM customer"],
       ["delete", "DELETE FROM lock"],
       ["truncate", "TRUNCATE risk_event"],
       ["disable a trigger", "ALTER TABLE audit_log DISABLE TRIGGER audit_log_no_update_delete"],

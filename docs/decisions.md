@@ -647,3 +647,97 @@ No fee, buffer, limit or lock-lifecycle change; nothing on mainnet.
 
 Tests: the engine and API suites pass as a `certa_app` login as well as the owner (the three
 owner-only trigger tests aside), which proves the grants cover everything the code does.
+
+## Phase 4: Core backend and public API (2026-12-03)
+
+### Decisions approved
+
+Approved as recommended in [phase-4-plan.md](phase-4-plan.md), 2026-12-03.
+
+| #   | Topic                    | Decision                                                                                                                                                                                             |
+| --- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Where `/v1` lives        | `services/api` serves all of `/v1`; the quote engine moves into `@certa/quoting`; `services/pricing` keeps parameter changes and becomes internal                                                    |
+| P2  | Sandbox and live         | One environment per mode: `local`, `sandbox`, `staging` issue `sk_test_` only; `production` issues `sk_live_` only and stays locked. Rows carry `mode` too                                           |
+| P3  | Lock execution           | `unsigned` (returns the customer's transactions) everywhere; `managed` (testnet wallet per customer, encrypted at rest) in sandbox only. Circle Wallets waits for approval                           |
+| P4  | Session auth             | Email magic links, Postgres sessions behind an httpOnly cookie; organisations, members and roles (owner, admin, developer, viewer); audited `Certa-On-Behalf-Of` for platform admins                 |
+| P5  | Customers and KYB        | Mock KYB and screening; on approval a COMPLIANCE key calls `setKyb`; the API refuses locks for customers who have not passed                                                                         |
+| P6  | Early cancellation price | max(0, pool's loss unwinding at today's forward) + the unwind's hedge cost, same model and parameters as quotes; signed `CancelQuote` valid 30 s; never negative                                     |
+| P7  | `deposit.low`            | Warning only: fires when mark-to-market against the customer passes 80% of the deposit, re-arms below 60%                                                                                            |
+| P8  | Maturity                 | Keeper settles at maturity when the customer can pay, reminds 3 days and 1 day before, retries in the 48 h grace; after grace defaults automatically on testnet only (production: a person confirms) |
+| P9  | Webhooks                 | `Certa-Signature: t=…,v1=…` (HMAC-SHA256 of `t.body`), 5-minute tolerance, per-endpoint secret with rotation, outbox in the same transaction, retries up to 24 h, replay, SSRF guard                 |
+| P10 | OpenAPI                  | Hand-written OpenAPI 3.1 in `packages/api-spec`; requests validated against it; types generated; contract tests generated per operation                                                              |
+| P11 | Rate limit               | 100 requests per second per key, bursts to 200; `429` with `Retry-After`                                                                                                                             |
+| P12 | Strike modes             | Market forward only; settlement preview ships; custom strikes need their own pricing decision                                                                                                        |
+| P13 | Client spread            | Default markup per partner (0–500 bps) with a per-quote override inside the cap; payout address set on FeeRouter by ADMIN                                                                            |
+| P14 | Testnet liquidity        | $1 locks for the acceptance unless TREASURY funds the testnet pool from the Circle faucet                                                                                                            |
+
+### Built in Phase 4 (2026-12-03, uncommitted)
+
+- `packages/api-spec`: the OpenAPI 3.1 spec, generated types and request and response
+  validators. Every operation documents 400 and 429; non-public ones 401 and 403; every POST
+  409 and 422 (a spec test enforces it).
+- `packages/platform`: auth (API keys, sessions, members), idempotency, the event outbox,
+  webhook signing and delivery, KYB, the public Lock and Quote objects, and the link from
+  mirrored chain locks to `/v1` locks.
+- `packages/quoting`: the quote engine (moved from `services/pricing`), the early-cancellation
+  price (P6) and mark-to-market (P7).
+- `services/api`: all of `/v1`. `services/indexer` links chain events to `/v1` locks and queues
+  their webhooks in the same transaction. `services/keeper` runs webhook delivery, KYB,
+  `quote.expired`, `lock.maturing`, `deposit.low`, settlement and defaults, and the idempotency
+  sweep.
+
+### Choices made while building (no approval needed; recorded for review)
+
+- **Field names are camelCase** in the API, matching the TypeScript and the existing pricing
+  service.
+- **No foreign keys** in the new tables, as in the existing schema; every reference is
+  checked in code, inside the transaction that writes it.
+- **`CERTA_ENCRYPTION_KEY`** encrypts webhook secrets and managed-wallet keys at rest
+  (AES-256-GCM). Required outside local; local falls back to a fixed development key.
+- **One-time secrets are never stored in idempotent replays.** A replayed `POST /v1/api-keys`
+  or `POST /v1/webhooks` returns the object without its secret.
+- **Error codes added** to the spec: `PARTNER_NOT_ACTIVE`, `WALLET_SCREENING_FAILED`,
+  `TRANSACTION_FAILED` and `UNAVAILABLE` (503, when quotes or the chain are not configured).
+- **Mock KYB is stateless.** The case id carries the decision time and outcome, so the API
+  and the keeper agree without shared memory and across restarts.
+  `CERTA_MOCK_KYB_DELAY_SECONDS` (API only) shortens the default 5 minutes for local runs.
+- **A customer is approved only after `setKyb` has gone through on LockManager.** The keeper
+  calls it first, then marks the customer and sends `customer.kyb_updated`, so an approved
+  customer can always lock.
+- **`api_lock` copies the maturity and notional** from the quote, for filters, limits and the
+  keeper's jobs without a join.
+- **`quote.expired` is sent only for an accepted quote that never reached the chain**: a
+  `/v1` lock still pending 2 minutes after its quote expired, after checking LockManager's
+  nonce. Quotes nobody accepted expire silently (sending one event per unused quote would
+  flood partners). The quote then reads `expired`, not `used`.
+- **Limits** (`GET /v1/limits`) come from config plus the indexer's mirror, not a chain call.
+- **Webhooks:** plain HTTP and private addresses only on local; during a 24-hour rotation
+  window both secrets sign; deliveries to a disabled endpoint end as `cancelled`; a replay's
+  24-hour window counts from the replay; the per-endpoint concurrency cap applies per worker
+  pass.
+- **Quotes run outside the idempotency transaction.** The quote engine waits on the chain,
+  the price feeds and Redis; holding a pooled database connection meanwhile exhausted the
+  pool under load (500s at 50 quotes a second). A quote repeated after a crash is harmless;
+  locks still run in one transaction with their idempotency record.
+- **A quote reads the feeds, the chain's risk check and the venue together**, not one after
+  the other: on Arc testnet each chain read takes 200–500 ms from here, so three in a row would
+  break the 500 ms p95 target on its own. Refusals keep their order (a stale price, then a
+  limit, then the venue).
+- **`lock.maturing`** sends one event per crossed notice; a lock first seen inside both the
+  3-day and 1-day windows gets one event, not two. **`deposit.low`** data is the Lock object,
+  as for the other lock events.
+- **Settlement at maturity covers every mirrored lock**, `/v1` or not. The keeper simulates
+  `settle` first, so a customer without the approval or the balance costs no gas, and once
+  the lock's grace has passed by the chain's clock tries `settle` once more before defaulting.
+- **`api_lock` list columns default to an empty list** (migration
+  `20261203030000_api_lock_list_defaults`): the keeper compares them, and NULL never compares
+  equal.
+
+### Approved while building (2026-12-03)
+
+- **Per-customer quote cap.** `/v1` counts the 30-quotes-a-minute cap per customer of an
+  organisation (one partner key serves many customers); the pricing service's own routes still
+  count per key.
+- **Early-cancellation judgement calls**: no fee, buffer or funding on a cancel; the loss is not
+  discounted to today (overstates it by about r_USD × time left, in the pool's favour); the loss
+  and the unwind cost are each rounded up separately; the loss is measured at the mid forward.

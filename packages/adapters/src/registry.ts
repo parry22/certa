@@ -58,6 +58,8 @@ export interface CreateAdaptersOptions {
   clock?: Clock;
   scenario?: Array<ScenarioStep | string>;
   real?: RealFactories;
+  /** How long the mock KYB takes to decide (default 5 minutes). */
+  mockKybApproveAfterMs?: number;
 }
 
 /** Default mock market: 1 USDC = 0.918 EURC (the brief's €9,180 example). */
@@ -89,7 +91,7 @@ export function createAdapters(
     scenario,
     priceFeeds,
     fxVenue: pick("fxVenue", () => new MockVenue(scenario, primaryFeed)),
-    kyb: pick("kyb", () => new MockKyb(clock)),
+    kyb: pick("kyb", () => new MockKyb(clock, opts.mockKybApproveAfterMs)),
     walletScreening: pick("walletScreening", () => new MockWalletScreening()),
     email: pick("email", () => new MockEmail()),
     yieldSource: pick("yieldSource", () => new MockYieldSource(clock)),

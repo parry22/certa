@@ -54,7 +54,9 @@ export type RefusalCode =
   | "STALE_PRICE"
   | "FEEDS_DISAGREE"
   | "LIMIT_EXCEEDED"
-  | "INSUFFICIENT_LIQUIDITY";
+  | "INSUFFICIENT_LIQUIDITY"
+  /** The lock cannot be cancelled in its current state (not active, or at/after maturity). */
+  | "WRONG_STATE";
 
 /** A quote we will not give, with the reason in plain words. */
 export class Refusal extends Error {
@@ -95,7 +97,10 @@ export function toModelParams(p: ModelParams, feeBps: number): PricingParams {
 }
 
 /** Both sources fresh and in agreement, or no quote. Returns the mid of the two. */
-async function readSpot(d: EngineDeps, pair: (typeof PAIRS)[number]) {
+async function readSpot(
+  d: Pick<EngineDeps, "config" | "clock" | "priceFeeds">,
+  pair: (typeof PAIRS)[number],
+) {
   const { maxFeedStalenessSeconds, maxFeedDeviationBps } = d.config.pricing;
   if (d.priceFeeds.length < 2) {
     // The brief's rule needs two independent sources; one source cannot be cross-checked.
@@ -140,6 +145,9 @@ async function readSpot(d: EngineDeps, pair: (typeof PAIRS)[number]) {
   return { spot, sources: quotes };
 }
 
+/** Shared with the early-cancellation price (cancel.ts): same feeds, same checks. */
+export { readSpot };
+
 /** Tolerance for a price source whose timestamp is slightly ahead of our clock. */
 const MAX_CLOCK_SKEW_SECONDS = 5;
 
@@ -147,7 +155,25 @@ export function hashKey(apiKey: string): string {
   return createHash("sha256").update(apiKey).digest("hex");
 }
 
-export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) {
+/**
+ * Who a /v1 quote is for (Phase 4). The per-minute quote cap then counts per customer of the
+ * organisation, so one partner key can serve many customers; the pricing service's own routes
+ * (no owner) keep counting per API key.
+ */
+export interface QuoteOwner {
+  organisationId: string;
+  customerId: string;
+  mode: "test" | "live";
+  /** The caller, as `api_key:<id>` or `user:<id>`; stored hashed in apiKeyHash. */
+  caller: string;
+}
+
+export async function createQuote(
+  d: EngineDeps,
+  apiKey: string,
+  body: unknown,
+  owner?: QuoteOwner,
+) {
   const parsed = quoteRequest.safeParse(body);
   if (!parsed.success) {
     throw new Refusal("INVALID_REQUEST", "The request is not valid.", 400, {
@@ -156,11 +182,12 @@ export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) 
   }
   const req = parsed.data;
   const nowMs = d.clock.now().getTime();
-  const keyHash = hashKey(apiKey);
-  if (!(await d.limiter.take(keyHash, nowMs))) {
+  const keyHash = hashKey(owner ? owner.caller : apiKey);
+  const limitKey = owner ? `customer:${owner.organisationId}:${owner.customerId}` : keyHash;
+  if (!(await d.limiter.take(limitKey, nowMs))) {
     throw new Refusal(
       "RATE_LIMITED",
-      `Too many quote requests. The limit is ${d.config.pricing.quotesPerMinutePerKey} a minute per API key.`,
+      `Too many quote requests. The limit is ${d.config.pricing.quotesPerMinutePerKey} a minute per ${owner ? "customer" : "API key"}.`,
       429,
     );
   }
@@ -209,7 +236,6 @@ export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) 
     throw new Refusal("INVALID_REQUEST", `Unknown pricing tier "${tier}".`, 400);
   }
 
-  const { spot, sources } = await readSpot(d, req.pair);
   const pairId = pairIdOf(req.pair);
   const notional = BigInt(req.usdcNotional);
   const side = req.side === "sell_base" ? 0 : 1;
@@ -220,14 +246,26 @@ export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) 
     // LockManager reverts ReserveTooSmall: the pool must reserve at least one minor unit.
     throw new Refusal("INVALID_REQUEST", "This amount is too small to lock.", 400);
   }
-  const limit = await d.risk.check({ customer, pairId, side, usdcNotional: notional, reserve });
-  if (limit) throw new Refusal("LIMIT_EXCEEDED", limit.message, 422, { limit: limit.limit });
 
-  const [depth, net, fundingRate] = await Promise.all([
-    d.venue.getDepth(req.pair),
-    d.risk.netExposure(pairId),
-    d.venue.getFundingRate(req.pair),
+  // The price feeds, the chain's risk check and the venue are independent reads, each a
+  // network round trip: make them together. Refusals keep their order: a stale price first,
+  // then a breached limit, then the venue and exposure reads.
+  const [spotRead, limitRead, marketRead] = await Promise.allSettled([
+    readSpot(d, req.pair),
+    d.risk.check({ customer, pairId, side, usdcNotional: notional, reserve }),
+    Promise.all([
+      d.venue.getDepth(req.pair),
+      d.risk.netExposure(pairId),
+      d.venue.getFundingRate(req.pair),
+    ]),
   ]);
+  if (spotRead.status === "rejected") throw spotRead.reason;
+  const { spot, sources } = spotRead.value;
+  if (limitRead.status === "rejected") throw limitRead.reason;
+  const limit = limitRead.value;
+  if (limit) throw new Refusal("LIMIT_EXCEEDED", limit.message, 422, { limit: limit.limit });
+  if (marketRead.status === "rejected") throw marketRead.reason;
+  const [depth, net, fundingRate] = marketRead.value;
   // Funding on the hedge (Phase 3: from the venue, replacing the configured figure). The hedge
   // of a sell_base lock is short USDC and receives funding when longs pay (rate > 0); a
   // buy_base hedge is long and pays it. Only a cost is charged: funding can turn over a
@@ -322,6 +360,10 @@ export async function createQuote(d: EngineDeps, apiKey: string, body: unknown) 
     paramsVersion: version,
     digest,
     signature,
+    createdAt: new Date(nowMs),
+    ...(owner
+      ? { organisationId: owner.organisationId, customerId: owner.customerId, mode: owner.mode }
+      : {}),
   };
   await d.quotes.save(stored);
   return present(stored, d.signer.address);
@@ -351,4 +393,101 @@ export function present(q: StoredQuote, signer: Address) {
     paramsVersion: q.paramsVersion,
     eip712: { digest: q.digest, signature: q.signature, signer },
   };
+}
+
+export interface RatesRequest {
+  pair: (typeof PAIRS)[number];
+  side: "sell_base" | "buy_base";
+  usdcNotional: bigint;
+  tenorsSeconds: number[];
+  tier?: string;
+  /** Partner markup in basis points of notional (0–500). */
+  markupBps?: number;
+}
+
+export interface IndicativeRate {
+  tenorSeconds: number;
+  rate: bigint;
+  receiveAmount: bigint;
+  fee: bigint;
+  deposit: bigint;
+}
+
+/**
+ * Indicative prices for several tenors (GET /v1/rates): the same model, parameters, feeds and
+ * venue inputs as a quote, but nothing is signed or stored and no limit is checked, so it is
+ * no commitment. Feeds must still be fresh and agree.
+ */
+export async function indicativeRates(d: EngineDeps, r: RatesRequest) {
+  const { minTenorSeconds, maxTenorSeconds } = d.config.pricing;
+  for (const t of r.tenorsSeconds) {
+    if (t < minTenorSeconds || t > maxTenorSeconds) {
+      throw new Refusal(
+        "TENOR_OUT_OF_RANGE",
+        `Locks run from ${minTenorSeconds / 3600} hour to ${maxTenorSeconds / 86400} days ahead.`,
+        400,
+      );
+    }
+  }
+  const { params } = await d.params.current();
+  const tier = r.tier ?? "standard";
+  const feeBps = params.feeTiers[tier];
+  if (feeBps === undefined) {
+    throw new Refusal("INVALID_REQUEST", `Unknown pricing tier "${tier}".`, 400);
+  }
+  const markupBps = r.markupBps ?? 0;
+  if (markupBps < 0 || markupBps > 500) {
+    throw new Refusal(
+      "INVALID_REQUEST",
+      "A partner markup can be at most 5% of the notional.",
+      400,
+    );
+  }
+  const { spot } = await readSpot(d, r.pair);
+  const pairId = pairIdOf(r.pair);
+  const [depth, net, fundingRate] = await Promise.all([
+    d.venue.getDepth(r.pair),
+    d.risk.netExposure(pairId),
+    d.venue.getFundingRate(r.pair),
+  ]);
+  const fundingCostBps = r.side === "sell_base" ? -fundingRate : fundingRate;
+  const modelParams = {
+    ...toModelParams(params, feeBps),
+    fundingPerYear: fundingCostBps > 0 ? bps(String(fundingCostBps)) : 0n,
+  };
+  const depthMinor = depth.bid.minor < depth.ask.minor ? depth.bid.minor : depth.ask.minor;
+  // bps of notional as percent (WAD): 50 bps = 0.5%.
+  const markupPercent = (BigInt(markupBps) * WAD) / 100n;
+  const rates: IndicativeRate[] = r.tenorsSeconds.map((tenorSeconds) => {
+    try {
+      const out = priceLock(
+        {
+          side: r.side,
+          notionalMinor: r.usdcNotional,
+          tenorSeconds: BigInt(tenorSeconds),
+          markupPercent,
+        },
+        { spot, volatility: parseWad(params.model.volatility), depthMinor, netExposureMinor: net },
+        modelParams,
+      );
+      return {
+        tenorSeconds,
+        rate: out.rate,
+        receiveAmount: out.receiveMinor,
+        fee: out.feeMinor,
+        deposit: out.depositMinor,
+      };
+    } catch (e) {
+      if (e instanceof PricingError && e.code === "INSUFFICIENT_LIQUIDITY") {
+        throw new Refusal(
+          "INSUFFICIENT_LIQUIDITY",
+          "The hedge venue cannot absorb this amount right now. Try a smaller amount.",
+          503,
+        );
+      }
+      if (e instanceof PricingError) throw new Refusal("INVALID_REQUEST", e.message, 400);
+      throw e;
+    }
+  });
+  return { spot, asOf: d.clock.now(), rates };
 }

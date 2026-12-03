@@ -87,6 +87,12 @@ export interface StoredQuote {
   paramsVersion: number;
   digest: string;
   signature: string;
+  /** When it was priced, by the engine's clock (so createdAt and expiry share one clock). */
+  createdAt?: Date;
+  /** Phase 4 (/v1): the organisation, its customer and the mode. Absent from pricing-service quotes. */
+  organisationId?: string | null;
+  customerId?: string | null;
+  mode?: string | null;
 }
 
 export interface QuoteStore {
@@ -105,7 +111,8 @@ export class MemoryQuoteStore implements QuoteStore {
 }
 
 export class PrismaQuoteStore implements QuoteStore {
-  constructor(private readonly db: PrismaClient) {}
+  /** A client or a transaction client: /v1 saves the quote in its idempotent transaction. */
+  constructor(private readonly db: Pick<PrismaClient, "quote">) {}
   async save(q: StoredQuote) {
     await this.db.quote.create({
       data: {

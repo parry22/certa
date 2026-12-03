@@ -1,12 +1,14 @@
 /**
- * indexer worker. Mirrors LockManager events into Postgres (chain_event, lock) and queues a
- * hedger run for every pair whose locks changed. Settlement, RiskManager, CertaPool and
+ * indexer worker. Mirrors LockManager events into Postgres (chain_event, lock), links them to the
+ * public API's locks (with their lock.* webhook events) and queues a hedger run for every pair
+ * whose locks changed. Settlement, RiskManager, CertaPool and
  * HedgeVault events are recorded into chain_event, each from its own cursor.
  */
 import { Queue } from "bullmq";
 import { loadConfig } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
 import { Indexer, RpcLogSource, eventStreams, publicClient } from "@certa/hedging";
+import { linkLockChange } from "@certa/platform";
 import { startWorker } from "@certa/runtime";
 import type { Address } from "viem";
 
@@ -37,6 +39,11 @@ if (!lockManager) {
     confirmations: BigInt(process.env.INDEXER_CONFIRMATIONS ?? (config.env === "local" ? 0 : 1)),
     batchBlocks: BigInt(process.env.INDEXER_BATCH_BLOCKS ?? 2_000),
     streams: eventStreams(config.contracts),
+    // Public API locks follow the chain, and their lock.* webhooks are queued, in the same
+    // transaction as the mirror.
+    onLockChange: async (tx, change) => {
+      await linkLockChange(tx, change, new Date());
+    },
     onLockEvent: async (pair) => {
       await hedgerQueue.add(
         "lock-event",

@@ -1,0 +1,563 @@
+/**
+ * Locks on /v1 (decision P3). A lock starts `pending` when a quote is accepted, becomes `active`
+ * when the indexer sees LockCreated for the quote's nonce, and ends settled, cancelled or
+ * defaulted from the chain's events (or `expired` if the quote ran out first).
+ *
+ * Execution: `unsigned` returns the transactions the customer's wallet signs; `managed` signs
+ * them with the customer's Certa-held testnet wallet (sandbox only). A second lock from the
+ * same quote is impossible: `api_lock.quote_id` is unique and LockManager refuses a used nonce.
+ */
+import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
+import { WAD, formatWad, parseWad } from "@certa/pricing-model";
+import { MemoryQuoteStore, pairIdOf, priceCancel } from "@certa/quoting";
+import { audit, lockData, type Db, type Principal, type SecretBox } from "@certa/platform";
+import type { CertaConfig } from "@certa/config";
+import { ApiError, notFound, wrongState } from "./errors.js";
+import { page, pageArgs, type PageQuery } from "./pagination.js";
+import { customerOf, refusal, type QuotingDeps } from "./quotes.js";
+import type { V1Router } from "./router.js";
+import { managedWalletsAllowed } from "./customers.js";
+
+export const LOCK_ABI = parseAbi([
+  "struct Quote { address customer; address receiver; bytes32 pairId; uint8 side; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 fee; uint256 partnerMarkup; uint256 deposit; uint64 maturity; uint64 expiry; uint256 nonce; bytes32 partnerId; }",
+  "struct CancelQuote { uint256 lockId; uint256 cost; uint64 expiry; uint256 nonce; }",
+  "function createLock(Quote q, bytes signature) returns (uint256)",
+  "function cancelLock(uint256 lockId, CancelQuote c, bytes signature)",
+  "function settle(uint256 lockId)",
+  "function approve(address spender, uint256 amount) returns (bool)",
+]);
+
+export interface TxCall {
+  to: Address;
+  data: Hex;
+  description: string;
+}
+
+/** The chain as the lock routes need it; tests replace `send`. */
+export interface LockChain {
+  chainId: number;
+  lockManager: Address;
+  settlement: Address;
+  usdc: Address;
+  eurc: Address;
+  /** Send the calls from the wallet of `privateKey`, in order, each confirmed before the next. */
+  send(privateKey: Hex, calls: TxCall[]): Promise<Hex[]>;
+}
+
+export interface LockDeps {
+  env: string;
+  chain: LockChain | null;
+  secretBox: SecretBox;
+  config: CertaConfig;
+  /** The quote engine, which also prices cancellations (P6). */
+  quoting: QuotingDeps | null;
+}
+
+type Execution = "unsigned" | "managed";
+
+type QuoteRow = {
+  id: string;
+  pair: string;
+  side: string;
+  customer: string;
+  receiver: string;
+  usdcNotional: { toFixed(): string };
+  deliverAmount: { toFixed(): string };
+  receiveAmount: { toFixed(): string };
+  rate: { toFixed(): string };
+  fee: { toFixed(): string };
+  partnerMarkup: { toFixed(): string };
+  deposit: { toFixed(): string };
+  maturity: Date;
+  expiry: Date;
+  nonce: { toFixed(): string };
+  partnerId: string;
+  signature: string;
+};
+
+const big = (d: { toFixed(): string }) => BigInt(d.toFixed());
+
+/** The public Lock object (shared with the lock.* webhook events). */
+export const lockView = lockData;
+
+/** The lock, its quote and its mirror row, in this organisation and mode, or 404. */
+export async function loadLock(db: Db, p: Principal, id: string) {
+  const a = await db.apiLock.findFirst({
+    where: { id, organisationId: p.organisationId, mode: p.mode },
+  });
+  if (!a) throw notFound("lock");
+  const q = await db.quote.findUniqueOrThrow({ where: { id: a.quoteId } });
+  const m = a.lockId ? await db.lock.findUnique({ where: { id: a.lockId } }) : null;
+  return { a, q, m };
+}
+
+const chainOff = () =>
+  new ApiError(
+    503,
+    "UNAVAILABLE",
+    "Locks are not available in this environment yet: the contracts are not configured.",
+  );
+
+/** The token the customer delivers: USDC when selling the base (USDC), else the quote token. */
+const deliverToken = (chain: LockChain, side: string) =>
+  side === "sell_base" ? chain.usdc : chain.eurc;
+
+export function createLockCalls(chain: LockChain, q: QuoteRow): TxCall[] {
+  const upfront = big(q.deposit) + big(q.fee) + big(q.partnerMarkup);
+  return [
+    {
+      to: chain.usdc,
+      data: encodeFunctionData({
+        abi: LOCK_ABI,
+        functionName: "approve",
+        args: [chain.lockManager, upfront],
+      }),
+      description: `Approve LockManager to take the deposit and fee: ${upfront} USDC minor units.`,
+    },
+    {
+      to: chain.lockManager,
+      data: encodeFunctionData({
+        abi: LOCK_ABI,
+        functionName: "createLock",
+        args: [
+          {
+            customer: q.customer as Address,
+            receiver: q.receiver as Address,
+            pairId: pairIdOf(q.pair),
+            side: q.side === "sell_base" ? 0 : 1,
+            deliverAmount: big(q.deliverAmount),
+            receiveAmount: big(q.receiveAmount),
+            rate: big(q.rate),
+            fee: big(q.fee),
+            partnerMarkup: big(q.partnerMarkup),
+            deposit: big(q.deposit),
+            maturity: BigInt(Math.floor(q.maturity.getTime() / 1000)),
+            expiry: BigInt(Math.floor(q.expiry.getTime() / 1000)),
+            nonce: big(q.nonce),
+            partnerId: q.partnerId as Hex,
+          },
+          q.signature as Hex,
+        ],
+      }),
+      description: "Create the lock with the signed quote (before the quote expires).",
+    },
+  ];
+}
+
+export function settleCalls(chain: LockChain, q: QuoteRow, onchainId: bigint): TxCall[] {
+  const token = deliverToken(chain, q.side);
+  return [
+    {
+      to: token,
+      data: encodeFunctionData({
+        abi: LOCK_ABI,
+        functionName: "approve",
+        args: [chain.settlement, big(q.deliverAmount)],
+      }),
+      description: `Approve Settlement to take the delivery: ${q.deliverAmount.toFixed()} minor units.`,
+    },
+    {
+      to: chain.settlement,
+      data: encodeFunctionData({ abi: LOCK_ABI, functionName: "settle", args: [onchainId] }),
+      description: "Settle: deliver, receive the locked amount and get the deposit back.",
+    },
+  ];
+}
+
+/** Send for a managed wallet; a refusal by the chain is the caller's to fix (funds, allowance). */
+export async function sendManaged(chain: LockChain, key: Hex, calls: TxCall[]): Promise<Hex[]> {
+  try {
+    return await chain.send(key, calls);
+  } catch (e) {
+    const why =
+      e && typeof e === "object" && "shortMessage" in e
+        ? String(e.shortMessage)
+        : e instanceof Error
+          ? e.message.replace(/https?:\/\/\S+/g, "<rpc>")
+          : String(e);
+    throw new ApiError(
+      422,
+      "TRANSACTION_FAILED",
+      `The chain refused the transaction: ${why}. Check the wallet holds enough USDC for gas and the amounts.`,
+      "execution",
+    );
+  }
+}
+
+const txView = (chainId: number, calls: TxCall[]) =>
+  calls.map((c) => ({ chainId, to: c.to, data: c.data, value: "0", description: c.description }));
+
+/** The managed wallet's key, after checking managed execution is allowed for this quote. */
+export async function managedKey(
+  db: Db,
+  d: LockDeps,
+  p: Principal,
+  customerId: string,
+  wallet: string,
+): Promise<Hex> {
+  if (!managedWalletsAllowed(d.env)) {
+    throw new ApiError(
+      422,
+      "NOT_AVAILABLE_IN_MODE",
+      "Managed execution is a sandbox feature (testnet only). Use execution: unsigned.",
+      "execution",
+    );
+  }
+  const c = await customerOf(db, p, customerId);
+  if (!c.managedWallet || !c.managedKeyCipher || c.managedWallet !== wallet) {
+    throw new ApiError(
+      422,
+      "INVALID_REQUEST",
+      "Managed execution needs the quote to be for the customer's Certa-held wallet.",
+      "execution",
+    );
+  }
+  return d.secretBox.open(c.managedKeyCipher) as Hex;
+}
+
+export function registerLocks(r: V1Router, d: LockDeps): void {
+  r.op<{ quoteId: string; execution?: Execution }>(
+    "createLock",
+    { kind: "principal", scope: "lock" },
+    async (c) => {
+      if (!d.chain) throw chainOff();
+      const chain = d.chain;
+      const p = c.principal;
+      const execution = c.body.execution ?? "unsigned";
+      const q = await c.db.quote.findFirst({
+        where: { id: c.body.quoteId, organisationId: p.organisationId, mode: p.mode },
+      });
+      if (!q || !q.customerId) throw notFound("quote");
+      if (q.expiry <= c.now) {
+        throw new ApiError(
+          422,
+          "QUOTE_EXPIRED",
+          "That quote has expired. Get a new one.",
+          "quoteId",
+        );
+      }
+      const customer = await customerOf(c.db, p, q.customerId);
+      if (customer.kybStatus !== "approved") {
+        throw new ApiError(
+          422,
+          "KYB_REQUIRED",
+          "This customer's business checks are not approved, so they cannot lock.",
+          "quoteId",
+        );
+      }
+      if (await c.db.apiLock.findUnique({ where: { quoteId: q.id } })) {
+        throw new ApiError(409, "QUOTE_USED", "That quote was already accepted.", "quoteId");
+      }
+      const key =
+        execution === "managed" ? await managedKey(c.db, d, p, customer.id, q.customer) : null;
+      const a = await c.db.apiLock.create({
+        data: {
+          organisationId: p.organisationId,
+          mode: p.mode,
+          quoteId: q.id,
+          customerId: customer.id,
+          usdcNotional: q.usdcNotional,
+          maturity: q.maturity,
+          execution,
+          status: "pending",
+          createdAt: c.now,
+        },
+      });
+      const calls = createLockCalls(chain, q);
+      let submitted: Hex[] = [];
+      if (key) {
+        // Sent inside the request's transaction: if the database step then fails, a retry
+        // reaches LockManager with a used nonce and is refused, so there is never a second lock.
+        submitted = await sendManaged(chain, key, calls);
+        await c.db.apiLock.update({ where: { id: a.id }, data: { submittedTxs: submitted } });
+      }
+      await audit(c.db, p, "lock.requested", `api_lock:${a.id}`, {
+        after: { quoteId: q.id, execution, submitted },
+      });
+      return {
+        status: 201,
+        body: {
+          ...lockView(a, q, null, chain.chainId),
+          transactions: key ? [] : txView(chain.chainId, calls),
+          submitted,
+        },
+      };
+    },
+  );
+
+  r.op<
+    unknown,
+    Record<string, string>,
+    PageQuery & { status?: string; customerId?: string; maturityFrom?: string; maturityTo?: string }
+  >("listLocks", { kind: "principal", scope: "read" }, async (c) => {
+    const p = c.principal;
+    const q = c.query;
+    const scope = {
+      organisationId: p.organisationId,
+      mode: p.mode,
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.customerId ? { customerId: q.customerId } : {}),
+      ...(q.maturityFrom || q.maturityTo
+        ? {
+            maturity: {
+              ...(q.maturityFrom ? { gte: new Date(q.maturityFrom) } : {}),
+              ...(q.maturityTo ? { lte: new Date(q.maturityTo) } : {}),
+            },
+          }
+        : {}),
+    };
+    const args = await pageArgs(q, (id) =>
+      c.db.apiLock.findFirst({ where: { id, ...scope }, select: { id: true, createdAt: true } }),
+    );
+    const rows = await c.db.apiLock.findMany({ ...args, where: { ...scope, ...args.where } });
+    const quotes = new Map(
+      (await c.db.quote.findMany({ where: { id: { in: rows.map((x) => x.quoteId) } } })).map(
+        (x) => [x.id, x],
+      ),
+    );
+    const linked = rows.flatMap((x) => (x.lockId ? [x.lockId] : []));
+    const mirrors = new Map(
+      (await c.db.lock.findMany({ where: { id: { in: linked } } })).map((x) => [x.id, x]),
+    );
+    const chainId = d.chain?.chainId ?? d.config.chain.id;
+    return {
+      status: 200,
+      body: page(rows, q, (x) =>
+        lockView(
+          x,
+          quotes.get(x.quoteId)!,
+          x.lockId ? (mirrors.get(x.lockId) ?? null) : null,
+          chainId,
+        ),
+      ),
+    };
+  });
+
+  r.op<unknown, { id: string }>("getLock", { kind: "principal", scope: "read" }, async (c) => {
+    const { a, q, m } = await loadLock(c.db, c.principal, c.params.id);
+    return { status: 200, body: lockView(a, q, m, d.chain?.chainId ?? d.config.chain.id) };
+  });
+
+  r.op<unknown, { id: string }, { marketRate: string }>(
+    "previewSettlement",
+    { kind: "principal", scope: "read" },
+    async (c) => {
+      const { a, q } = await loadLock(c.db, c.principal, c.params.id);
+      const market = parseWad(c.query.marketRate);
+      if (market === 0n) {
+        throw new ApiError(400, "INVALID_REQUEST", "marketRate must be above zero.", "marketRate");
+      }
+      return { status: 200, body: settlementPreview(a.id, q, market) };
+    },
+  );
+
+  r.op<{ execution?: Execution }, { id: string }>(
+    "settleLock",
+    { kind: "principal", scope: "lock" },
+    async (c) => {
+      if (!d.chain) throw chainOff();
+      const chain = d.chain;
+      const p = c.principal;
+      const { a, q, m } = await loadLock(c.db, p, c.params.id);
+      if (a.status !== "active" || !m) {
+        throw wrongState(`Only an active lock can be settled; this one is ${a.status}.`);
+      }
+      if (c.now < q.maturity) {
+        throw wrongState(`This lock matures at ${q.maturity.toISOString()}; settle from then.`);
+      }
+      const execution = c.body.execution ?? "unsigned";
+      const calls = settleCalls(chain, q, big(m.onchainId));
+      let submitted: Hex[] = [];
+      if (execution === "managed") {
+        const key = await managedKey(c.db, d, p, a.customerId, q.customer);
+        submitted = await sendManaged(chain, key, calls);
+        await c.db.apiLock.update({
+          where: { id: a.id },
+          data: { submittedTxs: [...a.submittedTxs, ...submitted] },
+        });
+      }
+      await audit(c.db, p, "lock.settle_requested", `api_lock:${a.id}`, {
+        after: { execution, submitted },
+      });
+      return {
+        status: 200,
+        body: {
+          ...lockView(a, q, m, chain.chainId),
+          transactions: execution === "managed" ? [] : txView(chain.chainId, calls),
+          submitted,
+        },
+      };
+    },
+  );
+}
+
+export function registerCancel(r: V1Router, d: LockDeps): void {
+  r.op<{ execution?: Execution; previewOnly?: boolean }, { id: string }>(
+    "cancelLock",
+    { kind: "principal", scope: "lock" },
+    async (c) => {
+      if (!d.chain || !d.quoting) throw chainOff();
+      const chain = d.chain;
+      const p = c.principal;
+      const { a, q, m } = await loadLock(c.db, p, c.params.id);
+      if (a.status !== "active" || !m) {
+        throw wrongState(`Only an active lock can be cancelled; this one is ${a.status}.`);
+      }
+      const price = await priceCancel(
+        { ...d.quoting.engine, quotes: new MemoryQuoteStore() },
+        {
+          onchainId: big(m.onchainId),
+          pair: q.pair as "USDC/EURC",
+          side: q.side as "sell_base" | "buy_base",
+          deliverAmount: big(q.deliverAmount),
+          receiveAmount: big(q.receiveAmount),
+          usdcNotional: big(q.usdcNotional),
+          deposit: big(q.deposit),
+          maturity: q.maturity,
+          status: a.status,
+        },
+      ).catch(refusal);
+      const body = {
+        lockId: a.id,
+        cost: price.cost.toString(),
+        refund: price.refund.toString(),
+        extraDue: price.fromCustomer.toString(),
+        expiresAt: price.expiry.toISOString(),
+      };
+      if (c.body.previewOnly) {
+        return { status: 200, body: { ...body, transactions: [], submitted: [] } };
+      }
+      const calls: TxCall[] = [];
+      if (price.fromCustomer > 0n) {
+        calls.push({
+          to: chain.usdc,
+          data: encodeFunctionData({
+            abi: LOCK_ABI,
+            functionName: "approve",
+            args: [chain.lockManager, price.fromCustomer],
+          }),
+          description: `Approve LockManager to take what the deposit does not cover: ${price.fromCustomer} USDC minor units.`,
+        });
+      }
+      calls.push({
+        to: chain.lockManager,
+        data: encodeFunctionData({
+          abi: LOCK_ABI,
+          functionName: "cancelLock",
+          args: [
+            price.lockId,
+            {
+              lockId: price.message.lockId,
+              cost: price.message.cost,
+              expiry: price.message.expiry,
+              nonce: price.message.nonce,
+            },
+            price.signature,
+          ],
+        }),
+        description: "Cancel the lock at the signed cost (within 30 seconds).",
+      });
+      const execution = c.body.execution ?? "unsigned";
+      let submitted: Hex[] = [];
+      if (execution === "managed") {
+        const key = await managedKey(c.db, d, p, a.customerId, q.customer);
+        submitted = await sendManaged(chain, key, calls);
+        await c.db.apiLock.update({
+          where: { id: a.id },
+          data: { submittedTxs: [...a.submittedTxs, ...submitted] },
+        });
+      }
+      await audit(c.db, p, "lock.cancel_requested", `api_lock:${a.id}`, {
+        after: { ...body, execution, nonce: price.nonce.toString(), submitted },
+      });
+      return {
+        status: 200,
+        body: {
+          ...body,
+          transactions: execution === "managed" ? [] : txView(chain.chainId, calls),
+          submitted,
+        },
+      };
+    },
+  );
+}
+
+/**
+ * GET /v1/limits. The per-lock and per-customer limits are RiskManager's (mirrored in config);
+ * a customer's open notional is summed over all its wallets from the lock mirror, so the
+ * figure is conservative (the chain counts each address on its own). A partner has no
+ * aggregate cap of its own: its remaining is the per-lock limit.
+ */
+export function registerLimits(r: V1Router, d: LockDeps): void {
+  r.op<unknown, Record<string, string>, { customerId?: string }>(
+    "getLimits",
+    { kind: "principal", scope: "read" },
+    async (c) => {
+      const p = c.principal;
+      const risk = d.config.risk;
+      const perLock = BigInt(risk.maxPerLockUsdcMinor);
+      const sum = (rows: Array<{ usdcNotional: { toFixed(): string } }>) =>
+        rows.reduce((t, x) => t + big(x.usdcNotional), 0n);
+      if (c.query.customerId) {
+        const customer = await customerOf(c.db, p, c.query.customerId);
+        const wallets = [
+          ...customer.wallets,
+          ...(customer.managedWallet ? [customer.managedWallet] : []),
+        ];
+        const open = sum(
+          await c.db.lock.findMany({
+            where: { status: "active", customer: { in: wallets } },
+            select: { usdcNotional: true },
+          }),
+        );
+        const left = BigInt(risk.maxPerCustomerUsdcMinor) - open;
+        const remaining = left < 0n ? 0n : left < perLock ? left : perLock;
+        return {
+          status: 200,
+          body: {
+            scope: "customer",
+            customerId: customer.id,
+            perLock: perLock.toString(),
+            remaining: remaining.toString(),
+            open: open.toString(),
+          },
+        };
+      }
+      const open = sum(
+        await c.db.apiLock.findMany({
+          where: { organisationId: p.organisationId, mode: p.mode, status: "active" },
+          select: { usdcNotional: true },
+        }),
+      );
+      return {
+        status: 200,
+        body: {
+          scope: "partner",
+          customerId: null,
+          perLock: perLock.toString(),
+          remaining: perLock.toString(),
+          open: open.toString(),
+        },
+      };
+    },
+  );
+}
+
+/**
+ * What settling pays against a market rate (roadmap #4). EURC per USDC; amounts in minor units
+ * of the received token. valueAtMarket is rounded down: what the market would pay, no more.
+ */
+export function settlementPreview(lockId: string, q: QuoteRow, market: bigint) {
+  const deliver = big(q.deliverAmount);
+  const receive = big(q.receiveAmount);
+  const value = q.side === "sell_base" ? (deliver * market) / WAD : (deliver * WAD) / market;
+  return {
+    lockId,
+    deliverAmount: deliver.toString(),
+    receiveAmount: receive.toString(),
+    lockedRate: formatWad(big(q.rate)),
+    marketRate: formatWad(market),
+    valueAtMarket: value.toString(),
+    gainVsMarket: (receive - value).toString(),
+  };
+}

@@ -102,6 +102,7 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
         log(18n, 0, encode("LockClosed", { lockId: 1n, status: 2 })), // beyond the confirmations at first
       ];
       const hedged: string[] = [];
+      const changes: Array<{ kind: string; quoteNonce?: bigint; status?: string }> = [];
       const indexer = new Indexer({
         db: tx,
         transact: (fn) => fn(tx),
@@ -118,9 +119,23 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
         onLockEvent: async (pair) => {
           hedged.push(pair);
         },
+        onLockChange: async (_tx, c) => {
+          changes.push({
+            kind: c.kind,
+            ...(c.kind === "created" ? { quoteNonce: c.quoteNonce } : { status: c.status }),
+          });
+        },
       });
 
       expect(await indexer.poll()).toBe(4); // blocks 5–17: everything but block 18
+      // The public API hears of each change once, in the batch's transaction.
+      expect(changes).toEqual([
+        { kind: "created", quoteNonce: 1n },
+        { kind: "created", quoteNonce: 2n },
+        // cancelLock emits LockClosed and LockCancelled: both are reported, the API dedupes.
+        { kind: "closed", status: "cancelled" },
+        { kind: "closed", status: "cancelled" },
+      ]);
       const locks = new PrismaLockSource(tx, CHAIN);
       const all = await locks.all();
       expect(
@@ -136,6 +151,7 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
       await tx.indexerCursor.update({ where: { id: indexer.cursorId }, data: { blockNumber: 4n } });
       expect(await indexer.poll()).toBe(4);
       expect(await tx.chainEvent.count({ where: { chainId: CHAIN } })).toBe(4);
+      expect(changes).toHaveLength(4); // replays are not reported again
 
       head = 25n;
       await indexer.poll();

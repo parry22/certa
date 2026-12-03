@@ -101,7 +101,17 @@ export interface IndexerDeps {
   onLockEvent: (pair: Pair) => Promise<void>;
   /** Other contracts whose events are recorded into chain_event (no mirror). */
   streams?: readonly EventStream[];
+  /**
+   * Called inside the batch's transaction after a lock row changes (the public API links its
+   * locks and queues webhooks here), so the change and its effects commit together.
+   */
+  onLockChange?: (tx: Db, change: MirroredLockChange) => Promise<void>;
 }
+
+/** A change to the `lock` mirror, as onLockChange receives it. */
+export type MirroredLockChange =
+  | { kind: "created"; mirrorId: string; quoteNonce: bigint }
+  | { kind: "closed"; mirrorId: string; status: "settled" | "cancelled" | "defaulted" };
 
 /** A contract whose events are recorded as they are. */
 export interface EventStream {
@@ -267,7 +277,7 @@ export class Indexer {
       const pair = pairOfId(l.pairId);
       if (pair === null)
         throw new Error(`Lock ${lockKey(this.d.chainId, id)} is on an unknown pair ${l.pairId}`);
-      await tx.lock.create({
+      const row = await tx.lock.create({
         data: {
           chainId: this.d.chainId,
           onchainId: id.toString(),
@@ -290,6 +300,11 @@ export class Indexer {
           createTx: log.transactionHash,
         },
       });
+      await this.d.onLockChange?.(tx, {
+        kind: "created",
+        mirrorId: row.id,
+        quoteNonce: ev.args.quoteNonce,
+      });
       return pair;
     }
     const status = ev.eventName === "LockCancelled" ? "cancelled" : statusOf(ev.args.status);
@@ -298,6 +313,7 @@ export class Indexer {
       where,
       data: { status, closedAt: log.blockTimestamp, closeTx: log.transactionHash },
     });
+    await this.d.onLockChange?.(tx, { kind: "closed", mirrorId: row.id, status });
     return row.pair as Pair;
   }
 }

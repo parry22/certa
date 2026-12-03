@@ -1,7 +1,109 @@
 /**
- * keeper worker. Settles locks at maturity and handles defaults (Phase 1/4).
- * Phase 0: skeleton only — consumes its queue, logs jobs and serves /health.
+ * keeper worker (Phase 4). On timers, each pass restart-safe and safe to run on two keepers:
+ * - webhook deliveries that are due (signed, retried for 24 hours);
+ * - KYB cases: poll the provider, approve on LockManager (setKyb), then the customer;
+ * - quote.expired for accepted quotes that never reached the chain;
+ * - lock.maturing 3 days and 1 day before maturity;
+ * - deposit.low at 80% of the deposit, re-armed below 60% (decision P7);
+ * - settlement at maturity, defaults after grace outside production (decision P8);
+ * - expired idempotency keys.
  */
+import type { Hex } from "viem";
+import { createAdapters, systemClock } from "@certa/adapters";
+import { loadConfig } from "@certa/config";
+import { createDb, requireAppRole } from "@certa/db";
+import { Idempotency, deliverDue, secretBoxFor, syncKyb, urlPolicyFor } from "@certa/platform";
+import { PrismaParamsStore, defaultParams } from "@certa/quoting";
 import { startWorker } from "@certa/runtime";
+import { keeperChain, kybApprover } from "./chain.js";
+import { expireQuotes, markDeposits, sendMaturing, settleMatured } from "./jobs.js";
 
-await startWorker({ name: "keeper", healthPort: Number(process.env.HEALTH_PORT ?? 4012) });
+/** Anvil's well-known account 0: a public test key, only ever used on the local chain. */
+const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+
+const config = loadConfig();
+const env = process.env;
+const db = createDb(config.databaseUrl);
+await requireAppRole(db, config.env);
+const adapters = createAdapters(config);
+const secretBox = secretBoxFor(config.env, env.CERTA_ENCRYPTION_KEY);
+const keyOf = (name: string) =>
+  (env[name] || (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
+const keeperKey = keyOf("KEEPER_PRIVATE_KEY");
+const complianceKey = keyOf("COMPLIANCE_PRIVATE_KEY");
+const chain = keeperKey ? keeperChain(config, keeperKey) : null;
+const approveOnChain = complianceKey ? kybApprover(config, complianceKey) : null;
+const mark = {
+  config,
+  clock: systemClock,
+  priceFeeds: adapters.priceFeeds,
+  params: new PrismaParamsStore(db, defaultParams(config)),
+};
+
+const { log, onClose } = await startWorker({
+  name: "keeper",
+  healthPort: Number(env.HEALTH_PORT ?? 4012),
+});
+
+/** Run `fn` every `ms`, never two passes of the same job at once. */
+function every(name: string, ms: number, fn: () => Promise<unknown>) {
+  let running = false;
+  const timer = setInterval(() => {
+    if (running) return;
+    running = true;
+    fn()
+      .then((r) => {
+        if (r && typeof r === "object" && Object.values(r).some((v) => v !== 0)) {
+          log.info({ job: name, ...r }, "keeper pass");
+        } else if (typeof r === "number" && r > 0) {
+          log.info({ job: name, count: r }, "keeper pass");
+        }
+      })
+      .catch((err) => log.error({ err, job: name }, "keeper pass failed"))
+      .finally(() => {
+        running = false;
+      });
+  }, ms);
+  onClose(() => clearInterval(timer));
+}
+
+const seconds = (name: string, fallback: number) => Number(env[name] ?? fallback) * 1000;
+
+every("webhooks", seconds("KEEPER_WEBHOOK_INTERVAL_S", 2), () =>
+  deliverDue(db, { secretBox, policy: urlPolicyFor(config.env) }),
+);
+every("idempotency", seconds("KEEPER_SWEEP_INTERVAL_S", 3_600), () =>
+  new Idempotency(db, () => new Date()).sweep(),
+);
+every("maturing", seconds("KEEPER_MATURING_INTERVAL_S", 60), () =>
+  sendMaturing(db, config.chain.id, new Date()),
+);
+every("deposits", seconds("KEEPER_MARK_INTERVAL_S", 60), () =>
+  markDeposits(db, mark, config.chain.id, new Date(), log),
+);
+
+if (approveOnChain) {
+  every("kyb", seconds("KEEPER_KYB_INTERVAL_S", 10), () =>
+    syncKyb({ db, checks: adapters.kyb, approveOnChain, now: () => new Date() }),
+  );
+} else {
+  log.warn({}, "No LockManager or COMPLIANCE_PRIVATE_KEY: KYB cases are not being decided.");
+}
+
+if (chain) {
+  every("quotes", seconds("KEEPER_EXPIRY_INTERVAL_S", 30), () =>
+    expireQuotes(db, chain, new Date()),
+  );
+  every("settlement", seconds("KEEPER_SETTLE_INTERVAL_S", 60), () =>
+    settleMatured(db, chain, config.env, new Date(), log),
+  );
+} else {
+  log.warn(
+    {},
+    "No LockManager/Settlement or KEEPER_PRIVATE_KEY: quote expiry and settlement are off.",
+  );
+}
+
+onClose(async () => {
+  await db.$disconnect();
+});

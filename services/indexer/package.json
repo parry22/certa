@@ -18,6 +18,7 @@
     "@certa/config": "workspace:*",
     "@certa/db": "workspace:*",
     "@certa/hedging": "workspace:*",
+    "@certa/platform": "workspace:*",
     "@certa/runtime": "workspace:*",
     "bullmq": "6.7.10",
     "viem": "2.58.8"

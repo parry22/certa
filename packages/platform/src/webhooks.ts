@@ -1,0 +1,186 @@
+/**
+ * Webhook signing and delivery (decision P9).
+ *
+ * Signature header: `Certa-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "t.body">`, one
+ * `v1` per active secret (two during the 24 hours after a rotation). Receivers check the
+ * timestamp is within 5 minutes and that one `v1` matches.
+ *
+ * Outbound calls only go to public addresses: the URL's host is resolved and every address is
+ * checked, and the request goes to the checked address (no second lookup an attacker could
+ * change), with a 10-second timeout and no redirects.
+ */
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { lookup } from "node:dns/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { BlockList, isIP } from "node:net";
+import { randomToken } from "./secrets.js";
+
+export const SIGNATURE_HEADER = "Certa-Signature";
+export const SIGNATURE_TOLERANCE_SECONDS = 300;
+export const DELIVERY_TIMEOUT_MS = 10_000;
+/** Retries back off from 1 minute and stop 24 hours after the first attempt. */
+export const RETRY_WINDOW_MS = 24 * 3_600_000;
+
+export const newWebhookSecret = () => `whsec_${randomToken(40)}`;
+
+export function sign(secrets: readonly string[], body: string, at: Date): string {
+  const t = Math.floor(at.getTime() / 1000);
+  const sigs = secrets.map(
+    (s) => `v1=${createHmac("sha256", s).update(`${t}.${body}`).digest("hex")}`,
+  );
+  return [`t=${t}`, ...sigs].join(",");
+}
+
+/** What a receiver does: true if the header is fresh and signed with `secret`. */
+export function verify(secret: string, body: string, header: string, now: Date): boolean {
+  const parts = header.split(",").map((p) => p.split("=", 2) as [string, string]);
+  const t = Number(parts.find(([k]) => k === "t")?.[1]);
+  if (!Number.isInteger(t) || Math.abs(now.getTime() / 1000 - t) > SIGNATURE_TOLERANCE_SECONDS) {
+    return false;
+  }
+  const want = Buffer.from(createHmac("sha256", secret).update(`${t}.${body}`).digest("hex"));
+  return parts
+    .filter(([k]) => k === "v1")
+    .some(([, v]) => {
+      const got = Buffer.from(v ?? "");
+      return got.length === want.length && timingSafeEqual(got, want);
+    });
+}
+
+/** Delay before attempt `n` (1-based, after the first): 1, 5, 30 minutes, then 2, 6, 12 hours. */
+export function backoffMs(attempt: number): number {
+  const steps = [60_000, 300_000, 1_800_000, 7_200_000, 21_600_000, 43_200_000];
+  return steps[Math.min(attempt - 1, steps.length - 1)]!;
+}
+
+// Separate lists: Node's BlockList matches IPv4 addresses against IPv4-mapped IPv6 rules.
+const blocked4 = new BlockList();
+for (const [net, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+] as const) {
+  blocked4.addSubnet(net, bits, "ipv4");
+}
+const blocked6 = new BlockList();
+for (const [net, bits] of [
+  ["::", 128],
+  ["::1", 128],
+  ["64:ff9b::", 96],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+] as const) {
+  blocked6.addSubnet(net, bits, "ipv6");
+}
+
+export function isPublicAddress(ip: string): boolean {
+  const v = isIP(ip);
+  if (v === 4) return !blocked4.check(ip, "ipv4");
+  if (v !== 6) return false;
+  // An IPv4-mapped IPv6 address (::ffff:10.0.0.1) is judged as the IPv4 address it carries.
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return isPublicAddress(mapped[1]!);
+  return !blocked6.check(ip, "ipv6");
+}
+
+export class UnsafeUrl extends Error {}
+
+export interface UrlPolicy {
+  /** Local development only: allow http:// and loopback receivers. */
+  allowLocal: boolean;
+}
+
+/** Check a webhook URL's shape (at registration). Its addresses are checked at each send. */
+/** Plain HTTP and local addresses only on a developer's machine. */
+export const urlPolicyFor = (env: string): UrlPolicy => ({ allowLocal: env === "local" });
+
+export function checkUrlShape(raw: string, p: UrlPolicy): URL {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new UnsafeUrl("That is not a URL.");
+  }
+  if (u.protocol !== "https:" && !(p.allowLocal && u.protocol === "http:")) {
+    throw new UnsafeUrl("Webhook URLs must use https.");
+  }
+  if (u.username || u.password) throw new UnsafeUrl("Webhook URLs cannot carry credentials.");
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host) && !isPublicAddress(host) && !p.allowLocal) {
+    throw new UnsafeUrl("Webhook URLs must point at a public address.");
+  }
+  return u;
+}
+
+export interface SendResult {
+  ok: boolean;
+  status: number | null;
+  error: string | null;
+}
+
+export type Resolver = (host: string) => Promise<string[]>;
+const dnsResolve: Resolver = async (host) =>
+  (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
+
+/** POST `body` to `url`, signed. Never throws: failures come back as a result. */
+export async function send(
+  url: string,
+  body: string,
+  signature: string,
+  policy: UrlPolicy,
+  resolve: Resolver = dnsResolve,
+): Promise<SendResult> {
+  try {
+    const u = checkUrlShape(url, policy);
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    const addresses = isIP(host) ? [host] : await resolve(host);
+    if (addresses.length === 0) throw new UnsafeUrl(`${host} does not resolve.`);
+    if (!policy.allowLocal && !addresses.every(isPublicAddress)) {
+      throw new UnsafeUrl(`${host} resolves to a private address.`);
+    }
+    const address = addresses[0]!;
+    const status = await new Promise<number>((done, fail) => {
+      const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(
+        {
+          host: address,
+          servername: isIP(host) ? undefined : host,
+          port: u.port || (u.protocol === "https:" ? 443 : 80),
+          path: `${u.pathname}${u.search}`,
+          method: "POST",
+          headers: {
+            Host: u.host,
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(body),
+            "User-Agent": "Certa-Webhooks/1",
+            [SIGNATURE_HEADER]: signature,
+          },
+          timeout: DELIVERY_TIMEOUT_MS,
+        },
+        (res) => {
+          res.resume(); // the body is not used; drain it
+          res.on("end", () => done(res.statusCode ?? 0));
+          res.on("error", fail);
+        },
+      );
+      req.on("timeout", () =>
+        req.destroy(new Error(`no answer in ${DELIVERY_TIMEOUT_MS / 1000} s`)),
+      );
+      req.on("error", fail);
+      req.end(body);
+    });
+    // Redirects are not followed: only 2xx counts as delivered.
+    return { ok: status >= 200 && status < 300, status, error: null };
+  } catch (e) {
+    return { ok: false, status: null, error: e instanceof Error ? e.message : String(e) };
+  }
+}
