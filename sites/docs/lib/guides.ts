@@ -19,5 +19,20 @@ export const GUIDES = [
     title: "Test every outcome in the sandbox",
     summary: "Move time forward, move the market, expire quotes and force a default.",
   },
+  {
+    slug: "weekend-and-intraday-locks",
+    title: "Weekend and intraday locks",
+    summary: "Cover Friday's close to Monday's open, or a few hours of a trading day.",
+  },
+  {
+    slug: "payment-schedule",
+    title: "Lock a payment schedule",
+    summary: "One lock per date, keys that make retries safe, and partial failures handled.",
+  },
+  {
+    slug: "exit-early",
+    title: "Exit a lock early",
+    summary: "Compare the lock with the market, price the cancellation, then cancel.",
+  },
 ] as const;
 export type GuideSlug = (typeof GUIDES)[number]["slug"];

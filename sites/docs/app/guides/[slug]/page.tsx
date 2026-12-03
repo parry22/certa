@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { Code } from "../../../components/code";
+import { guideSample } from "../../../lib/content";
 import { FACTS as F } from "../../../lib/facts";
 import { GUIDES, type GuideSlug } from "../../../lib/guides";
 
@@ -281,6 +282,244 @@ await certa.locks.create({ quoteId: quote.id });  // refused: QUOTE_EXPIRED
           </tr>
         </tbody>
       </table>
+    </>
+  ),
+  "weekend-and-intraday-locks": () => (
+    <>
+      <p>
+        FX venues close for the weekend; stablecoin payments do not. A lock can run from{" "}
+        {F.minTenorHours} hour to {F.maxTenorDays} days, so it can cover the hours between
+        Friday&apos;s close and Monday&apos;s open, or a few hours of one trading day.
+      </p>
+      <p>
+        <strong>Mainnet:</strong> weekend locks need a 24/7 hedge venue on Arc before mainnet
+        (decision of 2026-12-02). In the sandbox they work today, on Arc testnet.
+      </p>
+      <h2>1. Show the terms, not just the rate</h2>
+      <p>
+        Every quote carries the fee, the deposit and the maturity. Show them, and the counterparty,
+        beside the rate:
+      </p>
+      <Code>{guideSample("weekend-locks", "terms")}</Code>
+      <h2>2. Friday&apos;s close to Monday&apos;s open</h2>
+      <p>
+        From 17:00 UTC on Friday to 08:00 UTC on Monday is 63 hours. Send the length as{" "}
+        <code>tenorSeconds</code>, or the date as <code>maturity</code>: one or the other, not both.
+      </p>
+      <Code>{guideSample("weekend-locks", "weekend")}</Code>
+      <h2>3. An intraday lock</h2>
+      <Code>{guideSample("weekend-locks", "intraday")}</Code>
+      <p>
+        Under {F.minTenorHours} hour, or over {F.maxTenorDays} days, the quote is refused with{" "}
+        <Link href="/errors#tenor_out_of_range">TENOR_OUT_OF_RANGE</Link>, whose message gives the
+        allowed range:
+      </p>
+      <Code>{guideSample("weekend-locks", "too-short")}</Code>
+      <table>
+        <thead>
+          <tr>
+            <th>Lock</th>
+            <th>tenorSeconds</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>The shortest: {F.minTenorHours} hour</td>
+            <td>
+              <code>3600</code>
+            </td>
+          </tr>
+          <tr>
+            <td>Friday 17:00 UTC to Monday 08:00 UTC (63 hours)</td>
+            <td>
+              <code>226800</code>
+            </td>
+          </tr>
+          <tr>
+            <td>A long weekend (72 hours)</td>
+            <td>
+              <code>259200</code>
+            </td>
+          </tr>
+          <tr>
+            <td>The longest: {F.maxTenorDays} days</td>
+            <td>
+              <code>{String(F.maxTenorDays * 86_400)}</code>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <h2>4. Lock within {F.quoteTtlSeconds} seconds</h2>
+      <Code>{guideSample("weekend-locks", "lock")}</Code>
+      <p>
+        A short lock is a lock like any other: the deposit ({F.deposit}) and fee ({F.fee}) are taken
+        when it is created, at most {F.maxPerLock} per lock, and it settles from maturity. Without
+        delivery {F.graceHours} hours after maturity it defaults, so a lock maturing at 08:00 UTC on
+        Monday can default from 08:00 UTC on Wednesday. Listen for <code>lock.maturing</code> and{" "}
+        <code>lock.settled</code> as usual (see{" "}
+        <Link href="/guides/webhooks">Handle webhooks safely</Link>).
+      </p>
+    </>
+  ),
+  "payment-schedule": () => (
+    <>
+      <p>
+        A customer owes a supplier on several dates. Lock each payment with its own lock: one
+        maturity, one deposit and one fee per date. The code below quotes every row, locks every
+        quote, and can be retried or run again without locking any row twice.
+      </p>
+      <h2>1. A batch id, and one key per row</h2>
+      <Code>{guideSample("payment-schedule", "schedule")}</Code>
+      <p>
+        Every POST takes an <code>Idempotency-Key</code>. Replaying a key with the same body returns
+        the first response, refusals included; with a different body it fails with{" "}
+        <Link href="/errors#idempotency_key_reused">IDEMPOTENCY_KEY_REUSED</Link>. That is why the
+        lock key carries the round: a requote is a new quote, so its lock is a new request.
+      </p>
+      <h2>2. Check the limits first</h2>
+      <Code>{guideSample("payment-schedule", "limits")}</Code>
+      <p>
+        One lock can be at most {F.maxPerLock}, and one customer can have at most {F.maxPerCustomer}{" "}
+        in active locks. The second limit counts the locks you are creating, so a long schedule can
+        pass this check and still meet <Link href="/errors#limit_exceeded">LIMIT_EXCEEDED</Link>{" "}
+        partway through: that row fails and the rest go on (step 5). Each lock also takes its
+        deposit ({F.deposit}) and fee ({F.fee}) when it is created, so the wallet needs all of them
+        at once.
+      </p>
+      <h2>3. Skip rows that are already locked</h2>
+      <Code>{guideSample("payment-schedule", "existing")}</Code>
+      <h2>4. Quote all, then lock all, within {F.quoteTtlSeconds} seconds</h2>
+      <Code>{guideSample("payment-schedule", "terms")}</Code>
+      <Code>{guideSample("payment-schedule", "rounds")}</Code>
+      <p>
+        Each quote is firm for {F.quoteTtlSeconds} seconds, so the code quotes every row first, then
+        locks them all at once. A row whose quote expired (
+        <Link href="/errors#quote_expired">QUOTE_EXPIRED</Link>) or whose lock did not land in time
+        (status <code>expired</code>; nothing is taken) is quoted again in the next round, with new
+        keys. Quotes are limited to {F.quotesPerMinute} a minute per key: split a longer schedule.
+        With <code>execution: &quot;unsigned&quot;</code> in live mode, the customer&apos;s wallet
+        must send every lock&apos;s transactions before its quote&apos;s <code>expiresAt</code>.
+      </p>
+      <h2>5. Handle partial failure</h2>
+      <Code>{guideSample("payment-schedule", "report")}</Code>
+      <p>Locked rows stay locked. For the others, the error code says what to do:</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Code</th>
+            <th>What to do</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <Link href="/errors#limit_exceeded">LIMIT_EXCEEDED</Link>
+            </td>
+            <td>Lock a smaller amount, or wait until earlier locks settle</td>
+          </tr>
+          <tr>
+            <td>
+              <Link href="/errors#kyb_required">KYB_REQUIRED</Link>
+            </td>
+            <td>
+              Finish the customer&apos;s KYB, then run the schedule again: locked rows are skipped
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <Link href="/errors#insufficient_liquidity">INSUFFICIENT_LIQUIDITY</Link>
+            </td>
+            <td>Retry later, or split the row into smaller locks</td>
+          </tr>
+          <tr>
+            <td>
+              <Link href="/errors#tenor_out_of_range">TENOR_OUT_OF_RANGE</Link>
+            </td>
+            <td>
+              The date is under {F.minTenorHours} hour or over {F.maxTenorDays} days away: move it
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        If the schedule must be all or nothing, exit the rows that did lock (see{" "}
+        <Link href="/guides/exit-early">Exit a lock early</Link>). That has a cost, so ask the
+        customer first.
+      </p>
+    </>
+  ),
+  "exit-early": () => (
+    <>
+      <p>
+        An active lock can be cancelled at any time before maturity, at a price Certa signs. From
+        maturity it can only settle. First see where the lock stands against the market, then get
+        the price, then cancel.
+      </p>
+      <h2>1. Compare the lock with the market</h2>
+      <Code>{guideSample("exit-early", "preview")}</Code>
+      <p>
+        <code>GET /v1/locks/{"{id}"}/preview</code> is read-only. For the <code>marketRate</code>{" "}
+        you pass, it returns <code>valueAtMarket</code>, what the delivered amount would buy at that
+        rate, and <code>gainVsMarket</code>, the locked <code>receiveAmount</code> minus that value.
+        Negative means the market is better than the lock today.
+      </p>
+      <h2>2. Get the price</h2>
+      <Code>{guideSample("exit-early", "price")}</Code>
+      <p>
+        <code>POST /v1/locks/{"{id}"}/cancel</code> with <code>previewOnly: true</code> returns the
+        price and nothing to sign. The price is:
+      </p>
+      <ul>
+        <li>
+          <strong>cost</strong>: how much better the locked terms are than today&apos;s forward rate
+          to the same maturity (never below zero), plus the cost of unwinding the hedge (venue fee
+          and slippage). It is never negative: if the market has moved in the customer&apos;s
+          favour, the cost is the unwind alone.
+        </li>
+        <li>
+          <strong>From the deposit first.</strong> The deposit pays up to its whole amount;{" "}
+          <code>refund</code> is what is left of it, returned to the customer.
+        </li>
+        <li>
+          <strong>From the customer&apos;s wallet</strong>: <code>extraDue</code>, only when the
+          cost is larger than the deposit.
+        </li>
+        <li>
+          The fee ({F.fee}) paid when the lock was created is not refunded. The cost goes to the
+          pool, which bears the hedge unwind.
+        </li>
+      </ul>
+      <h2>3. Cancel</h2>
+      <Code>{guideSample("exit-early", "cancel")}</Code>
+      <p>
+        Without <code>previewOnly</code>, the call signs a new price for this lock (its cost, a
+        30-second expiry and a nonce) and returns the transactions that use it: an approval for{" "}
+        <code>extraDue</code> if there is one, then <code>cancelLock</code>. LockManager checks the
+        signature, takes the cost from the deposit and then from the wallet, and returns the{" "}
+        <code>refund</code>. Send them before <code>expiresAt</code>, or ask for a new price. In the
+        sandbox, <code>execution: &quot;managed&quot;</code> sends them for you. When the chain
+        confirms it, the lock is <code>cancelled</code> and you receive <code>lock.cancelled</code>.
+      </p>
+      <h2>Errors</h2>
+      <ul>
+        <li>
+          <Link href="/errors#wrong_state">WRONG_STATE</Link>: the lock is not active, or it has
+          reached maturity and settles instead.
+        </li>
+        <li>
+          <Link href="/errors#insufficient_liquidity">INSUFFICIENT_LIQUIDITY</Link>: the hedge venue
+          cannot take the unwind now. Retry later.
+        </li>
+        <li>
+          <Link href="/errors#stale_price">STALE_PRICE</Link> or{" "}
+          <Link href="/errors#feeds_disagree">FEEDS_DISAGREE</Link>: no safe price right now. Retry
+          in a few seconds.
+        </li>
+      </ul>
+      <p>
+        To see a costly exit in the sandbox, move the market against the lock first (see{" "}
+        <Link href="/guides/sandbox-testing">Test every outcome in the sandbox</Link>).
+      </p>
     </>
   ),
 };

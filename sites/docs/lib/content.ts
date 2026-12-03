@@ -24,6 +24,21 @@ export function quickstartSamples(): Record<SampleLang, string> {
   ) as Record<SampleLang, string>;
 }
 
+export const GUIDE_SAMPLES = ["weekend-locks", "payment-schedule", "exit-early"] as const;
+export type GuideSample = (typeof GUIDE_SAMPLES)[number];
+
+/**
+ * One `// #region <name>` … `// #endregion` block of a guide sample (sites/docs/samples/guides,
+ * typechecked against the SDK with the site), without the markers. Throws on an unknown region,
+ * so a renamed one fails the build instead of showing nothing.
+ */
+export function guideSample(file: GuideSample, region: string): string {
+  const src = read(`sites/docs/samples/guides/${file}.ts`);
+  const m = new RegExp(`// #region ${region}\\n([\\s\\S]*?)// #endregion`).exec(src);
+  if (!m) throw new Error(`samples/guides/${file}.ts has no region "${region}"`);
+  return m[1]!;
+}
+
 export function specYaml(): string {
   return read("packages/api-spec/openapi.yaml");
 }
