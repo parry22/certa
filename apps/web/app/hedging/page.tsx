@@ -47,7 +47,11 @@ const INSTRUMENTS = [
 const COMPARISON = [
   { dim: "Time to lock", certa: "Under 30 seconds", bank: "2 to 5 business days" },
   { dim: "Maturity dates", certa: "Any exact date or hour", bank: "Fixed month-end / IMM" },
-  { dim: "Upfront fee", certa: "From 0.30%, zero settlement spread", bank: "Opaque desk spread + wire" },
+  {
+    dim: "Upfront fee",
+    certa: "From 0.30%, zero settlement spread",
+    bank: "Opaque desk spread + wire",
+  },
   { dim: "Settlement window", certa: "24/7 on-chain", bank: "T+2 business days only" },
   { dim: "Collateral", certa: "5–10% segregated per-lock escrow", bank: "Credit lines and margin" },
 ];
@@ -106,7 +110,9 @@ export default function HedgingPage() {
                     <p className="font-mono-ui text-[11px] tracking-[0.14em] text-[#8c8c8c] uppercase">
                       Strike Options
                     </p>
-                    <p className="mt-1 text-xl font-medium text-white">Forward, Spot &amp; Target</p>
+                    <p className="mt-1 text-xl font-medium text-white">
+                      Forward, Spot &amp; Target
+                    </p>
                   </div>
                   <div>
                     <p className="font-mono-ui text-[11px] tracking-[0.14em] text-[#8c8c8c] uppercase">
@@ -149,7 +155,9 @@ export default function HedgingPage() {
           <div className="fyn-wrap">
             <h2 className="fyn-h2 text-white">
               Certa vs. traditional FX desks
-              <span className="block text-[#8c8c8c]">Transparent execution without credit lines</span>
+              <span className="block text-[#8c8c8c]">
+                Transparent execution without credit lines
+              </span>
             </h2>
 
             <div className="mt-12 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#131313]">

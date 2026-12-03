@@ -112,7 +112,13 @@ export function HeroSection() {
                     strokeWidth="1.6"
                     className="fyn-chart-line"
                   />
-                  <circle cx="326" cy="16" r="6" fill="rgba(255,255,255,0.25)" className="fyn-live-pulse" />
+                  <circle
+                    cx="326"
+                    cy="16"
+                    r="6"
+                    fill="rgba(255,255,255,0.25)"
+                    className="fyn-live-pulse"
+                  />
                   <circle cx="326" cy="16" r="2.75" fill="#ffffff" />
                 </svg>
               </div>
