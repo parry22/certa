@@ -111,7 +111,9 @@ export interface IndexerDeps {
 /** A change to the `lock` mirror, as onLockChange receives it. */
 export type MirroredLockChange =
   | { kind: "created"; mirrorId: string; quoteNonce: bigint }
-  | { kind: "closed"; mirrorId: string; status: "settled" | "cancelled" | "defaulted" };
+  | { kind: "closed"; mirrorId: string; status: "settled" | "cancelled" | "defaulted" }
+  /** The sandbox moved the lock's maturity earlier (MaturityAdvanced). */
+  | { kind: "maturity"; mirrorId: string };
 
 /** A contract whose events are recorded as they are. */
 export interface EventStream {
@@ -152,6 +154,27 @@ export class Indexer {
 
   static cursorOf(chainId: number, contract: string, address: Address) {
     return `${chainId}:${contract}:${address.toLowerCase()}`;
+  }
+
+  /**
+   * One database per deployment. Lock ids restart at 1 in every LockManager, and the mirror,
+   * ledger and hedging key locks by chain and id, so a database that already mirrors another
+   * LockManager's locks on this chain (the other deployment, or a redeploy on a restarted local
+   * chain) must not be shared. Call before the first poll.
+   */
+  async assertOwnDatabase(db: Db = this.d.db): Promise<void> {
+    const prefix = `${this.d.chainId}:LockManager:`;
+    const others = (
+      await db.indexerCursor.findMany({ where: { id: { startsWith: prefix } } })
+    ).filter((c) => c.id !== this.cursorId);
+    if (others.length === 0) return;
+    if ((await db.lock.count({ where: { chainId: this.d.chainId } })) === 0) return;
+    const addresses = others.map((c) => c.id.slice(prefix.length)).join(", ");
+    throw new Error(
+      `This database already mirrors locks of LockManager ${addresses} on chain ${this.d.chainId}, ` +
+        `not ${this.d.lockManager}. Use one database per deployment (for the sandbox ` +
+        `deployment, its own database); for a restarted local chain, reset the local database.`,
+    );
   }
 
   async cursor(db: Db = this.d.db, id: string = this.cursorId): Promise<bigint> {
@@ -262,6 +285,17 @@ export class Indexer {
     });
     if (created.count === 0) return null; // seen before: already applied
     // Admin events (KybSet, PairSet, ParamsSet) are recorded only.
+    if (ev.eventName === "MaturityAdvanced") {
+      const where = {
+        chainId_onchainId: { chainId: this.d.chainId, onchainId: ev.args.lockId.toString() },
+      };
+      const row = await tx.lock.update({
+        where,
+        data: { maturity: new Date(Number(ev.args.toMaturity) * 1000) },
+      });
+      await this.d.onLockChange?.(tx, { kind: "maturity", mirrorId: row.id });
+      return null; // exposure is unchanged
+    }
     if (
       ev.eventName !== "LockCreated" &&
       ev.eventName !== "LockCancelled" &&

@@ -1,0 +1,21 @@
+{
+  "name": "@certa/example-invoicing",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "An invoice page with the Certa Lock button, and a webhook receiver that marks the invoice paid.",
+  "type": "module",
+  "scripts": {
+    "start": "tsx server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@certa/sdk": "workspace:*",
+    "@certa/widget": "workspace:*"
+  },
+  "devDependencies": {
+    "@certa/tsconfig": "workspace:*",
+    "@types/node": "^22.20.7",
+    "tsx": "4.23.15"
+  }
+}

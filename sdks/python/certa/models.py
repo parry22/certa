@@ -1,0 +1,384 @@
+"""Types of the Certa API, generated from its OpenAPI spec. Do not edit by hand."""
+
+from __future__ import annotations
+
+import sys
+from typing import Any, Dict, List, Literal, Optional, Union
+
+if sys.version_info >= (3, 11):
+    from typing import NotRequired, TypedDict
+else:
+    from typing_extensions import NotRequired, TypedDict
+
+
+Uuid = str
+
+Address = str
+
+TxHash = str
+
+Amount = str
+
+DecimalString = str
+
+Timestamp = str
+
+Pair = Literal["USDC/EURC"]
+
+Side = Literal["sell_base", "buy_base"]
+
+Mode = Literal["test", "live"]
+
+Scope = Literal["read", "quote", "lock", "admin"]
+
+Role = Literal["owner", "admin", "developer", "viewer"]
+
+Execution = Literal["unsigned", "managed"]
+
+LockStatus = Literal["pending", "active", "settled", "cancelled", "defaulted", "expired"]
+
+
+class Error(TypedDict):
+    code: Literal["INVALID_REQUEST", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND", "CONFLICT", "IDEMPOTENCY_KEY_REUSED", "IDEMPOTENCY_KEY_IN_USE", "RATE_LIMITED", "TENOR_OUT_OF_RANGE", "STALE_PRICE", "FEEDS_DISAGREE", "LIMIT_EXCEEDED", "INSUFFICIENT_LIQUIDITY", "KYB_REQUIRED", "QUOTE_EXPIRED", "QUOTE_USED", "WRONG_STATE", "NOT_AVAILABLE_IN_MODE", "PARTNER_NOT_ACTIVE", "WALLET_SCREENING_FAILED", "TRANSACTION_FAILED", "FAUCET_EMPTY", "UNAVAILABLE", "INTERNAL"]
+    message: str
+    field: Optional[str]
+    docsUrl: str
+    requestId: str
+    detail: NotRequired[Dict[str, Any]]
+
+
+class Page(TypedDict):
+    hasMore: bool
+    nextCursor: Union["Uuid", None]
+
+
+class QuoteRequest(TypedDict):
+    pair: "Pair"
+    side: "Side"
+    usdcNotional: "Amount"
+    tenorSeconds: NotRequired[int]
+    maturity: NotRequired["Timestamp"]
+    customerId: "Uuid"
+    wallet: NotRequired["Address"]
+    receiver: NotRequired["Address"]
+    markupBps: NotRequired[int]
+
+
+class Quote(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    pair: "Pair"
+    side: "Side"
+    customerId: "Uuid"
+    wallet: "Address"
+    receiver: "Address"
+    usdcNotional: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    rate: "DecimalString"
+    fee: "Amount"
+    partnerMarkup: "Amount"
+    deposit: "Amount"
+    maturity: "Timestamp"
+    expiresAt: "Timestamp"
+    createdAt: "Timestamp"
+    status: Literal["open", "used", "expired"]
+    signature: Dict[str, Any]
+
+
+class ExecutionRequest(TypedDict):
+    execution: NotRequired["Execution"]
+
+
+class LockRequest(TypedDict):
+    quoteId: "Uuid"
+    execution: NotRequired["Execution"]
+
+
+class Transaction(TypedDict):
+    """One transaction for the customer's wallet to sign and send, in order."""
+
+    chainId: int
+    to: "Address"
+    data: str
+    value: "Amount"
+    description: str
+
+
+class Lock(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    status: "LockStatus"
+    quoteId: "Uuid"
+    customerId: "Uuid"
+    pair: "Pair"
+    side: "Side"
+    wallet: "Address"
+    receiver: "Address"
+    usdcNotional: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    rate: "DecimalString"
+    fee: "Amount"
+    partnerMarkup: "Amount"
+    deposit: "Amount"
+    maturity: "Timestamp"
+    createdAt: "Timestamp"
+    openedAt: NotRequired[Union["Timestamp", None]]
+    closedAt: NotRequired[Union["Timestamp", None]]
+    chain: Dict[str, Any]
+
+
+class LockFields(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    status: "LockStatus"
+    quoteId: "Uuid"
+    customerId: "Uuid"
+    pair: "Pair"
+    side: "Side"
+    wallet: "Address"
+    receiver: "Address"
+    usdcNotional: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    rate: "DecimalString"
+    fee: "Amount"
+    partnerMarkup: "Amount"
+    deposit: "Amount"
+    maturity: "Timestamp"
+    createdAt: "Timestamp"
+    openedAt: NotRequired[Union["Timestamp", None]]
+    closedAt: NotRequired[Union["Timestamp", None]]
+    chain: Dict[str, Any]
+
+
+class LockWithTransactions(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    status: "LockStatus"
+    quoteId: "Uuid"
+    customerId: "Uuid"
+    pair: "Pair"
+    side: "Side"
+    wallet: "Address"
+    receiver: "Address"
+    usdcNotional: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    rate: "DecimalString"
+    fee: "Amount"
+    partnerMarkup: "Amount"
+    deposit: "Amount"
+    maturity: "Timestamp"
+    createdAt: "Timestamp"
+    openedAt: NotRequired[Union["Timestamp", None]]
+    closedAt: NotRequired[Union["Timestamp", None]]
+    chain: Dict[str, Any]
+    transactions: List["Transaction"]
+    submitted: List["TxHash"]
+
+
+class CancelRequest(TypedDict):
+    execution: NotRequired["Execution"]
+    previewOnly: NotRequired[bool]
+
+
+class Cancellation(TypedDict):
+    lockId: "Uuid"
+    cost: "Amount"
+    refund: "Amount"
+    extraDue: NotRequired["Amount"]
+    expiresAt: "Timestamp"
+    transactions: List["Transaction"]
+    submitted: List["TxHash"]
+
+
+class SettlementPreview(TypedDict):
+    lockId: "Uuid"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    lockedRate: "DecimalString"
+    marketRate: "DecimalString"
+    valueAtMarket: "Amount"
+    gainVsMarket: str
+
+
+class CustomerRequest(TypedDict):
+    externalId: NotRequired[str]
+    name: str
+    country: str
+    wallets: NotRequired[List["Address"]]
+    managedWallet: NotRequired[bool]
+
+
+class Customer(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    externalId: Optional[str]
+    name: str
+    country: str
+    wallets: List["Address"]
+    managedWallet: NotRequired[Union["Address", None]]
+    kybStatus: "KybStatus"
+    createdAt: "Timestamp"
+
+KybStatus = Literal["not_started", "pending", "approved", "rejected"]
+
+
+class KybRequest(TypedDict):
+    company: str
+    country: str
+
+
+class Kyb(TypedDict):
+    customerId: "Uuid"
+    status: "KybStatus"
+    updatedAt: "Timestamp"
+
+
+class Rates(TypedDict):
+    pair: "Pair"
+    side: "Side"
+    usdcNotional: "Amount"
+    spot: "DecimalString"
+    asOf: "Timestamp"
+    rates: List[Dict[str, Any]]
+
+
+class Limits(TypedDict):
+    scope: Literal["customer", "partner"]
+    customerId: NotRequired[Union["Uuid", None]]
+    perLock: "Amount"
+    remaining: "Amount"
+    open: NotRequired["Amount"]
+
+EventType = Literal["quote.expired", "lock.created", "lock.maturing", "lock.settled", "lock.cancelled", "lock.defaulted", "deposit.low", "customer.kyb_updated"]
+
+
+class Event(TypedDict):
+    id: "Uuid"
+    type: "EventType"
+    mode: "Mode"
+    createdAt: "Timestamp"
+    data: Dict[str, Any]
+
+
+class WebhookRequest(TypedDict):
+    url: str
+    events: List["EventType"]
+    description: NotRequired[str]
+
+
+class Webhook(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    url: str
+    events: List["EventType"]
+    description: NotRequired[Optional[str]]
+    enabled: bool
+    createdAt: "Timestamp"
+
+
+class WebhookFields(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    url: str
+    events: List["EventType"]
+    description: NotRequired[Optional[str]]
+    enabled: bool
+    createdAt: "Timestamp"
+
+
+class WebhookWithSecret(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    url: str
+    events: List["EventType"]
+    description: NotRequired[Optional[str]]
+    enabled: bool
+    createdAt: "Timestamp"
+    secret: NotRequired[str]
+
+
+class Organisation(TypedDict):
+    id: "Uuid"
+    name: str
+    mode: "Mode"
+    role: "Role"
+    createdAt: "Timestamp"
+
+
+class Me(TypedDict):
+    id: "Uuid"
+    email: str
+    platformAdmin: bool
+    organisations: List["Organisation"]
+
+
+class ApiKey(TypedDict):
+    id: "Uuid"
+    name: str
+    prefix: str
+    mode: "Mode"
+    scopes: List["Scope"]
+    createdAt: "Timestamp"
+    lastUsedAt: Union["Timestamp", None]
+    revokedAt: Union["Timestamp", None]
+
+
+class ApiKeyWithSecret(TypedDict):
+    id: "Uuid"
+    name: str
+    prefix: str
+    mode: "Mode"
+    scopes: List["Scope"]
+    createdAt: "Timestamp"
+    lastUsedAt: Union["Timestamp", None]
+    revokedAt: Union["Timestamp", None]
+    secret: NotRequired[str]
+
+
+class ApiKeyFields(TypedDict):
+    id: "Uuid"
+    name: str
+    prefix: str
+    mode: "Mode"
+    scopes: List["Scope"]
+    createdAt: "Timestamp"
+    lastUsedAt: Union["Timestamp", None]
+    revokedAt: Union["Timestamp", None]
+
+
+class CustomerTokenRequest(TypedDict):
+    customerId: "Uuid"
+    origin: str
+    ttlSeconds: NotRequired[int]
+
+
+class CustomerToken(TypedDict):
+    token: NotRequired[str]
+    customerId: "Uuid"
+    origin: str
+    expiresAt: "Timestamp"
+
+
+class SandboxAccount(TypedDict):
+    organisationId: "Uuid"
+    apiKey: "ApiKeyWithSecret"
+
+
+class FaucetGrant(TypedDict):
+    wallet: "Address"
+    usdc: "Amount"
+    eurc: "Amount"
+    submitted: List["TxHash"]
+    nextAvailableAt: "Timestamp"
+
+
+class Scenario(TypedDict):
+    id: "Uuid"
+    type: Literal["rate_move"]
+    bps: int
+    expiresAt: "Timestamp"
+    createdAt: "Timestamp"

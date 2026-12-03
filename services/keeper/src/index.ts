@@ -6,17 +6,18 @@
  * - lock.maturing 3 days and 1 day before maturity;
  * - deposit.low at 80% of the deposit, re-armed below 60% (decision P7);
  * - settlement at maturity, defaults after grace outside production (decision P8);
- * - expired idempotency keys.
+ * - expired idempotency keys;
+ * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03).
  */
 import type { Hex } from "viem";
 import { createAdapters, systemClock } from "@certa/adapters";
-import { loadConfig } from "@certa/config";
+import { loadConfig, mockPricesAllowed } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
 import { Idempotency, deliverDue, secretBoxFor, syncKyb, urlPolicyFor } from "@certa/platform";
-import { PrismaParamsStore, defaultParams } from "@certa/quoting";
+import { PrismaParamsStore, defaultParams, readSpot } from "@certa/quoting";
 import { startWorker } from "@certa/runtime";
-import { keeperChain, kybApprover } from "./chain.js";
-import { expireQuotes, markDeposits, sendMaturing, settleMatured } from "./jobs.js";
+import { feedChain, keeperChain, kybApprover } from "./chain.js";
+import { expireQuotes, markDeposits, pushFeeds, sendMaturing, settleMatured } from "./jobs.js";
 
 /** Anvil's well-known account 0: a public test key, only ever used on the local chain. */
 const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -102,6 +103,23 @@ if (chain) {
     {},
     "No LockManager/Settlement or KEEPER_PRIVATE_KEY: quote expiry and settlement are off.",
   );
+}
+
+// Mock prices on chain: only where the API may quote on them (local runs and the sandbox
+// deployment on Arc testnet). Elsewhere the stand-in feeds are someone else's to feed.
+if (config.adapters.priceFeed === "mock" && mockPricesAllowed(config)) {
+  const feederKey = keyOf("FEEDER_PRIVATE_KEY");
+  const feeds = feederKey ? feedChain(config, feederKey) : null;
+  if (feeds) {
+    every("feeds", seconds("KEEPER_FEED_INTERVAL_S", 60), () =>
+      pushFeeds(async () => (await readSpot(mark, "USDC/EURC")).spot, feeds, log),
+    );
+  } else {
+    log.warn(
+      {},
+      "No stand-in feeds or FEEDER_PRIVATE_KEY: the on-chain price will go stale and locks will fail.",
+    );
+  }
 }
 
 onClose(async () => {

@@ -1,0 +1,250 @@
+/**
+ * The developer sandbox (Phase 5): sign-up, faucet, time travel, scenarios, quote expiry, and
+ * customer tokens for the Lock button widget.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { config as dotenv } from "dotenv";
+import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
+import { activateLock, conforms, harness, type Harness } from "./testing.js";
+
+dotenv({ path: "../../.env", quiet: true });
+const url = process.env.DATABASE_URL;
+// A wallet of this file's own: limits sum open locks by wallet address, so sharing one with
+// another test file that runs at the same time would move that file's numbers.
+const WALLET = privateKeyToAddress(generatePrivateKey());
+
+describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
+  let h: Harness;
+  beforeAll(() => {
+    h = harness();
+  });
+  afterAll(() => h.close());
+
+  async function approvedCustomer(auth: Record<string, string>, managed = true) {
+    const c = await h.post(
+      "/v1/customers",
+      {
+        name: "Acme",
+        country: "DE",
+        wallets: [WALLET],
+        managedWallet: managed,
+      },
+      auth,
+    );
+    expect(c.statusCode).toBe(201);
+    await h.db.customer.update({ where: { id: c.json().id }, data: { kybStatus: "approved" } });
+    return c.json() as { id: string; managedWallet: string | null };
+  }
+
+  async function quote(auth: Record<string, string>, customerId: string) {
+    const q = await h.post(
+      "/v1/quotes",
+      {
+        pair: "USDC/EURC",
+        side: "sell_base",
+        usdcNotional: "10000000",
+        tenorSeconds: 7 * 86_400,
+        customerId,
+      },
+      auth,
+    );
+    expect(q.statusCode, q.body).toBe(201);
+    return q.json() as { id: string; maturity: string };
+  }
+
+  it("signs up in one call: an organisation and an sk_test_ key with every scope", async () => {
+    const res = await h.post("/v1/sandbox/signup", { email: "Dev@Example.com" });
+    expect(res.statusCode, res.body).toBe(201);
+    const body = conforms("sandboxSignup", res);
+    expect(body.apiKey.secret).toMatch(/^sk_test_/);
+    expect(body.apiKey.scopes.sort()).toEqual(["admin", "lock", "quote", "read"]);
+    const me = await h.get("/v1/customers", { authorization: `Bearer ${body.apiKey.secret}` });
+    expect(me.statusCode).toBe(200);
+
+    h.setSignupsLeft(0);
+    const limited = await h.post("/v1/sandbox/signup", { email: "again@example.com" });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers["retry-after"]).toBe("3600");
+    h.setSignupsLeft(1_000);
+  });
+
+  it("sends 25 USDC and 25 EURC once per organisation per day, and says when it is empty", async () => {
+    const { auth } = await h.partner();
+    const c = await approvedCustomer(auth);
+    const res = await h.post("/v1/sandbox/faucet", { customerId: c.id }, auth);
+    expect(res.statusCode, res.body).toBe(201);
+    const body = conforms("sandboxFaucet", res);
+    expect(body).toMatchObject({ wallet: c.managedWallet, usdc: "25000000", eurc: "25000000" });
+    expect(body.submitted).toHaveLength(2);
+    expect(h.sandbox.sentFromFaucet.slice(-2)).toEqual([
+      { token: "USDC", to: c.managedWallet, amount: 25_000_000n },
+      { token: "EURC", to: c.managedWallet, amount: 25_000_000n },
+    ]);
+
+    const again = await h.post("/v1/sandbox/faucet", { customerId: c.id }, auth);
+    expect(again.statusCode).toBe(429);
+    expect(Number(again.headers["retry-after"])).toBeGreaterThan(86_000);
+
+    const other = await h.partner();
+    const c2 = await approvedCustomer(other.auth);
+    const wrong = await h.post(
+      "/v1/sandbox/faucet",
+      { customerId: c2.id, wallet: "0x0000000000000000000000000000000000000001" },
+      other.auth,
+    );
+    expect(wrong.statusCode).toBe(400);
+    h.sandbox.balances.usdc = 1n;
+    const empty = await h.post("/v1/sandbox/faucet", { customerId: c2.id }, other.auth);
+    expect(empty.statusCode).toBe(503);
+    expect(empty.json().code).toBe("FAUCET_EMPTY");
+    h.sandbox.balances.usdc = 1_000_000_000n;
+    // A refused request is no grant: the next one still works.
+    expect((await h.post("/v1/sandbox/faucet", { customerId: c2.id }, other.auth)).statusCode).toBe(
+      201,
+    );
+  });
+
+  it("time travels a lock to maturity, then it settles at once; or past its grace", async () => {
+    const { auth } = await h.partner();
+    const c = await approvedCustomer(auth);
+    const q = await quote(auth, c.id);
+    const lock = (await h.post("/v1/locks", { quoteId: q.id }, auth)).json();
+    const { onchainId } = await activateLock(h, lock.id);
+
+    const early = await h.post(`/v1/locks/${lock.id}/settle`, {}, auth);
+    expect(early.statusCode).toBe(409);
+
+    const res = await h.post(`/v1/sandbox/locks/${lock.id}/advance`, { to: "maturity" }, auth);
+    expect(res.statusCode, res.body).toBe(200);
+    const body = conforms("advanceLock", res);
+    const now = BigInt(Math.floor(h.clock.now().getTime() / 1000));
+    expect(h.sandbox.advanced.at(-1)).toEqual({ onchainId, maturity: now });
+    expect(Date.parse(body.maturity)).toBe(Number(now) * 1000);
+    expect(body.submitted).toHaveLength(1);
+    expect((await h.get(`/v1/locks/${lock.id}`, auth)).json().maturity).toBe(body.maturity);
+
+    expect((await h.post(`/v1/locks/${lock.id}/settle`, {}, auth)).statusCode).toBe(200);
+    const twice = await h.post(`/v1/sandbox/locks/${lock.id}/advance`, { to: "maturity" }, auth);
+    expect(twice.statusCode).toBe(409);
+    const grace = await h.post(`/v1/sandbox/locks/${lock.id}/advance`, { to: "grace_end" }, auth);
+    expect(grace.statusCode).toBe(200);
+    expect(h.sandbox.advanced.at(-1)!.maturity).toBe(now - 48n * 3600n);
+  });
+
+  it("moves the market for one organisation's cancellation prices only", async () => {
+    const a = await h.partner();
+    const b = await h.partner();
+    const ca = await approvedCustomer(a.auth);
+    const cb = await approvedCustomer(b.auth);
+    const la = (
+      await h.post("/v1/locks", { quoteId: (await quote(a.auth, ca.id)).id }, a.auth)
+    ).json();
+    const lb = (
+      await h.post("/v1/locks", { quoteId: (await quote(b.auth, cb.id)).id }, b.auth)
+    ).json();
+    await activateLock(h, la.id);
+    await activateLock(h, lb.id);
+    const cost = async (id: string, auth: Record<string, string>) =>
+      BigInt((await h.post(`/v1/locks/${id}/cancel`, { previewOnly: true }, auth)).json().cost);
+    const beforeA = await cost(la.id, a.auth);
+    const beforeB = await cost(lb.id, b.auth);
+
+    const s = await h.post("/v1/sandbox/scenarios", { type: "rate_move", bps: -500 }, a.auth);
+    expect(s.statusCode, s.body).toBe(201);
+    expect(conforms("createScenario", s)).toMatchObject({ type: "rate_move", bps: -500 });
+    // The customer sold USDC at 0.918 and the market now pays 5% less EURC: the lock is worth
+    // more to them, so cancelling it costs more (the pool's loss on the unwind).
+    expect(await cost(la.id, a.auth)).toBeGreaterThan(beforeA);
+    expect(await cost(lb.id, b.auth)).toBe(beforeB);
+
+    expect(
+      (await h.post("/v1/sandbox/scenarios", { type: "rate_move", bps: 0 }, a.auth)).statusCode,
+    ).toBe(400);
+  });
+
+  it("expires a quote early: it reads expired and cannot be locked", async () => {
+    const { auth } = await h.partner();
+    const c = await approvedCustomer(auth);
+    const q = await quote(auth, c.id);
+    const res = await h.post(`/v1/sandbox/quotes/${q.id}/expire`, undefined, auth);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(conforms("expireQuote", res).status).toBe("expired");
+    expect((await h.get(`/v1/quotes/${q.id}`, auth)).json().status).toBe("expired");
+    const lock = await h.post("/v1/locks", { quoteId: q.id }, auth);
+    expect(lock.statusCode).toBe(422);
+    expect(lock.json().code).toBe("QUOTE_EXPIRED");
+  });
+
+  describe("customer tokens (the Lock button widget)", () => {
+    const ORIGIN = "https://app.partner.test";
+
+    it("quote and lock for one customer, from one origin; nothing else", async () => {
+      const { auth } = await h.partner();
+      const c = await approvedCustomer(auth);
+      const other = await approvedCustomer(auth);
+      const t = await h.post("/v1/customer-tokens", { customerId: c.id, origin: ORIGIN }, auth);
+      expect(t.statusCode, t.body).toBe(201);
+      const token = conforms("createCustomerToken", t).token as string;
+      expect(token).toMatch(/^ct_test_/);
+      const ct = { authorization: `Bearer ${token}`, origin: ORIGIN };
+
+      const q = await quote(ct, c.id);
+      const lock = await h.post("/v1/locks", { quoteId: q.id }, ct);
+      expect(lock.statusCode, lock.body).toBe(201);
+      expect((await h.get(`/v1/locks/${lock.json().id}`, ct)).statusCode).toBe(200);
+      expect((await h.get(`/v1/quotes/${q.id}`, ct)).statusCode).toBe(200);
+      expect(lock.headers["access-control-allow-origin"]).toBe(ORIGIN);
+
+      // Another customer's quote, or any other route, is out of reach.
+      const otherQuote = await quote(auth, other.id);
+      expect((await h.get(`/v1/quotes/${otherQuote.id}`, ct)).statusCode).toBe(404);
+      const forOther = await h.post(
+        "/v1/quotes",
+        {
+          pair: "USDC/EURC",
+          side: "sell_base",
+          usdcNotional: "10000000",
+          tenorSeconds: 604800,
+          customerId: other.id,
+        },
+        ct,
+      );
+      expect(forOther.statusCode).toBe(404);
+      expect((await h.get("/v1/customers", ct)).statusCode).toBe(403);
+      expect(
+        (await h.post("/v1/customer-tokens", { customerId: c.id, origin: ORIGIN }, ct)).statusCode,
+      ).toBe(403);
+
+      // From another origin, or once expired, the token does nothing.
+      expect(
+        (await h.get(`/v1/quotes/${q.id}`, { ...ct, origin: "https://evil.test" })).statusCode,
+      ).toBe(401);
+      h.clock.advance(15 * 60_000);
+      expect((await h.get(`/v1/quotes/${q.id}`, ct)).statusCode).toBe(401);
+    });
+
+    it("answers browser preflights for the widget's routes and the docs site", async () => {
+      const pre = await h.app.inject({
+        method: "OPTIONS",
+        url: "/v1/quotes",
+        headers: { origin: ORIGIN, "access-control-request-method": "POST" },
+      });
+      expect(pre.statusCode).toBe(204);
+      expect(pre.headers["access-control-allow-origin"]).toBe(ORIGIN);
+      expect(String(pre.headers["access-control-allow-headers"])).toMatch(/Idempotency-Key/);
+
+      const notWidget = await h.app.inject({
+        method: "OPTIONS",
+        url: "/v1/customers",
+        headers: { origin: ORIGIN, "access-control-request-method": "GET" },
+      });
+      expect(notWidget.headers["access-control-allow-origin"]).toBeUndefined();
+      const docs = await h.app.inject({
+        method: "OPTIONS",
+        url: "/v1/customers",
+        headers: { origin: "https://docs.test", "access-control-request-method": "GET" },
+      });
+      expect(docs.headers["access-control-allow-origin"]).toBe("https://docs.test");
+    });
+  });
+});

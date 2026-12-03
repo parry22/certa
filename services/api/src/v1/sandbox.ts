@@ -1,0 +1,331 @@
+/**
+ * The developer sandbox (Phase 5): self-serve sign-up, the testnet faucet, time travel and
+ * scenarios. Every route answers NOT_AVAILABLE_IN_MODE outside local runs and the sandbox,
+ * where there is no real money.
+ */
+import { randomBytes } from "node:crypto";
+import { getAddress, type Address, type Hex } from "viem";
+import {
+  audit,
+  modeOf,
+  newApiKey,
+  sandboxToolsAllowed,
+  scopesOfRole,
+  type Principal,
+} from "@certa/platform";
+import { PrismaQuoteStore } from "@certa/quoting";
+import { apiKeyView } from "./account.js";
+import { ApiError, notFound, wrongState } from "./errors.js";
+import { loadLock, lockView } from "./locks.js";
+import { customerOf, ownCustomer, quoteView, type QuotingDeps } from "./quotes.js";
+import type { V1Router } from "./router.js";
+
+/** What the faucet sends each time (decision X6): 25 test USDC and 25 test EURC. */
+export const FAUCET_USDC = 25_000_000n;
+export const FAUCET_EURC = 25_000_000n;
+/** One faucet grant per organisation per 24 hours. */
+export const FAUCET_EVERY_MS = 24 * 3_600_000;
+/** Sign-ups per address per hour. */
+export const SIGNUPS_PER_HOUR = 5;
+
+/** The sandbox's chain access: its own contracts (SandboxLockManager) and the faucet wallet. */
+export interface SandboxChain {
+  /** The chain's clock: the latest block's timestamp, unix seconds. */
+  time(): Promise<bigint>;
+  /** Settlement.graceFor(createdAt): the default grace of a lock created then, seconds. */
+  graceFor(createdAt: bigint): Promise<bigint>;
+  /**
+   * SandboxLockManager.advanceMaturity from the TIME_TRAVEL key. Null when the configured
+   * contracts are the main deployment, which has no time travel.
+   */
+  advanceMaturity: ((onchainId: bigint, maturity: bigint) => Promise<Hex>) | null;
+  /** The faucet wallet's balances, minor units. */
+  faucetBalances(): Promise<{ usdc: bigint; eurc: bigint }>;
+  /** Send tokens from the faucet wallet; resolves once confirmed. */
+  faucetSend(token: "USDC" | "EURC", to: Address, amount: bigint): Promise<Hex>;
+}
+
+/** Sign-ups per address; in memory, so per API process (the sandbox runs one). */
+export interface SignupLimiter {
+  take(ip: string, nowMs: number): boolean;
+}
+
+export function memorySignupLimiter(perHour = SIGNUPS_PER_HOUR): SignupLimiter {
+  const seen = new Map<string, number[]>();
+  return {
+    take(ip, nowMs) {
+      const recent = (seen.get(ip) ?? []).filter((t) => nowMs - t < 3_600_000);
+      if (recent.length >= perHour) {
+        seen.set(ip, recent);
+        return false;
+      }
+      recent.push(nowMs);
+      seen.set(ip, recent);
+      return true;
+    },
+  };
+}
+
+export interface SandboxDeps {
+  env: string;
+  chain: SandboxChain | null;
+  quoting: QuotingDeps | null;
+  signups: SignupLimiter;
+}
+
+const notHere = () =>
+  new ApiError(
+    422,
+    "NOT_AVAILABLE_IN_MODE",
+    "Sandbox tools exist only in the sandbox (Arc testnet), never with real money.",
+  );
+
+const noChain = () =>
+  new ApiError(503, "UNAVAILABLE", "The sandbox's chain is not configured in this environment.");
+
+const scenarioView = (s: {
+  id: string;
+  type: string;
+  bps: number;
+  expiresAt: Date;
+  createdAt: Date;
+}) => ({
+  id: s.id,
+  type: s.type,
+  bps: s.bps,
+  expiresAt: s.expiresAt.toISOString(),
+  createdAt: s.createdAt.toISOString(),
+});
+
+export function registerSandbox(r: V1Router, d: SandboxDeps): void {
+  const allowed = sandboxToolsAllowed(d.env);
+
+  r.op<{ email: string; organisationName?: string }>(
+    "sandboxSignup",
+    { kind: "public" },
+    async (c) => {
+      if (!allowed) throw notHere();
+      if (!d.signups.take(c.req.ip, c.now.getTime())) {
+        throw new ApiError(
+          429,
+          "RATE_LIMITED",
+          `At most ${SIGNUPS_PER_HOUR} sandbox sign-ups an hour from one address.`,
+          null,
+          undefined,
+          { "Retry-After": "3600" },
+        );
+      }
+      const email = c.body.email.trim().toLowerCase();
+      const user = await c.db.appUser.upsert({ where: { email }, create: { email }, update: {} });
+      const org = await c.db.organisation.create({
+        data: {
+          name: c.body.organisationName?.trim() || `${email.split("@")[0]}'s sandbox`,
+          mode: modeOf(d.env),
+          partnerId: `0x${randomBytes(32).toString("hex")}`,
+        },
+      });
+      await c.db.member.create({
+        data: { organisationId: org.id, userId: user.id, role: "owner" },
+      });
+      const key = newApiKey(modeOf(d.env));
+      const row = await c.db.apiKey.create({
+        data: {
+          organisationId: org.id,
+          name: "Sandbox key",
+          prefix: key.prefix,
+          hash: key.hash,
+          mode: org.mode,
+          scopes: [...scopesOfRole.owner],
+          createdBy: user.id,
+        },
+      });
+      await audit(c.db, { actor: `user:${email}` }, "sandbox.signup", `organisation:${org.id}`, {
+        after: { name: org.name, apiKey: row.prefix },
+      });
+      return {
+        status: 201,
+        body: { organisationId: org.id, apiKey: { ...apiKeyView(row), secret: key.secret } },
+        replayBody: { organisationId: org.id, apiKey: apiKeyView(row) },
+      };
+    },
+  );
+
+  r.op<{ customerId: string; wallet?: string }>(
+    "sandboxFaucet",
+    { kind: "principal", scope: "lock" },
+    async (c) => {
+      if (!allowed) throw notHere();
+      if (!d.chain) throw noChain();
+      const p = c.principal;
+      const customer = await customerOf(c.db, p, c.body.customerId);
+      const wallets = [
+        ...(customer.managedWallet ? [customer.managedWallet] : []),
+        ...customer.wallets,
+      ];
+      const wallet = c.body.wallet ? getAddress(c.body.wallet) : wallets[0];
+      if (!wallet || !wallets.includes(wallet)) {
+        throw new ApiError(
+          400,
+          "INVALID_REQUEST",
+          "That wallet is not one of this customer's.",
+          "wallet",
+        );
+      }
+      // One grant at a time per organisation, so two requests cannot both pass the check.
+      await c.db
+        .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`faucet:${p.organisationId}`}))`;
+      const last = await c.db.sandboxFaucetGrant.findFirst({
+        where: {
+          organisationId: p.organisationId,
+          createdAt: { gt: new Date(c.now.getTime() - FAUCET_EVERY_MS) },
+          OR: [{ usdc: { gt: 0 } }, { eurc: { gt: 0 } }],
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      if (last) {
+        const next = new Date(last.createdAt.getTime() + FAUCET_EVERY_MS);
+        throw new ApiError(
+          429,
+          "RATE_LIMITED",
+          `The faucet sends once per organisation every 24 hours; next at ${next.toISOString()}.`,
+          null,
+          { nextAvailableAt: next.toISOString() },
+          { "Retry-After": String(Math.ceil((next.getTime() - c.now.getTime()) / 1000)) },
+        );
+      }
+      const balances = await d.chain.faucetBalances();
+      if (balances.usdc < FAUCET_USDC) {
+        throw new ApiError(
+          503,
+          "FAUCET_EMPTY",
+          "The sandbox faucet is out of test USDC. We top it up by hand; try again later, or use faucet.circle.com.",
+        );
+      }
+      const to = wallet as Address;
+      const submitted = [await d.chain.faucetSend("USDC", to, FAUCET_USDC)];
+      // EURC is only needed to buy USDC (buy_base); send it while the faucet has some.
+      const eurc = balances.eurc >= FAUCET_EURC ? FAUCET_EURC : 0n;
+      if (eurc > 0n) submitted.push(await d.chain.faucetSend("EURC", to, eurc));
+      const grant = await c.db.sandboxFaucetGrant.create({
+        data: {
+          organisationId: p.organisationId,
+          wallet,
+          usdc: FAUCET_USDC.toString(),
+          eurc: eurc.toString(),
+          txs: submitted,
+          createdAt: c.now,
+        },
+      });
+      await audit(c.db, p, "sandbox.faucet", `customer:${customer.id}`, {
+        after: { wallet, usdc: FAUCET_USDC.toString(), eurc: eurc.toString(), submitted },
+      });
+      return {
+        status: 201,
+        body: {
+          wallet,
+          usdc: FAUCET_USDC.toString(),
+          eurc: eurc.toString(),
+          submitted,
+          nextAvailableAt: new Date(grant.createdAt.getTime() + FAUCET_EVERY_MS).toISOString(),
+        },
+      };
+    },
+  );
+
+  r.op<{ to: "maturity" | "grace_end" }, { id: string }>(
+    "advanceLock",
+    { kind: "principal", scope: "lock" },
+    async (c) => {
+      if (!allowed) throw notHere();
+      if (!d.chain) throw noChain();
+      if (!d.chain.advanceMaturity) {
+        throw new ApiError(
+          422,
+          "NOT_AVAILABLE_IN_MODE",
+          "Time travel needs the sandbox's own contracts (CERTA_DEPLOYMENT=sandbox).",
+        );
+      }
+      const p = c.principal;
+      const { a, q, m } = await loadLock(c.db, p, c.params.id);
+      if (a.status !== "active" || !m) {
+        throw wrongState(`Only an active lock can time travel; this one is ${a.status}.`);
+      }
+      const now = await d.chain.time();
+      const createdAt = BigInt(Math.floor(m.openedAt.getTime() / 1000));
+      const target = c.body.to === "maturity" ? now : now - (await d.chain.graceFor(createdAt));
+      const current = BigInt(Math.floor(a.maturity.getTime() / 1000));
+      if (target >= current) {
+        throw wrongState(
+          c.body.to === "maturity"
+            ? "This lock has already matured."
+            : "This lock is already past its default grace.",
+        );
+      }
+      const tx = await d.chain.advanceMaturity(BigInt(m.onchainId.toFixed()), target);
+      const maturity = new Date(Number(target) * 1000);
+      // The indexer writes the same on MaturityAdvanced; written here too so the answer, and a
+      // settle straight after, already see it.
+      const updated = await c.db.apiLock.update({ where: { id: a.id }, data: { maturity } });
+      const mirror = await c.db.lock.update({ where: { id: m.id }, data: { maturity } });
+      await audit(c.db, p, "sandbox.time_travel", `api_lock:${a.id}`, {
+        before: { maturity: a.maturity.toISOString() },
+        after: { maturity: maturity.toISOString(), to: c.body.to, tx },
+      });
+      return {
+        status: 200,
+        body: { ...lockView(updated, q, mirror, m.chainId), transactions: [], submitted: [tx] },
+      };
+    },
+  );
+
+  r.op<{ type: "rate_move"; bps: number; durationSeconds?: number }>(
+    "createScenario",
+    { kind: "principal", scope: "lock" },
+    async (c) => {
+      if (!allowed) throw notHere();
+      const p = c.principal;
+      const s = await c.db.sandboxScenario.create({
+        data: {
+          organisationId: p.organisationId,
+          type: c.body.type,
+          bps: c.body.bps,
+          expiresAt: new Date(c.now.getTime() + (c.body.durationSeconds ?? 3600) * 1000),
+          createdAt: c.now,
+        },
+      });
+      await audit(c.db, p, "sandbox.scenario", `sandbox_scenario:${s.id}`, {
+        after: { type: s.type, bps: s.bps, expiresAt: s.expiresAt.toISOString() },
+      });
+      return { status: 201, body: scenarioView(s) };
+    },
+  );
+
+  r.op<unknown, { id: string }>("expireQuote", { kind: "principal", scope: "quote" }, async (c) => {
+    if (!allowed) throw notHere();
+    const p: Principal = c.principal;
+    const row = await c.db.quote.findFirst({
+      where: { id: c.params.id, organisationId: p.organisationId, mode: p.mode, ...ownCustomer(p) },
+    });
+    if (!row) throw notFound("quote");
+    if (await c.db.apiLock.findUnique({ where: { quoteId: row.id } })) {
+      throw new ApiError(409, "QUOTE_USED", "That quote was already accepted.");
+    }
+    if (row.expiry > c.now) {
+      await c.db.sandboxScenario.create({
+        data: {
+          organisationId: p.organisationId,
+          type: "quote_expiry",
+          quoteId: row.id,
+          expiresAt: c.now,
+          createdAt: c.now,
+        },
+      });
+    }
+    const stored = (await new PrismaQuoteStore(c.db).get(row.id))!;
+    const signer = d.quoting?.engine.signer.address ?? "0x0000000000000000000000000000000000000000";
+    return {
+      status: 200,
+      body: quoteView({ ...stored, createdAt: row.createdAt }, "expired", signer),
+    };
+  });
+}

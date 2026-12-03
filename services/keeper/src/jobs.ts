@@ -6,8 +6,16 @@
  */
 import { recoverAddress, type Hex } from "viem";
 import type { PrismaClient } from "@certa/db";
-import { emit, lockData, quoteData, type Db, type Mode } from "@certa/platform";
-import { depositAlarm, markToMarket, type MarkDeps } from "@certa/quoting";
+import {
+  emit,
+  lockData,
+  quoteData,
+  rateMoveBps,
+  sandboxToolsAllowed,
+  type Db,
+  type Mode,
+} from "@certa/platform";
+import { depositAlarm, markToMarket, shiftedFeeds, type MarkDeps } from "@certa/quoting";
 import type { PAIRS } from "@certa/types";
 
 export const DAY_MS = 86_400_000;
@@ -166,20 +174,33 @@ export async function markDeposits(
       q,
     ]),
   );
+  // A sandbox rate move (decision X8) shifts one organisation's marks; never outside the sandbox.
+  const sandbox = sandboxToolsAllowed(mark.config.env);
+  const moves = new Map<string, number>();
+  const moveOf = async (org: string) => {
+    if (!sandbox) return 0;
+    if (!moves.has(org)) moves.set(org, await rateMoveBps(db, org, now));
+    return moves.get(org)!;
+  };
   for (const a of open) {
     const q = quotes.get(a.quoteId);
     if (!q) continue;
     let loss: bigint;
     try {
+      const bps = await moveOf(a.organisationId);
       loss = (
-        await markToMarket(mark, {
-          pair: q.pair as (typeof PAIRS)[number],
-          side: q.side as "sell_base" | "buy_base",
-          deliverAmount: BigInt(q.deliverAmount.toFixed()),
-          receiveAmount: BigInt(q.receiveAmount.toFixed()),
-          usdcNotional: BigInt(q.usdcNotional.toFixed()),
-          maturity: q.maturity,
-        })
+        await markToMarket(
+          bps === 0 ? mark : { ...mark, priceFeeds: shiftedFeeds(mark.priceFeeds, bps) },
+          {
+            pair: q.pair as (typeof PAIRS)[number],
+            side: q.side as "sell_base" | "buy_base",
+            deliverAmount: BigInt(q.deliverAmount.toFixed()),
+            receiveAmount: BigInt(q.receiveAmount.toFixed()),
+            usdcNotional: BigInt(q.usdcNotional.toFixed()),
+            // The lock's, not the quote's: the sandbox can move it (time travel).
+            maturity: a.maturity,
+          },
+        )
       ).customerLoss;
     } catch (err) {
       out.skipped++;
@@ -276,4 +297,57 @@ async function lockEvent(
     type,
     data: lockData(a, q, m, chainId),
   };
+}
+
+/**
+ * The on-chain stand-in feeds (PushedPriceFeed, 8 decimals) that OracleAdapter reads on Arc
+ * testnet. The real one is in chain.ts; tests pass a fake.
+ */
+export interface FeedChain {
+  /** latestRoundData of each feed: answer in 8 decimals, updatedAt in unix seconds. */
+  latest(): Promise<{ feed: string; answer: bigint; updatedAt: number }[]>;
+  /** PushedPriceFeed.push(answer) as FEEDER. Throws if it reverted. */
+  push(feed: string, answer: bigint): Promise<Hex>;
+  /** The latest block's timestamp, unix seconds: the clock OracleAdapter checks. */
+  chainTime(): Promise<number>;
+}
+
+/** A third of OracleAdapter's 3600-second staleness limit, so a missed pass or two is harmless. */
+export const FEED_PUSH_MAX_AGE_S = 1_200;
+/** Well inside OracleAdapter's 15 bps feed agreement and LockManager's 300 bps quote check. */
+export const FEED_PUSH_DEVIATION_BPS = 5n;
+const E10 = 10n ** 10n;
+
+/** A 1e18-scaled rate in the feeds' 8 decimals, rounded half up. */
+export function rateToE8(scaled: bigint): bigint {
+  return (scaled + E10 / 2n) / E10;
+}
+
+/**
+ * Sandbox only (decision 2026-12-03): keeps the stand-in feeds in step with the mock prices the
+ * API quotes on, so LockManager's oracle check passes and marks agree with quotes. `spot` is
+ * the mid the quoting engine uses (both feeds checked, then averaged). Both feeds are pushed
+ * together whenever either is old or off by 5 bps, so they never disagree with each other.
+ */
+export async function pushFeeds(
+  spot: () => Promise<bigint>,
+  chain: FeedChain,
+  log: Log,
+): Promise<{ pushed: number }> {
+  const target = rateToE8(await spot());
+  if (target <= 0n) throw new Error(`Mock price ${target} (8 dp) is not positive: not pushing it.`);
+  const [now, feeds] = await Promise.all([chain.chainTime(), chain.latest()]);
+  const due = feeds.some((f) => {
+    // OracleAdapter rejects these as InvalidPrice: no price, or one stamped after the chain's clock.
+    if (f.answer <= 0n || f.updatedAt === 0 || f.updatedAt > now) return true;
+    if (now - f.updatedAt >= FEED_PUSH_MAX_AGE_S) return true;
+    const diff = f.answer > target ? f.answer - target : target - f.answer;
+    return diff * 10_000n >= target * FEED_PUSH_DEVIATION_BPS;
+  });
+  if (!due) return { pushed: 0 };
+  for (const f of feeds) {
+    const tx = await chain.push(f.feed, target);
+    log.info({ feed: f.feed, answer: target.toString(), tx }, "stand-in feed pushed");
+  }
+  return { pushed: feeds.length };
 }

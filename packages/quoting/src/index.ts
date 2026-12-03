@@ -7,6 +7,7 @@ export * from "./engine.js";
 export * from "./limits.js";
 export * from "./mtm.js";
 export * from "./risk.js";
+export * from "./scenario.js";
 export * from "./signer.js";
 export * from "./stores.js";
 export * from "./typed-data.js";

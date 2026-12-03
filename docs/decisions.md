@@ -741,3 +741,69 @@ Approved as recommended in [phase-4-plan.md](phase-4-plan.md), 2026-12-03.
 - **Early-cancellation judgement calls**: no fee, buffer or funding on a cancel; the loss is not
   discounted to today (overstates it by about r_USD × time left, in the pool's favour); the loss
   and the unwind cost are each rounded up separately; the loss is measured at the mid forward.
+
+## Phase 5: Developer experience (2026-12-03)
+
+### Decisions approved
+
+Approved 2026-12-03 as recommended in `docs/phase-5-plan.md` (X1–X17), with one change:
+
+- **X1 hosting:** the sandbox runs on the VPS we already have (Alpha VPS), deployed with
+  Coolify. No new hosting, and nothing is bought: no paid service, domain or plan without a
+  further go.
+- **X13 publishing:** still needs an explicit go before anything reaches npm or PyPI.
+
+### Build choices (2026-12-03)
+
+Made while building Phase 5, inside the approved decisions. Each can be changed later.
+
+- **Sandbox sign-up without email (X5).** `POST /v1/sandbox/signup` returns the key at once,
+  with no magic link: sending email needs a provider, and nothing is bought. The limit of 5
+  sign-ups an hour per IP stays (in memory per API process). The email is stored, not verified.
+- **Customer tokens are tied to one origin (X9).** The partner's server names the origin when
+  it creates the token, and the API checks the browser's `Origin` against it, instead of a
+  list of allowed origins per organisation. Same protection, no new settings screen.
+- **Quote expiry is a scenario row.** `POST /v1/sandbox/quotes/{id}/expire` writes a
+  `sandbox_scenario` row that the API reads, because the quote table is append-only.
+- **`wallets` is optional when creating a customer** (default `[]`), so a sandbox customer
+  can have only a managed wallet. The API still refuses a customer with neither.
+- **Sandbox KYB decides after 5 seconds** (`CERTA_MOCK_KYB_DELAY_SECONDS` defaults to 5 in
+  sandbox).
+- **The faucet sends EURC only when it has some.** USDC is required (else `FAUCET_EMPTY`);
+  EURC is skipped when the faucet wallet holds none.
+- **Docs site in `sites/docs`, not `apps/docs` (X2).** Someone else is editing `apps/*`, and
+  their agreement was not given, so the docs site is the plan's fallback: same stack
+  (Next.js, Tailwind, `@certa/ui`). Moving it into `apps/docs` later is a copy.
+- **Error docs live in the spec.** `Error.code` carries `x-enumDescriptions` and
+  `x-http-status`; the errors page and the API reference both read them, and a spec test keeps
+  them complete.
+- **The API reference never uses Scalar's hosted proxy or AI agent.** "Try it" calls the
+  sandbox API straight from the reader's browser (the API allows the docs origin), so the
+  reader's key goes nowhere else. Scalar's default sends non-local requests through
+  `proxy.scalar.com`; we set `proxyUrl: ""`.
+- **One database per deployment.** Lock ids restart at 1 in every LockManager, and the
+  mirror, ledger and hedging key locks by chain and id. The sandbox deployment therefore has its
+  own database and Redis, and the indexer refuses to start on a database that already mirrors
+  another LockManager's locks (found when the sandbox stack ran on the main local database).
+- **The SDKs do not sleep through long waits.** A `Retry-After` over 60 seconds (the faucet's
+  once a day) is returned to the caller as the error instead of retried.
+- **SDK request types make fields with defaults optional** (`openapi-typescript
+--default-non-nullable=false` for `@certa/sdk`).
+- **Samples are a workspace package** (`docs/samples`), so they build against `@certa/sdk`
+  and are type-checked; `scripts/run-samples.sh` runs all three on a fresh sandbox stack in CI.
+
+### Approved while building (Phase 5)
+
+- **Mock prices in the hosted sandbox** (approved by the user, 2026-12-03). The real
+  price-feed adapter is still a stub, so the hosted sandbox quotes on the mock feeds. The
+  rule is `mockPricesAllowed` in `@certa/config`: local runs, or `CERTA_ENV=sandbox` with
+  `CERTA_DEPLOYMENT=sandbox` on Arc testnet (5042002). Staging, production, the main
+  deployment and mainnet still refuse to sign quotes on mock feeds, in the API and in the
+  pricing service. Test tokens only, so a scripted price carries no value.
+- **The keeper keeps the on-chain stand-in feeds in step.** Under the same rule, the keeper's
+  `feeds` job (every `KEEPER_FEED_INTERVAL_S`, default 60 s) reads the mid the quoting engine
+  uses and pushes it, in 8 decimals rounded half up, to `PriceFeedPrimary` and
+  `PriceFeedSecondary` as FEEDER (`FEEDER_PRIVATE_KEY`). It pushes both together when either
+  is 20 minutes old (a third of OracleAdapter's 1-hour staleness limit) or 5 bps away from the
+  mock price (inside the oracle's 15 bps feed agreement and LockManager's 300 bps quote
+  check). A real feed adapter still needs approval before it replaces this.

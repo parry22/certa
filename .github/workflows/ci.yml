@@ -22,7 +22,7 @@ env:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17-alpine
@@ -101,3 +101,59 @@ jobs:
         run: pnpm turbo run lint typecheck build test
         env:
           FOUNDRY_PROFILE: ci
+
+      # Decision X14: every docs sample runs on every PR, against a sandbox-mode stack on a
+      # local fork of Arc testnet (public RPC, no secrets).
+      - name: Local Arc chain (testnet fork)
+        run: |
+          (cd contracts && sh ./scripts/anvil.sh > /tmp/anvil.log 2>&1 &)
+          for i in $(seq 1 60); do
+            arc-cast block-number --rpc-url http://127.0.0.1:8545 >/dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          cat /tmp/anvil.log; exit 1
+
+      - name: uv (for the Python sample)
+        uses: astral-sh/setup-uv@v6
+
+      - name: Run the docs samples (curl, TypeScript, Python)
+        run: SAMPLES_LOGS=/tmp/samples sh scripts/run-samples.sh
+
+      - name: Sample logs
+        if: failure()
+        run: tail -n 50 /tmp/samples/*.log || true
+
+  python-sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sdks/python
+    strategy:
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Lint and format
+        run: uvx ruff check . && uvx ruff format --check .
+      - name: Test
+        run: uv run --python ${{ matrix.python }} --with pytest --with httpx --no-project pytest -q
+
+  widget-a11y:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build (includes the 30 KB size budget)
+        run: pnpm turbo run build --filter=@certa/widget
+      - name: Browsers
+        run: pnpm --filter @certa/widget exec playwright install --with-deps chromium
+      - name: Accessibility (axe, light and dark) and keyboard
+        run: pnpm --filter @certa/widget test:a11y

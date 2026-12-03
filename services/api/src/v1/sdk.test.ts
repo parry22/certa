@@ -1,0 +1,100 @@
+/**
+ * The TypeScript SDK against the real /v1 routes: the Quickstart's path from a sandbox key to
+ * a settled lock, with the indexer's steps done by hand (no chain in this test).
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { config as dotenv } from "dotenv";
+import { Certa, CertaError } from "@certa/sdk";
+import { linkLockChange } from "@certa/platform";
+import { activateLock, harness, type Harness } from "./testing.js";
+
+dotenv({ path: "../../.env", quiet: true });
+const url = process.env.DATABASE_URL;
+
+/** fetch over Fastify's inject: the SDK talks to the app without a socket. */
+function injectFetch(h: Harness): typeof fetch {
+  return (async (input: string, init: RequestInit = {}) => {
+    const u = new URL(input);
+    const res = await h.app.inject({
+      method: (init.method ?? "GET") as "GET",
+      url: `${u.pathname}${u.search}`,
+      headers: init.headers as Record<string, string>,
+      ...(init.body ? { payload: String(init.body) } : {}),
+    });
+    return new Response(res.statusCode === 204 ? null : res.body, {
+      status: res.statusCode,
+      headers: res.headers as Record<string, string>,
+    });
+  }) as unknown as typeof fetch;
+}
+
+describe.skipIf(!url)("@certa/sdk against /v1", { timeout: 60_000 }, () => {
+  let h: Harness;
+  beforeAll(() => {
+    h = harness();
+  });
+  afterAll(() => h.close());
+
+  it("goes from a sandbox key to a settled lock", async () => {
+    const fetch = injectFetch(h);
+    const account = await Certa.signup("http://api.test", { email: "sdk@example.com" }, { fetch });
+    const certa = new Certa({ apiKey: account.apiKey.secret!, baseUrl: "http://api.test", fetch });
+
+    const customer = await certa.customers.create({
+      name: "Acme GmbH",
+      country: "DE",
+      wallets: [],
+      managedWallet: true,
+    });
+    await certa.customers.startKyb(customer.id, { company: "Acme GmbH", country: "DE" });
+    // What the keeper does once the mock provider approves.
+    await h.db.customer.update({ where: { id: customer.id }, data: { kybStatus: "approved" } });
+    expect((await certa.customers.waitForKyb(customer.id, { intervalMs: 1 })).kybStatus).toBe(
+      "approved",
+    );
+    const grant = await certa.sandbox.faucet({ customerId: customer.id });
+    expect(grant.usdc).toBe("25000000");
+
+    const quote = await certa.quotes.create({
+      pair: "USDC/EURC",
+      side: "sell_base",
+      usdcNotional: "10000000",
+      tenorSeconds: 3600,
+      customerId: customer.id,
+    });
+    const lock = await certa.locks.create({ quoteId: quote.id, execution: "managed" });
+    expect(lock.submitted.length).toBeGreaterThan(0);
+    const { onchainId } = await activateLock(h, lock.id); // the indexer sees LockCreated
+    expect((await certa.locks.waitFor(lock.id, ["active"], { intervalMs: 1 })).status).toBe(
+      "active",
+    );
+
+    await expect(certa.locks.settle(lock.id, { execution: "managed" })).rejects.toMatchObject({
+      code: "WRONG_STATE",
+    });
+    const moved = await certa.sandbox.advance(lock.id, "maturity");
+    expect(Date.parse(moved.maturity)).toBeLessThanOrEqual(h.clock.now().getTime());
+    await certa.locks.settle(lock.id, { execution: "managed" });
+
+    // The indexer sees LockClosed(Settled).
+    const m = await h.db.lock.update({
+      where: { chainId_onchainId: { chainId: h.config.chain.id, onchainId: onchainId.toString() } },
+      data: { status: "settled", closedAt: h.clock.now() },
+    });
+    await linkLockChange(
+      h.db,
+      { kind: "closed", mirrorId: m.id, status: "settled" },
+      h.clock.now(),
+    );
+    const settled = await certa.events.waitFor(
+      "lock.settled",
+      (e) => (e.data as { id: string }).id === lock.id,
+      { intervalMs: 1, timeoutMs: 5_000 },
+    );
+    expect(settled.data).toMatchObject({ id: lock.id, status: "settled" });
+
+    const err = await certa.quotes.get("00000000-0000-4000-8000-000000000000").catch((e) => e);
+    expect(err).toBeInstanceOf(CertaError);
+    expect(err).toMatchObject({ status: 404, code: "NOT_FOUND" });
+  });
+});

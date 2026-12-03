@@ -139,6 +139,25 @@ describe.skipIf(!url)("linking chain locks to /v1 locks", { timeout: 30_000 }, (
     expect(await eventsFor(id!)).toEqual([["lock.created", "active"]]);
   });
 
+  it("follows a sandbox time travel: the /v1 lock and its Lock object take the new maturity", async () => {
+    const n = nonce();
+    await quote(n);
+    const m = await mirror();
+    const id = await linkLockChange(db, { kind: "created", mirrorId: m.id, quoteNonce: n }, T0);
+    const advanced = new Date(T0.getTime() + 60_000);
+    await db.lock.update({ where: { id: m.id }, data: { maturity: advanced } });
+    expect(await linkLockChange(db, { kind: "maturity", mirrorId: m.id }, T0)).toBe(id);
+    expect((await db.apiLock.findUniqueOrThrow({ where: { id: id! } })).maturity).toEqual(advanced);
+
+    await db.lock.update({ where: { id: m.id }, data: { status: "settled", closedAt: T0 } });
+    await linkLockChange(db, { kind: "closed", mirrorId: m.id, status: "settled" }, T0);
+    const settled = await db.event.findFirstOrThrow({
+      where: { organisationId: orgId, type: "lock.settled" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(settled.data).toMatchObject({ id, maturity: advanced.toISOString() });
+  });
+
   it("leaves pricing-service locks alone", async () => {
     const n = nonce();
     await quote(n, false);

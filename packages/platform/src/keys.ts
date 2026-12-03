@@ -38,3 +38,15 @@ export function keyMode(secret: string): Mode | null {
   const m = /^sk_(test|live)_[A-Za-z0-9]{32,}$/.exec(secret);
   return m ? (m[1] as Mode) : null;
 }
+
+/** A customer token for the Lock button widget (Phase 5, X9): `ct_test_…`, never stored. */
+export function newCustomerToken(mode: Mode): NewKey {
+  const secret = `ct_${mode}_${randomToken(40)}`;
+  return { secret, prefix: secret.slice(0, 12), hash: sha256(secret) };
+}
+
+/** The mode a customer token claims by its prefix, or null if it is not shaped like one. */
+export function customerTokenMode(secret: string): Mode | null {
+  const m = /^ct_(test|live)_[A-Za-z0-9]{32,}$/.exec(secret);
+  return m ? (m[1] as Mode) : null;
+}

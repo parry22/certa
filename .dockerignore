@@ -1,0 +1,19 @@
+# Never send secrets or local state into an image.
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+.git
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/coverage
+contracts/out
+contracts/cache
+contracts/broadcast
+contracts/deployments/31337*
+sdks/python/.venv
+**/__pycache__
+.claude

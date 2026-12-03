@@ -1,4 +1,4 @@
-import { loadConfig } from "@certa/config";
+import { loadConfig, mockPricesAllowed } from "@certa/config";
 import { createAdapters, systemClock } from "@certa/adapters";
 import { createDb, requireAppRole } from "@certa/db";
 import { createRedis, onShutdown } from "@certa/runtime";
@@ -27,10 +27,11 @@ const pricerKey = (process.env.PRICER_PRIVATE_KEY ||
   (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
 const lockManager = config.contracts.LockManager as Address | undefined;
 
-// Mock prices are scripted, not market prices: never sign quotes on them outside local runs.
-if (config.env !== "local" && config.adapters.priceFeed === "mock" && pricerKey) {
+// Mock prices are scripted, not market prices: sign quotes on them only where no real money
+// exists (local runs and the sandbox deployment on Arc testnet; decision 2026-12-03).
+if (config.adapters.priceFeed === "mock" && !mockPricesAllowed(config) && pricerKey) {
   throw new Error(
-    `Refusing to sign quotes on mock price feeds in ${config.env}: set CERTA_ADAPTER_PRICE_FEED=real.`,
+    `Refusing to sign quotes on mock price feeds in ${config.env} (deployment ${config.deployment}, chain ${config.chain.id}): only local runs and the sandbox deployment on Arc testnet may. Set CERTA_ADAPTER_PRICE_FEED=real.`,
   );
 }
 

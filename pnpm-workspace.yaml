@@ -1,8 +1,11 @@
 packages:
   - "apps/*"
+  - "sites/*"
   - "services/*"
   - "packages/*"
   - "contracts"
+  - "docs/samples"
+  - "examples/*"
 
 # Packages allowed to run install scripts (pnpm blocks all others).
 allowBuilds:
@@ -11,6 +14,8 @@ allowBuilds:
   esbuild: true
   # Optional native speed-up for BullMQ serialisation; the pure-JS fallback is fine.
   msgpackr-extract: false
+  # Pulled in by the Scalar API reference (docs site); its script only picks Vue 2 or 3, and 3 is the default.
+  vue-demi: false
 
 # Security floors for transitive dependencies (pnpm audit).
 overrides:

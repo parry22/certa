@@ -11,6 +11,12 @@ import { registerAccount } from "./account.js";
 import { registerCustomers } from "./customers.js";
 import { registerCancel, registerLimits, registerLocks, type LockChain } from "./locks.js";
 import { registerQuotes, type QuotingDeps } from "./quotes.js";
+import {
+  memorySignupLimiter,
+  registerSandbox,
+  type SandboxChain,
+  type SignupLimiter,
+} from "./sandbox.js";
 import { registerWebhooks } from "./webhooks.js";
 import { ApiError, errorBody } from "./errors.js";
 import { V1Router } from "./router.js";
@@ -34,6 +40,16 @@ export interface V1Deps {
   chain: LockChain | null;
   /** Seals secrets at rest (webhook secrets, sandbox wallet keys): CERTA_ENCRYPTION_KEY. */
   secretBox: SecretBox;
+  /** The sandbox's chain (time travel, faucet). Null: those routes answer 503. */
+  sandbox?: SandboxChain | null;
+  /**
+   * Web origins that may call every route from a browser: the docs site's "Try it"
+   * (default: the origin of `docsBase`). Customer-token routes accept any origin; the token
+   * itself names the one it works from.
+   */
+  corsOrigins?: string[];
+  /** Sandbox sign-ups per address (default: 5 an hour, in memory). */
+  signups?: SignupLimiter;
   /** Fail start-up when a spec operation has no handler (on once every group is in). */
   requireComplete?: boolean;
 }
@@ -49,6 +65,8 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     docsBase: d.docsBase,
     secureCookies,
   });
+
+  installCors(app, d.corsOrigins ?? [new URL(d.docsBase).origin]);
 
   // An empty JSON body (a DELETE from curl with a content type) is no body, not an error.
   app.removeContentTypeParser("application/json");
@@ -116,10 +134,48 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
   registerCancel(router, lockDeps);
   registerLimits(router, lockDeps);
   registerWebhooks(router, { env: d.env, secretBox: d.secretBox });
+  registerSandbox(router, {
+    env: d.env,
+    chain: d.sandbox ?? null,
+    quoting: d.quoting,
+    signups: d.signups ?? memorySignupLimiter(),
+  });
 
   if (d.requireComplete) {
     const missing = router.missing();
     if (missing.length > 0) throw new Error(`No handler for ${missing.join(", ")}`);
   }
   return router;
+}
+
+/** Routes the Lock button widget calls with a customer token, from the partner's own site. */
+const CUSTOMER_TOKEN_PATHS = /^\/v1\/(quotes|locks)(\/[0-9a-f-]{36})?$|^\/v1\/rates$/;
+
+/**
+ * CORS without a plugin: the trusted origins (the docs site) may call any route; any origin
+ * may call the customer-token routes, where the token's own origin check decides. Browsers
+ * send no cookies cross-site here (no Allow-Credentials), so sessions stay first-party.
+ */
+function installCors(app: FastifyInstance, trusted: string[]) {
+  const allowed = (origin: string | undefined, url: string) => {
+    if (!origin) return false;
+    const path = url.split("?")[0]!;
+    return trusted.includes(origin) || CUSTOMER_TOKEN_PATHS.test(path);
+  };
+  app.addHook("onRequest", async (req, reply) => {
+    const origin = req.headers.origin;
+    if (!allowed(origin, req.url)) return;
+    void reply.header("Access-Control-Allow-Origin", origin!);
+    void reply.header("Vary", "Origin");
+    void reply.header("Access-Control-Expose-Headers", "Idempotent-Replayed, Retry-After");
+    if (req.method === "OPTIONS") {
+      void reply.header("Access-Control-Allow-Methods", "GET, POST, DELETE");
+      void reply.header(
+        "Access-Control-Allow-Headers",
+        "Authorization, Content-Type, Idempotency-Key, Certa-Organisation",
+      );
+      void reply.header("Access-Control-Max-Age", "600");
+      return reply.code(204).send();
+    }
+  });
 }

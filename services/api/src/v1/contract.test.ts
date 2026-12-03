@@ -199,6 +199,55 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       body: { previewOnly: true },
     });
 
+    // Customer tokens and the sandbox.
+    await call("createCustomerToken", {
+      method: "POST",
+      url: "/v1/customer-tokens",
+      headers: auth,
+      body: { customerId, origin: "https://app.example.com" },
+    });
+    await call("sandboxSignup", {
+      method: "POST",
+      url: "/v1/sandbox/signup",
+      headers: {},
+      body: { email: `dev+${randomUUID()}@example.com` },
+    });
+    await call("sandboxFaucet", {
+      method: "POST",
+      url: "/v1/sandbox/faucet",
+      headers: auth,
+      body: { customerId },
+    });
+    await call("createScenario", {
+      method: "POST",
+      url: "/v1/sandbox/scenarios",
+      headers: auth,
+      body: { type: "rate_move", bps: 100, durationSeconds: 60 },
+    });
+    const spareQuote = await call("createQuote", {
+      method: "POST",
+      url: "/v1/quotes",
+      headers: auth,
+      body: {
+        pair: "USDC/EURC",
+        side: "sell_base",
+        usdcNotional: "1000000000",
+        tenorSeconds: 7 * 86_400,
+        customerId,
+      },
+    });
+    await call("expireQuote", {
+      method: "POST",
+      url: `/v1/sandbox/quotes/${spareQuote.body.id as string}/expire`,
+      headers: auth,
+    });
+    await call("advanceLock", {
+      method: "POST",
+      url: `/v1/sandbox/locks/${lockId}/advance`,
+      headers: auth,
+      body: { to: "maturity" },
+    });
+
     // Webhooks and events.
     const hook = await call("createWebhook", {
       method: "POST",

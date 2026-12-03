@@ -1,0 +1,127 @@
+# The hosted sandbox on the Alpha VPS, as a Coolify "Docker Compose" resource (decision X1).
+# Coolify builds each service from deploy/Dockerfile and fills ${…} from the resource's
+# environment variables, which hold every secret. Nothing secret lives in this file.
+#
+# One database and one Redis for this deployment only: lock ids restart at 1 in every
+# LockManager, so the sandbox never shares a database with another deployment.
+# Setup, DNS and the first run: deploy/README.md.
+name: certa-sandbox
+
+x-app-env: &app-env
+  CERTA_ENV: sandbox
+  CERTA_DEPLOYMENT: sandbox
+  CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+  CERTA_RPC_URL: ${CERTA_RPC_URL:?Arc testnet RPC URL}
+  CERTA_DOCS_URL: ${CERTA_DOCS_URL:?public docs URL, e.g. https://docs.example.com}
+  CERTA_CORS_ORIGINS: ${CERTA_DOCS_URL}
+  CERTA_ENCRYPTION_KEY: ${CERTA_ENCRYPTION_KEY:?32-byte hex key for managed wallets}
+  DATABASE_URL: postgresql://${APP_DB_USER:-certa_svc}:${APP_DB_PASSWORD:?}@postgres:5432/certa
+  REDIS_URL: redis://redis:6379
+  # Mock prices are allowed only in the sandbox deployment on Arc testnet (decision 2026-12-03).
+  CERTA_ADAPTER_PRICE_FEED: mock
+  CERTA_ADAPTER_FX_VENUE: mock
+  CERTA_ADAPTER_KYB: mock
+
+x-build: &build
+  context: ..
+  dockerfile: deploy/Dockerfile
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: certa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?owner password}
+      POSTGRES_DB: certa
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U certa -d certa"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    build: { <<: *build, target: migrate }
+    environment:
+      MIGRATE_DATABASE_URL: postgresql://certa:${POSTGRES_PASSWORD}@postgres:5432/certa
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    build: { <<: *build, target: api }
+    environment:
+      <<: *app-env
+      PORT: "4000"
+      PRICER_PRIVATE_KEY: ${PRICER_PRIVATE_KEY:?}
+      FAUCET_PRIVATE_KEY: ${FAUCET_PRIVATE_KEY:?}
+      SANDBOX_TIME_TRAVEL_PRIVATE_KEY: ${SANDBOX_TIME_TRAVEL_PRIVATE_KEY:?}
+      CERTA_MOCK_KYB_DELAY_SECONDS: "5"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  indexer:
+    build: { <<: *build, target: indexer }
+    environment:
+      <<: *app-env
+      INDEXER_START_BLOCK: ${INDEXER_START_BLOCK:?block of the sandbox deployment}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  keeper:
+    build: { <<: *build, target: keeper }
+    environment:
+      <<: *app-env
+      KEEPER_PRIVATE_KEY: ${KEEPER_PRIVATE_KEY:?}
+      COMPLIANCE_PRIVATE_KEY: ${COMPLIANCE_PRIVATE_KEY:?}
+      # Pushes the mock price to the on-chain stand-in feeds (FEEDER role).
+      FEEDER_PRIVATE_KEY: ${FEEDER_PRIVATE_KEY:?}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  hedger:
+    build: { <<: *build, target: hedger }
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  risk:
+    build: { <<: *build, target: risk }
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  docs:
+    build:
+      <<: *build
+      target: docs
+      args:
+        NEXT_PUBLIC_CERTA_SANDBOX_API_URL: ${CERTA_API_URL:?public sandbox API URL}
+        CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:

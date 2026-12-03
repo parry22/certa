@@ -9,7 +9,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { publicClient, sendTx, type TxSigner } from "@certa/hedging";
 import type { CertaConfig } from "@certa/config";
-import type { KeeperChain } from "./jobs.js";
+import type { FeedChain, KeeperChain } from "./jobs.js";
 
 const LOCK_MANAGER_ABI = [
   {
@@ -52,6 +52,29 @@ const SETTLEMENT_ABI = [
     stateMutability: "view",
     inputs: [{ name: "lockId", type: "uint256" }],
     outputs: [{ type: "uint256" }],
+  },
+] as const;
+
+const PUSHED_FEED_ABI = [
+  {
+    type: "function",
+    name: "latestRoundData",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [
+      { name: "roundId", type: "uint80" },
+      { name: "answer", type: "int256" },
+      { name: "startedAt", type: "uint256" },
+      { name: "updatedAt", type: "uint256" },
+      { name: "answeredInRound", type: "uint80" },
+    ],
+  },
+  {
+    type: "function",
+    name: "push",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "answer", type: "int256" }],
+    outputs: [],
   },
 ] as const;
 
@@ -121,6 +144,47 @@ export function keeperChain(config: CertaConfig, keeperKey: Hex): KeeperChain | 
         abi: SETTLEMENT_ABI,
         functionName: "settleDefault",
         args: [lockId],
+      }),
+    async chainTime() {
+      return Number((await s.client.getBlock()).timestamp);
+    },
+  };
+}
+
+/**
+ * The two stand-in PushedPriceFeeds (PriceFeedPrimary, PriceFeedSecondary), pushed as FEEDER.
+ * Null until both are deployed.
+ */
+export function feedChain(config: CertaConfig, feederKey: Hex): FeedChain | null {
+  const feeds = {
+    PriceFeedPrimary: config.contracts.PriceFeedPrimary as Address | undefined,
+    PriceFeedSecondary: config.contracts.PriceFeedSecondary as Address | undefined,
+  };
+  if (!feeds.PriceFeedPrimary || !feeds.PriceFeedSecondary) return null;
+  const s = signerFor(config, feederKey);
+  const addressOf = (feed: string) => {
+    const a = feeds[feed as keyof typeof feeds];
+    if (!a) throw new Error(`Unknown stand-in feed ${feed}.`);
+    return a;
+  };
+  return {
+    latest: () =>
+      Promise.all(
+        Object.entries(feeds).map(async ([feed, address]) => {
+          const [, answer, , updatedAt] = await s.client.readContract({
+            address: address!,
+            abi: PUSHED_FEED_ABI,
+            functionName: "latestRoundData",
+          });
+          return { feed, answer, updatedAt: Number(updatedAt) };
+        }),
+      ),
+    push: (feed, answer) =>
+      sendTx(s, {
+        address: addressOf(feed),
+        abi: PUSHED_FEED_ABI,
+        functionName: "push",
+        args: [answer],
       }),
     async chainTime() {
       return Number((await s.client.getBlock()).timestamp);

@@ -459,6 +459,139 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/customer-tokens": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Make a token for the Lock button in a customer's browser
+     * @description Call from your server. The token (`ct_test_…`) is sent by the Lock button widget instead
+     *     of an API key: it can only quote, lock and read for this one customer, only from
+     *     `origin`, and expires after `ttlSeconds` (default 15 minutes). Never put an `sk_` key in
+     *     a browser. Needs the `lock` scope.
+     */
+    post: operations["createCustomerToken"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/signup": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Get a sandbox API key, no sign-in
+     * @description Sandbox only. Makes an organisation in test mode and an `sk_test_` key with every scope,
+     *     and returns the key once. No business checks: the sandbox runs on Arc testnet with test
+     *     tokens. At most 5 sign-ups an hour from one address.
+     */
+    post: operations["sandboxSignup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/faucet": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send test USDC and EURC to a wallet
+     * @description Sandbox only. Sends 25 test USDC and 25 test EURC on Arc testnet to one of your
+     *     customers' wallets (their Certa-held sandbox wallet by default), once per organisation
+     *     every 24 hours. The tokens have no value.
+     */
+    post: operations["sandboxFaucet"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/locks/{id}/advance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Time travel a lock to maturity or past its grace
+     * @description Sandbox only. Moves the lock's maturity to now (`to: maturity`), so it can be settled
+     *     at once, or to before its default grace (`to: grace_end`), so Certa defaults it within
+     *     a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
+     *     own contracts move the lock's maturity instead.
+     */
+    post: operations["advanceLock"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/scenarios": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Move the market for your sandbox locks
+     * @description Sandbox only. `rate_move` moves the market by `bps` (EURC per USDC, up or down) for your
+     *     organisation's open locks for `durationSeconds`: their cancellation price and the
+     *     `deposit.low` alarm follow it. New quotes keep the real rate, as LockManager refuses a
+     *     rate far from its oracle. For a default, use time travel with `to: grace_end`.
+     */
+    post: operations["createScenario"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/quotes/{id}/expire": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Expire a quote now
+     * @description Sandbox only. The quote can no longer be locked, as if its 30 seconds had passed.
+     */
+    post: operations["expireQuote"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -516,6 +649,7 @@ export interface components {
         | "PARTNER_NOT_ACTIVE"
         | "WALLET_SCREENING_FAILED"
         | "TRANSACTION_FAILED"
+        | "FAUCET_EMPTY"
         | "UNAVAILABLE"
         | "INTERNAL";
       message: string;
@@ -657,6 +791,10 @@ export interface components {
       name: string;
       /** @description ISO 3166-1 alpha-2. */
       country: string;
+      /**
+       * @description The customer's own wallets. At least one, unless `managedWallet` is true.
+       * @default []
+       */
       wallets: components["schemas"]["Address"][];
       /**
        * @description Sandbox only. Certa creates a testnet wallet for the customer, for `execution: managed`.
@@ -727,7 +865,9 @@ export interface components {
       mode: components["schemas"]["Mode"];
       createdAt: components["schemas"]["Timestamp"];
       /** @description The object the event is about (a Quote, Lock or Customer) as it was then. */
-      data: Record<string, never>;
+      data: {
+        [key: string]: unknown;
+      };
     };
     WebhookRequest: {
       /**
@@ -780,6 +920,39 @@ export interface components {
       createdAt: components["schemas"]["Timestamp"];
       lastUsedAt: components["schemas"]["Timestamp"] | null;
       revokedAt: components["schemas"]["Timestamp"] | null;
+    };
+    CustomerTokenRequest: {
+      customerId: components["schemas"]["Uuid"];
+      /** @description The web origin the widget runs on, e.g. `https://app.example.com` (scheme, host and port; no path). */
+      origin: string;
+      /** @default 900 */
+      ttlSeconds: number;
+    };
+    CustomerToken: {
+      /** @description Only in the first response; an idempotent replay leaves it out. */
+      token?: string;
+      customerId: components["schemas"]["Uuid"];
+      origin: string;
+      expiresAt: components["schemas"]["Timestamp"];
+    };
+    SandboxAccount: {
+      organisationId: components["schemas"]["Uuid"];
+      apiKey: components["schemas"]["ApiKeyWithSecret"];
+    };
+    FaucetGrant: {
+      wallet: components["schemas"]["Address"];
+      usdc: components["schemas"]["Amount"];
+      eurc: components["schemas"]["Amount"];
+      submitted: components["schemas"]["TxHash"][];
+      nextAvailableAt: components["schemas"]["Timestamp"];
+    };
+    Scenario: {
+      id: components["schemas"]["Uuid"];
+      /** @enum {string} */
+      type: "rate_move";
+      bps: number;
+      expiresAt: components["schemas"]["Timestamp"];
+      createdAt: components["schemas"]["Timestamp"];
     };
   };
   responses: {
@@ -1836,6 +2009,239 @@ export interface operations {
       403: components["responses"]["Forbidden"];
       404: components["responses"]["NotFound"];
       429: components["responses"]["RateLimited"];
+    };
+  };
+  createCustomerToken: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CustomerTokenRequest"];
+      };
+    };
+    responses: {
+      /** @description The token. Shown once; an idempotent replay leaves it out. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CustomerToken"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
+  sandboxSignup: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Format: email */
+          email: string;
+          organisationName?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The new organisation and its key. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxAccount"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  sandboxFaucet: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          customerId: components["schemas"]["Uuid"];
+          /** @description One of the customer's wallets. Default the Certa-held sandbox wallet. */
+          wallet?: components["schemas"]["Address"];
+        };
+      };
+    };
+    responses: {
+      /** @description What was sent. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FaucetGrant"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
+  advanceLock: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @enum {string} */
+          to: "maturity" | "grace_end";
+        };
+      };
+    };
+    responses: {
+      /** @description The lock with its new maturity, and the transaction Certa sent. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LockWithTransactions"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
+  createScenario: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @enum {string} */
+          type: "rate_move";
+          bps: number;
+          /** @default 3600 */
+          durationSeconds?: number;
+        };
+      };
+    };
+    responses: {
+      /** @description The scenario, in force until `expiresAt`. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Scenario"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
+  expireQuote: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The quote, now expired. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Quote"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
     };
   };
 }

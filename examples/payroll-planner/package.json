@@ -1,0 +1,20 @@
+{
+  "name": "@certa/example-payroll-planner",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Plan and lock the EUR cost of the next months of payroll paid from USDC.",
+  "type": "module",
+  "scripts": {
+    "start": "tsx planner.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@certa/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@certa/tsconfig": "workspace:*",
+    "@types/node": "^22.20.7",
+    "tsx": "4.23.15"
+  }
+}

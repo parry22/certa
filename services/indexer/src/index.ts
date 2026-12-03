@@ -52,6 +52,8 @@ if (!lockManager) {
       );
     },
   });
+  // One database per deployment: refuse to start rather than mix two LockManagers' locks.
+  await indexer.assertOwnDatabase();
   let running = false;
   const timer = setInterval(() => {
     if (running) return;

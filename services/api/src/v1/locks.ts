@@ -9,12 +9,21 @@
  */
 import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import { WAD, formatWad, parseWad } from "@certa/pricing-model";
-import { MemoryQuoteStore, pairIdOf, priceCancel } from "@certa/quoting";
-import { audit, lockData, type Db, type Principal, type SecretBox } from "@certa/platform";
+import { MemoryQuoteStore, pairIdOf, priceCancel, shiftedFeeds } from "@certa/quoting";
+import {
+  audit,
+  lockData,
+  quoteExpiry,
+  rateMoveBps,
+  sandboxToolsAllowed,
+  type Db,
+  type Principal,
+  type SecretBox,
+} from "@certa/platform";
 import type { CertaConfig } from "@certa/config";
 import { ApiError, notFound, wrongState } from "./errors.js";
 import { page, pageArgs, type PageQuery } from "./pagination.js";
-import { customerOf, refusal, type QuotingDeps } from "./quotes.js";
+import { customerOf, ownCustomer, refusal, type QuotingDeps } from "./quotes.js";
 import type { V1Router } from "./router.js";
 import { managedWalletsAllowed } from "./customers.js";
 
@@ -83,7 +92,7 @@ export const lockView = lockData;
 /** The lock, its quote and its mirror row, in this organisation and mode, or 404. */
 export async function loadLock(db: Db, p: Principal, id: string) {
   const a = await db.apiLock.findFirst({
-    where: { id, organisationId: p.organisationId, mode: p.mode },
+    where: { id, organisationId: p.organisationId, mode: p.mode, ...ownCustomer(p) },
   });
   if (!a) throw notFound("lock");
   const q = await db.quote.findUniqueOrThrow({ where: { id: a.quoteId } });
@@ -218,17 +227,22 @@ export async function managedKey(
 export function registerLocks(r: V1Router, d: LockDeps): void {
   r.op<{ quoteId: string; execution?: Execution }>(
     "createLock",
-    { kind: "principal", scope: "lock" },
+    { kind: "principal", scope: "lock", customerToken: true },
     async (c) => {
       if (!d.chain) throw chainOff();
       const chain = d.chain;
       const p = c.principal;
       const execution = c.body.execution ?? "unsigned";
       const q = await c.db.quote.findFirst({
-        where: { id: c.body.quoteId, organisationId: p.organisationId, mode: p.mode },
+        where: {
+          id: c.body.quoteId,
+          organisationId: p.organisationId,
+          mode: p.mode,
+          ...ownCustomer(p),
+        },
       });
       if (!q || !q.customerId) throw notFound("quote");
-      if (q.expiry <= c.now) {
+      if ((await quoteExpiry(c.db, q)) <= c.now) {
         throw new ApiError(
           422,
           "QUOTE_EXPIRED",
@@ -333,10 +347,14 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
     };
   });
 
-  r.op<unknown, { id: string }>("getLock", { kind: "principal", scope: "read" }, async (c) => {
-    const { a, q, m } = await loadLock(c.db, c.principal, c.params.id);
-    return { status: 200, body: lockView(a, q, m, d.chain?.chainId ?? d.config.chain.id) };
-  });
+  r.op<unknown, { id: string }>(
+    "getLock",
+    { kind: "principal", scope: "read", customerToken: true },
+    async (c) => {
+      const { a, q, m } = await loadLock(c.db, c.principal, c.params.id);
+      return { status: 200, body: lockView(a, q, m, d.chain?.chainId ?? d.config.chain.id) };
+    },
+  );
 
   r.op<unknown, { id: string }, { marketRate: string }>(
     "previewSettlement",
@@ -362,8 +380,9 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
       if (a.status !== "active" || !m) {
         throw wrongState(`Only an active lock can be settled; this one is ${a.status}.`);
       }
-      if (c.now < q.maturity) {
-        throw wrongState(`This lock matures at ${q.maturity.toISOString()}; settle from then.`);
+      // The lock's maturity, not the quote's: the sandbox can move it (time travel).
+      if (c.now < a.maturity) {
+        throw wrongState(`This lock matures at ${a.maturity.toISOString()}; settle from then.`);
       }
       const execution = c.body.execution ?? "unsigned";
       const calls = settleCalls(chain, q, big(m.onchainId));
@@ -403,8 +422,17 @@ export function registerCancel(r: V1Router, d: LockDeps): void {
       if (a.status !== "active" || !m) {
         throw wrongState(`Only an active lock can be cancelled; this one is ${a.status}.`);
       }
+      // A sandbox rate move (decision X8) moves the market this organisation is marked at.
+      const moveBps = sandboxToolsAllowed(d.env)
+        ? await rateMoveBps(c.db, p.organisationId, c.now)
+        : 0;
+      const engine = d.quoting.engine;
       const price = await priceCancel(
-        { ...d.quoting.engine, quotes: new MemoryQuoteStore() },
+        {
+          ...engine,
+          priceFeeds: shiftedFeeds(engine.priceFeeds, moveBps),
+          quotes: new MemoryQuoteStore(),
+        },
         {
           onchainId: big(m.onchainId),
           pair: q.pair as "USDC/EURC",
@@ -413,7 +441,7 @@ export function registerCancel(r: V1Router, d: LockDeps): void {
           receiveAmount: big(q.receiveAmount),
           usdcNotional: big(q.usdcNotional),
           deposit: big(q.deposit),
-          maturity: q.maturity,
+          maturity: a.maturity,
           status: a.status,
         },
       ).catch(refusal);

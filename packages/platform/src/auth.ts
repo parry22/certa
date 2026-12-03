@@ -4,12 +4,24 @@
  * granted and the actor to put in the audit log.
  */
 import type { Prisma, PrismaClient } from "@certa/db";
-import { keyMode, modeOf, scopesOfRole, type Mode, type Role, type Scope } from "./keys.js";
+import {
+  customerTokenMode,
+  keyMode,
+  modeOf,
+  scopesOfRole,
+  type Mode,
+  type Role,
+  type Scope,
+} from "./keys.js";
 import { randomToken, sha256 } from "./secrets.js";
 
 export type Db = PrismaClient | Prisma.TransactionClient;
 
-export type Actor = { kind: "api_key"; id: string } | { kind: "user"; id: string; email: string };
+export type Actor =
+  | { kind: "api_key"; id: string }
+  | { kind: "user"; id: string; email: string }
+  /** The Lock button widget in a customer's browser (Phase 5, X9). */
+  | { kind: "customer_token"; id: string };
 
 export interface Principal {
   organisationId: string;
@@ -18,6 +30,8 @@ export interface Principal {
   actor: Actor;
   /** A platform admin acting for this organisation (Certa-On-Behalf-Of). Always audited. */
   onBehalfOf: boolean;
+  /** Set for a customer token: everything the caller does is for this customer only. */
+  customerId?: string;
 }
 
 export interface SessionUser {
@@ -86,6 +100,45 @@ export class Auth {
       scopes: new Set(key.scopes as Scope[]),
       actor: { kind: "api_key", id: key.id },
       onBehalfOf: false,
+    };
+  }
+
+  /**
+   * A principal from a customer token (`Authorization: Bearer ct_…`), sent by the Lock button
+   * widget from `origin` (the request's Origin header). Quote, lock and read, for one customer.
+   */
+  async customerToken(secret: string, origin: string | undefined): Promise<Principal> {
+    const mode = customerTokenMode(secret);
+    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a Certa customer token.");
+    if (mode !== this.mode) {
+      throw new AuthError(
+        "UNAUTHORIZED",
+        `This environment takes ct_${this.mode}_ tokens; that is a ct_${mode}_ token.`,
+      );
+    }
+    const t = await this.d.db.customerToken.findUnique({ where: { hash: sha256(secret) } });
+    if (!t || t.mode !== mode) {
+      throw new AuthError("UNAUTHORIZED", "That customer token is not valid.");
+    }
+    if (t.expiresAt <= this.d.now()) {
+      throw new AuthError(
+        "UNAUTHORIZED",
+        "That customer token has expired. Ask your server for a new one.",
+      );
+    }
+    if (origin !== t.origin) {
+      throw new AuthError(
+        "UNAUTHORIZED",
+        `That customer token works only from ${t.origin}, not from this origin.`,
+      );
+    }
+    return {
+      organisationId: t.organisationId,
+      mode,
+      scopes: new Set<Scope>(["read", "quote", "lock"]),
+      actor: { kind: "customer_token", id: t.id },
+      onBehalfOf: false,
+      customerId: t.customerId,
     };
   }
 

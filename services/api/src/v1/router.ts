@@ -53,8 +53,11 @@ export interface Call<B = unknown, P = Record<string, string>, Q = Record<string
 }
 
 export type Access =
-  /** An API key, or a session in one organisation. */
-  | { kind: "principal"; scope: Scope }
+  /**
+   * An API key, or a session in one organisation. `customerToken`: a customer token from the
+   * Lock button widget is accepted too (its principal then carries `customerId`).
+   */
+  | { kind: "principal"; scope: Scope; customerToken?: boolean }
   /** A signed-in user, no organisation needed (account routes). */
   | { kind: "user" }
   /** A signed-in user in one organisation, with a scope (keys, members). */
@@ -187,7 +190,17 @@ export class V1Router {
             "Certa-On-Behalf-Of works with a session, not an API key.",
           );
         }
-        principal = await auth.apiKey(bearer);
+        if (bearer.startsWith("ct_")) {
+          if (!access.customerToken) {
+            throw new AuthError(
+              "FORBIDDEN",
+              "A customer token can only quote, lock and read for its customer. Call this from your server with an API key.",
+            );
+          }
+          principal = await auth.customerToken(bearer, header(req, "origin"));
+        } else {
+          principal = await auth.apiKey(bearer);
+        }
       } else if (sessionToken) {
         user = await auth.session(sessionToken);
         if (access.kind !== "user") {

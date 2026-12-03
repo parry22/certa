@@ -3,7 +3,7 @@
  * mailbox and helpers to sign in, make an organisation and get an API key.
  */
 import { randomUUID } from "node:crypto";
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 import { expect } from "vitest";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { loadConfig, type CertaConfig } from "@certa/config";
@@ -27,6 +27,7 @@ import {
 import { buildApi } from "../app.js";
 import type { QuotingDeps } from "./quotes.js";
 import type { LockChain, TxCall } from "./locks.js";
+import type { SandboxChain } from "./sandbox.js";
 
 const spec = specValidator();
 
@@ -48,6 +49,8 @@ export interface Harness {
   clock: SimClock;
   risk: MemoryRiskReader;
   sent: EmailMessage[];
+  /** How many more sandbox sign-ups the limiter allows. */
+  setSignupsLeft(n: number): void;
   /** Swap the request limiter (to test 429). */
   setLimiter(l: RequestLimiter): void;
   /** Whether FeeRouter treats the partner as active. */
@@ -55,6 +58,12 @@ export interface Harness {
   /** What managed execution sent, by wallet key; set `failSends` to make the chain refuse. */
   sends: Array<{ key: string; calls: TxCall[] }>;
   chain: LockChain & { failSends: boolean };
+  /** The sandbox chain: time travel calls and faucet sends are recorded; set the balances. */
+  sandbox: SandboxChain & {
+    advanced: Array<{ onchainId: bigint; maturity: bigint }>;
+    sentFromFaucet: Array<{ token: string; to: string; amount: bigint }>;
+    balances: { usdc: bigint; eurc: bigint };
+  };
   post(
     path: string,
     body: unknown,
@@ -76,6 +85,7 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
   const adapters = createAdapters(config, { clock, scenario: [] });
   const sent: EmailMessage[] = [];
   let limiter: RequestLimiter = new MemoryRequestLimiter();
+  let signupsLeft = 1_000;
   const risk = new MemoryRiskReader(config);
   const partners = new Set<string>();
   const sends: Array<{ key: string; calls: TxCall[] }> = [];
@@ -94,6 +104,30 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
         (_, i) =>
           `0x${String(sends.length).padStart(2, "0")}${String(i).padStart(62, "0")}` as `0x${string}`,
       );
+    },
+  };
+  const fakeHash = (n: number) => `0x${"fa".repeat(31)}${n.toString(16).padStart(2, "0")}` as Hex;
+  const sandbox: Harness["sandbox"] = {
+    advanced: [],
+    sentFromFaucet: [],
+    balances: { usdc: 1_000_000_000n, eurc: 1_000_000_000n },
+    async time() {
+      return BigInt(Math.floor(clock.now().getTime() / 1000));
+    },
+    async graceFor() {
+      return 48n * 3600n;
+    },
+    async advanceMaturity(onchainId, maturity) {
+      sandbox.advanced.push({ onchainId, maturity });
+      return fakeHash(sandbox.advanced.length);
+    },
+    async faucetBalances() {
+      return { ...sandbox.balances };
+    },
+    async faucetSend(token, to, amount) {
+      sandbox.sentFromFaucet.push({ token, to, amount });
+      sandbox.balances[token === "USDC" ? "usdc" : "eurc"] -= amount;
+      return fakeHash(100 + sandbox.sentFromFaucet.length);
     },
   };
   const quoting: QuotingDeps = {
@@ -127,6 +161,9 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
       quoting: opts.quoting === false ? null : quoting,
       secretBox: new SecretBox(LOCAL_ENCRYPTION_KEY),
       chain,
+      sandbox,
+      corsOrigins: ["https://docs.test"],
+      signups: { take: () => signupsLeft-- > 0 },
     },
   });
 
@@ -172,6 +209,10 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
     partners,
     sends,
     chain,
+    sandbox,
+    setSignupsLeft: (n: number) => {
+      signupsLeft = n;
+    },
     setLimiter: (l) => {
       limiter = l;
     },
