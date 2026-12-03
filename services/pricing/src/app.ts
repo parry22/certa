@@ -5,7 +5,7 @@ import { runHealthChecks, type HealthCheck } from "@certa/runtime";
 import { PAIRS, type Pair } from "@certa/types";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { Refusal, createQuote, hashKey, present, type EngineDeps } from "./engine.js";
+import { Refusal, createQuote, hashKey, present, type EngineDeps } from "@certa/quoting";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

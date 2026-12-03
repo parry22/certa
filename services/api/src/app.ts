@@ -5,6 +5,8 @@ import type { CertaConfig } from "@certa/config";
 import { adapterKinds, type Adapters } from "@certa/adapters";
 import type { ReconciliationReviews, ReviewedRun } from "@certa/hedging";
 import { runHealthChecks, type HealthCheck } from "@certa/runtime";
+import { registerV1, type V1Deps } from "./v1/index.js";
+import { newRequestId } from "./v1/router.js";
 
 export interface ApiDeps {
   config: CertaConfig;
@@ -17,6 +19,8 @@ export interface ApiDeps {
   /** Bearer token for /admin (ADMIN_API_TOKEN). Unset: every /admin call answers 503. */
   adminToken?: string;
   now?: () => Date;
+  /** The public API. Unset: only health and admin are served (unit tests). */
+  v1?: Omit<V1Deps, "env" | "config" | "email" | "kyb" | "screening" | "now">;
 }
 
 const reviewBody = z.object({
@@ -49,7 +53,7 @@ const UNPAUSE_NOTE =
   "Reviewed. The risk event is closed. New locks stay paused until ADMIN unpauses RiskManager on-chain.";
 
 /**
- * Public API (Phase 4 adds /v1 endpoints). Today: health, and the admin endpoints that close
+ * Public API: /v1 (Phase 4), health, and the admin endpoints that close
  * a reconciliation mismatch after a person has reviewed it (until the admin console, Phase 10).
  */
 export function buildApi({
@@ -60,8 +64,28 @@ export function buildApi({
   reviews,
   adminToken,
   now = () => new Date(),
+  v1,
 }: ApiDeps): FastifyInstance {
-  const app = Fastify({ logger });
+  const app = Fastify({
+    logger,
+    genReqId: newRequestId,
+    bodyLimit: 256 * 1024,
+  });
+  // Every response says which request it answers, for support and logs.
+  app.addHook("onRequest", async (req, reply) => {
+    void reply.header("Request-Id", req.id);
+  });
+  if (v1) {
+    registerV1(app, {
+      ...v1,
+      env: config.env,
+      config,
+      email: adapters.email,
+      kyb: adapters.kyb,
+      screening: adapters.walletScreening,
+      now,
+    });
+  }
 
   /** Checks the admin token; answers and returns false when the call may not go on. */
   function admitted(req: FastifyRequest, reply: FastifyReply): boolean {

@@ -12,9 +12,19 @@
     "test": "vitest run --passWithNoTests"
   },
   "devDependencies": {
-    "@certa/tsconfig": "workspace:*"
+    "@certa/tsconfig": "workspace:*",
+    "@certa/pricing-model": "workspace:*",
+    "dotenv": "^18.0.10"
   },
   "dependencies": {
-    "@certa/runtime": "workspace:*"
+    "@certa/adapters": "workspace:*",
+    "@certa/config": "workspace:*",
+    "@certa/db": "workspace:*",
+    "@certa/hedging": "workspace:*",
+    "@certa/platform": "workspace:*",
+    "@certa/quoting": "workspace:*",
+    "@certa/runtime": "workspace:*",
+    "@certa/types": "workspace:*",
+    "viem": "2.58.8"
   }
 }

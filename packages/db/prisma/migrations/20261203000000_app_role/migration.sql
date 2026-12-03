@@ -29,5 +29,11 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ce
 REVOKE UPDATE ON audit_log, quote, pricing_param_version, chain_event, hedge_fill,
   hedge_position, funding_payment, margin_transfer, ledger_entry FROM certa_app;
 
--- Migration history belongs to the owner.
-REVOKE ALL ON _prisma_migrations FROM certa_app;
+-- Migration history belongs to the owner. (Prisma's shadow database has no history table.)
+DO $$
+BEGIN
+  IF to_regclass('public._prisma_migrations') IS NOT NULL THEN
+    REVOKE ALL ON _prisma_migrations FROM certa_app;
+  END IF;
+END
+$$;

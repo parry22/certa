@@ -411,11 +411,13 @@ export class MockVenue implements FxVenue {
   }
 }
 
-/** Approves after `approveAfterMs`; companies whose name contains "REJECT" are rejected. */
+/**
+ * Approves after `approveAfterMs`; companies whose name contains "REJECT" are rejected. The
+ * case id carries everything (customer, start, delay, verdict), so any instance can read a
+ * case another started: the API starts checks and the keeper polls them.
+ */
 export class MockKyb implements KybProvider {
   readonly [MOCK] = true;
-  #cases = new Map<string, { c: KybCase; startedMs: number; reject: boolean }>();
-  #seq = 0;
 
   constructor(
     private readonly clock: Clock,
@@ -427,32 +429,28 @@ export class MockKyb implements KybProvider {
     company: string;
     country: string;
   }): Promise<KybCase> {
-    const caseId = `mock-kyb-${++this.#seq}`;
-    const c: KybCase = {
-      caseId,
-      customerId: input.customerId,
-      status: "kyb_pending",
-      updatedAt: this.clock.now(),
-    };
-    this.#cases.set(caseId, {
-      c,
-      startedMs: this.clock.now().getTime(),
-      reject: input.company.includes("REJECT"),
-    });
-    return { ...c };
+    const now = this.clock.now();
+    const decideAt = now.getTime() + this.approveAfterMs;
+    const verdict = input.company.includes("REJECT") ? "r" : "a";
+    const caseId = `mock-kyb.${decideAt}.${verdict}.${Buffer.from(input.customerId).toString("base64url")}`;
+    return { caseId, customerId: input.customerId, status: "kyb_pending", updatedAt: now };
   }
 
   async getCase(caseId: string): Promise<KybCase> {
-    const entry = this.#cases.get(caseId);
-    if (!entry) throw new Error(`Unknown KYB case ${caseId}`);
+    const m = /^mock-kyb\.(\d+)\.([ar])\.([A-Za-z0-9_-]+)$/.exec(caseId);
+    if (!m) throw new Error(`Unknown KYB case ${caseId}`);
+    const decideAt = Number(m[1]);
+    const customerId = Buffer.from(m[3]!, "base64url").toString();
     const now = this.clock.now();
-    if (
-      entry.c.status === "kyb_pending" &&
-      now.getTime() - entry.startedMs >= this.approveAfterMs
-    ) {
-      entry.c = { ...entry.c, status: entry.reject ? "rejected" : "approved", updatedAt: now };
+    if (now.getTime() < decideAt) {
+      return { caseId, customerId, status: "kyb_pending", updatedAt: now };
     }
-    return { ...entry.c };
+    return {
+      caseId,
+      customerId,
+      status: m[2] === "r" ? "rejected" : "approved",
+      updatedAt: new Date(decideAt),
+    };
   }
 }
 

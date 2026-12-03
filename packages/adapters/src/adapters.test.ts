@@ -341,6 +341,25 @@ describe("mock KYB, screening, email, yield", () => {
     expect((await kyb.getCase(bad.caseId)).status).toBe("rejected");
   });
 
+  it("KYB cases survive a restart: another instance (the keeper) reads the same case", async () => {
+    const clock = new SimClock();
+    const started = await new MockKyb(clock, 60_000).startCheck({
+      customerId: "c1",
+      company: "Acme",
+      country: "DE",
+    });
+    // A different process with a different configured delay: the case keeps its own.
+    const other = new MockKyb(clock, 10 * 60_000);
+    expect(await other.getCase(started.caseId)).toMatchObject({
+      caseId: started.caseId,
+      customerId: "c1",
+      status: "kyb_pending",
+    });
+    clock.advance(60_000);
+    expect((await other.getCase(started.caseId)).status).toBe("approved");
+    await expect(other.getCase("mock-kyb-nonsense")).rejects.toThrow(/Unknown KYB case/);
+  });
+
   it("yield accrues exactly with the clock", async () => {
     const clock = new SimClock();
     const y = new MockYieldSource(clock, 500);

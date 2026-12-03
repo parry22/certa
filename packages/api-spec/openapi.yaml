@@ -1,0 +1,1409 @@
+openapi: 3.1.0
+info:
+  title: Certa API
+  version: 1.0.0
+  summary: Guaranteed-rate FX locks between USDC and EURC on Arc.
+  description: |
+    One versioned REST API for partner platforms and Certa's own apps.
+
+    Conventions:
+    - JSON over HTTPS at `/v1`.
+    - Money is a string of integer minor units (USDC and EURC have 6 decimals). Never a float.
+    - Timestamps are ISO 8601 in UTC.
+    - Lists use cursor pagination: `limit` (1–100, default 20) and `startingAfter` (the last id
+      of the previous page). The response says whether there is more.
+    - Every POST needs an `Idempotency-Key` header. Replaying a key with the same body returns
+      the first response; with a different body it fails with `IDEMPOTENCY_KEY_REUSED`.
+    - Errors have one shape: `code`, `message`, `field` (or null), `docsUrl`, `requestId`.
+
+    Keys are prefixed by mode: `sk_test_` on Arc testnet (local, sandbox, staging) and `sk_live_`
+    on mainnet (production). A key only works in its own environment.
+servers:
+  - url: http://localhost:4000
+    description: Local
+security:
+  - apiKey: []
+  - session: []
+tags:
+  - name: Quotes
+  - name: Locks
+  - name: Customers
+  - name: Rates and limits
+  - name: Webhooks and events
+  - name: Account
+paths:
+  /v1/quotes:
+    post:
+      tags: [Quotes]
+      operationId: createQuote
+      summary: Get a signed quote
+      description: |
+        A firm, signed price for one lock, valid until `expiresAt` (30 seconds). Accept it with
+        `POST /v1/locks`. Needs the `quote` scope.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QuoteRequest" }
+      responses:
+        "201":
+          description: The quote.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quote" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/quotes/{id}:
+    get:
+      tags: [Quotes]
+      operationId: getQuote
+      summary: Read a quote and its expiry
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The quote.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quote" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/locks:
+    post:
+      tags: [Locks]
+      operationId: createLock
+      summary: Accept a quote and create the lock
+      description: |
+        `execution: unsigned` returns the transactions the customer's wallet signs (approve the
+        deposit and fee, then `createLock`); the lock becomes `active` when the chain confirms it.
+        `execution: managed` signs with a Certa-held testnet wallet (sandbox only). Needs the
+        `lock` scope.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LockRequest" }
+      responses:
+        "201":
+          description: The lock, pending until the chain confirms it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockWithTransactions" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [Locks]
+      operationId: listLocks
+      summary: List locks
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/LockStatus" }
+        - name: customerId
+          in: query
+          schema: { $ref: "#/components/schemas/Uuid" }
+        - name: maturityFrom
+          in: query
+          schema: { type: string, format: date-time }
+        - name: maturityTo
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: A page of locks, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Lock" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/locks/{id}:
+    get:
+      tags: [Locks]
+      operationId: getLock
+      summary: Lock details, status, deposit and settlement
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The lock.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Lock" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/locks/{id}/preview:
+    get:
+      tags: [Locks]
+      operationId: previewSettlement
+      summary: What settling would pay, compared with a given market rate
+      description: Read-only. Shows the fixed amounts and what they are worth at `marketRate`.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+        - name: marketRate
+          in: query
+          required: true
+          description: EURC per USDC, as a decimal string (for example "0.9175").
+          schema: { $ref: "#/components/schemas/DecimalString" }
+      responses:
+        "200":
+          description: The preview.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SettlementPreview" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/locks/{id}/cancel:
+    post:
+      tags: [Locks]
+      operationId: cancelLock
+      summary: Quote and execute an early cancellation
+      description: |
+        Prices the cancellation (signed, valid 30 seconds) and returns the customer's transactions
+        (`unsigned`) or executes it (`managed`). The cost is never negative; the deposit pays it
+        first. `previewOnly: true` returns the price without anything to sign.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CancelRequest" }
+      responses:
+        "200":
+          description: The cancellation price and what to sign, or the executed transaction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cancellation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/locks/{id}/settle:
+    post:
+      tags: [Locks]
+      operationId: settleLock
+      summary: Deliver funds and settle
+      description: |
+        Returns the customer's transactions (approve the delivery, then `settle`) or executes
+        them (`managed`). Certa also settles automatically at maturity when the customer has
+        approved and holds the delivery amount.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExecutionRequest" }
+      responses:
+        "200":
+          description: The lock and what to sign, or the executed transaction.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockWithTransactions" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/customers:
+    post:
+      tags: [Customers]
+      operationId: createCustomer
+      summary: Create an end customer under a partner
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomerRequest" }
+      responses:
+        "201":
+          description: The customer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    get:
+      tags: [Customers]
+      operationId: listCustomers
+      summary: List customers
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: A page of customers, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Customer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/customers/{id}:
+    get:
+      tags: [Customers]
+      operationId: getCustomer
+      summary: Read a customer
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The customer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/customers/{id}/kyb:
+    post:
+      tags: [Customers]
+      operationId: startKyb
+      summary: Start or check business verification
+      description: |
+        Starts a check if there is none, otherwise returns the current one. When it passes,
+        the customer's wallets are approved on-chain and `customer.kyb_updated` is sent.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KybRequest" }
+      responses:
+        "200":
+          description: The verification.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Kyb" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/rates:
+    get:
+      tags: [Rates and limits]
+      operationId: getRates
+      summary: Indicative rates per pair and tenor
+      description: No commitment and no signature. For a firm price, create a quote.
+      parameters:
+        - $ref: "#/components/parameters/OnBehalfOf"
+        - name: pair
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Pair" }
+        - name: side
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Side" }
+        - name: usdcNotional
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/Amount" }
+        - name: tenorSeconds
+          in: query
+          required: true
+          description: One or more tenors, comma-separated (at most 10).
+          schema: { type: string, pattern: "^[1-9][0-9]{0,8}(,[1-9][0-9]{0,8}){0,9}$" }
+      responses:
+        "200":
+          description: The rates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Rates" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/limits:
+    get:
+      tags: [Rates and limits]
+      operationId: getLimits
+      summary: Remaining limits for a customer or the partner
+      parameters:
+        - $ref: "#/components/parameters/OnBehalfOf"
+        - name: customerId
+          in: query
+          description: Omit for the partner's own totals.
+          schema: { $ref: "#/components/schemas/Uuid" }
+      responses:
+        "200":
+          description: The limits.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Limits" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/webhooks:
+    post:
+      tags: [Webhooks and events]
+      operationId: createWebhook
+      summary: Register a webhook endpoint
+      description: The signing secret is returned once, here. Needs the `admin` scope.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookRequest" }
+      responses:
+        "201":
+          description: The endpoint and its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookWithSecret" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    get:
+      tags: [Webhooks and events]
+      operationId: listWebhooks
+      summary: List webhook endpoints
+      parameters:
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The endpoints.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Webhook" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/webhooks/{id}:
+    delete:
+      tags: [Webhooks and events]
+      operationId: deleteWebhook
+      summary: Disable a webhook endpoint
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The disabled endpoint.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Webhook" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/webhooks/{id}/rotate-secret:
+    post:
+      tags: [Webhooks and events]
+      operationId: rotateWebhookSecret
+      summary: Rotate the signing secret
+      description: The old secret keeps signing alongside the new one for 24 hours.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The endpoint and its new secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookWithSecret" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/events:
+    get:
+      tags: [Webhooks and events]
+      operationId: listEvents
+      summary: Event log, for replay
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+        - name: type
+          in: query
+          schema: { $ref: "#/components/schemas/EventType" }
+      responses:
+        "200":
+          description: A page of events, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Event" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/events/{id}:
+    get:
+      tags: [Webhooks and events]
+      operationId: getEvent
+      summary: Read one event
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/events/{id}/replay:
+    post:
+      tags: [Webhooks and events]
+      operationId: replayEvent
+      summary: Send an event to the webhook endpoints again
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "202":
+          description: Deliveries queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eventId, deliveries]
+                properties:
+                  eventId: { $ref: "#/components/schemas/Uuid" }
+                  deliveries: { type: integer, minimum: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/magic-link:
+    post:
+      tags: [Account]
+      operationId: requestMagicLink
+      summary: Email a sign-in link (Certa's own apps)
+      description: Always answers 202, whether or not the address has an account.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+      responses:
+        "202":
+          description: If the address is valid, a link is on its way.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sent]
+                properties:
+                  sent: { type: boolean, const: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/session:
+    post:
+      tags: [Account]
+      operationId: createSession
+      summary: Exchange a sign-in link token for a session cookie
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string, minLength: 20, maxLength: 200 }
+      responses:
+        "201":
+          description: Signed in. The session is in the `certa_session` cookie.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [Account]
+      operationId: deleteSession
+      summary: Sign out
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Signed out.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [signedOut]
+                properties:
+                  signedOut: { type: boolean, const: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/me:
+    get:
+      tags: [Account]
+      operationId: getMe
+      summary: The signed-in user and their organisations
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/organisations:
+    post:
+      tags: [Account]
+      operationId: createOrganisation
+      summary: Create an organisation (a partner) with the signed-in user as owner
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "201":
+          description: The organisation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organisation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/api-keys:
+    post:
+      tags: [Account]
+      operationId: createApiKey
+      summary: Create an API key
+      description: The key is returned once, here. Session only, owner or admin.
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Organisation"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, scopes]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                scopes:
+                  type: array
+                  minItems: 1
+                  uniqueItems: true
+                  items: { $ref: "#/components/schemas/Scope" }
+      responses:
+        "201":
+          description: The key and its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKeyWithSecret" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    get:
+      tags: [Account]
+      operationId: listApiKeys
+      summary: List API keys (never their secrets)
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Organisation"
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ApiKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/api-keys/{id}:
+    delete:
+      tags: [Account]
+      operationId: revokeApiKey
+      summary: Revoke an API key
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Organisation"
+      responses:
+        "200":
+          description: The revoked key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: "`Authorization: Bearer sk_test_...`"
+    session:
+      type: apiKey
+      in: cookie
+      name: certa_session
+      description: Certa's own apps, after signing in with a magic link.
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Uuid" }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A unique value per intended operation (for example a UUID), kept 24 hours.
+      schema: { type: string, minLength: 8, maxLength: 255, pattern: "^[\\x21-\\x7E]+$" }
+    OnBehalfOf:
+      name: Certa-On-Behalf-Of
+      in: header
+      required: false
+      description: Platform admins only. The organisation to act for; every such call is audited.
+      schema: { $ref: "#/components/schemas/Uuid" }
+    Organisation:
+      name: Certa-Organisation
+      in: header
+      required: true
+      description: Session calls only. Which of the user's organisations to act in.
+      schema: { $ref: "#/components/schemas/Uuid" }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    StartingAfter:
+      name: startingAfter
+      in: query
+      schema: { $ref: "#/components/schemas/Uuid" }
+  responses:
+    BadRequest:
+      description: The request is not valid.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing or invalid credentials.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: The credentials lack the scope or role for this.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: No such object (or not yours).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: The object is in the wrong state, or the same idempotency key is still running.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unprocessable:
+      description: Valid, but refused (a limit, KYB, or a reused idempotency key).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Too many requests. See `Retry-After`.
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: Prices or the chain cannot be read right now.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+    Address:
+      type: string
+      pattern: "^0x[0-9a-fA-F]{40}$"
+    TxHash:
+      type: string
+      pattern: "^0x[0-9a-fA-F]{64}$"
+    Amount:
+      description: Integer minor units (6 decimals for USDC and EURC).
+      type: string
+      pattern: "^(0|[1-9][0-9]{0,30})$"
+    DecimalString:
+      type: string
+      pattern: "^[0-9]{1,12}(\\.[0-9]{1,18})?$"
+    Timestamp:
+      type: string
+      format: date-time
+    Pair:
+      type: string
+      enum: [USDC/EURC]
+    Side:
+      description: "`sell_base`: the customer delivers USDC and receives EURC. `buy_base`: the reverse."
+      type: string
+      enum: [sell_base, buy_base]
+    Mode:
+      type: string
+      enum: [test, live]
+    Scope:
+      type: string
+      enum: [read, quote, lock, admin]
+    Role:
+      type: string
+      enum: [owner, admin, developer, viewer]
+    Execution:
+      description: "`unsigned`: return the transactions for the customer's wallet. `managed`: Certa signs with the customer's sandbox wallet (sandbox only)."
+      type: string
+      enum: [unsigned, managed]
+    LockStatus:
+      type: string
+      enum: [pending, active, settled, cancelled, defaulted, expired]
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message, field, docsUrl, requestId]
+      properties:
+        code:
+          type: string
+          enum:
+            - INVALID_REQUEST
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - NOT_FOUND
+            - CONFLICT
+            - IDEMPOTENCY_KEY_REUSED
+            - IDEMPOTENCY_KEY_IN_USE
+            - RATE_LIMITED
+            - TENOR_OUT_OF_RANGE
+            - STALE_PRICE
+            - FEEDS_DISAGREE
+            - LIMIT_EXCEEDED
+            - INSUFFICIENT_LIQUIDITY
+            - KYB_REQUIRED
+            - QUOTE_EXPIRED
+            - QUOTE_USED
+            - WRONG_STATE
+            - NOT_AVAILABLE_IN_MODE
+            - PARTNER_NOT_ACTIVE
+            - WALLET_SCREENING_FAILED
+            - TRANSACTION_FAILED
+            - UNAVAILABLE
+            - INTERNAL
+        message: { type: string }
+        field: { type: [string, "null"] }
+        docsUrl: { type: string }
+        requestId: { type: string }
+        detail: { type: object }
+    Page:
+      type: object
+      required: [hasMore, nextCursor]
+      properties:
+        hasMore: { type: boolean }
+        nextCursor:
+          description: Pass as `startingAfter` for the next page; null on the last page.
+          oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }]
+    QuoteRequest:
+      type: object
+      additionalProperties: false
+      required: [pair, side, usdcNotional, customerId]
+      properties:
+        pair: { $ref: "#/components/schemas/Pair" }
+        side: { $ref: "#/components/schemas/Side" }
+        usdcNotional: { $ref: "#/components/schemas/Amount" }
+        tenorSeconds:
+          description: Send this or `maturity`, not both.
+          type: integer
+          minimum: 1
+        maturity:
+          description: Send this or `tenorSeconds`, not both.
+          $ref: "#/components/schemas/Timestamp"
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        wallet:
+          description: Which of the customer's wallets locks. Default the first.
+          $ref: "#/components/schemas/Address"
+        receiver:
+          description: Who receives the payout. Default the wallet.
+          $ref: "#/components/schemas/Address"
+        markupBps:
+          description: The partner's markup for this quote, 0 to 500. Default the partner's own.
+          type: integer
+          minimum: 0
+          maximum: 500
+    Quote:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - mode
+        - pair
+        - side
+        - customerId
+        - wallet
+        - receiver
+        - usdcNotional
+        - deliverAmount
+        - receiveAmount
+        - rate
+        - fee
+        - partnerMarkup
+        - deposit
+        - maturity
+        - expiresAt
+        - createdAt
+        - status
+        - signature
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        pair: { $ref: "#/components/schemas/Pair" }
+        side: { $ref: "#/components/schemas/Side" }
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        wallet: { $ref: "#/components/schemas/Address" }
+        receiver: { $ref: "#/components/schemas/Address" }
+        usdcNotional: { $ref: "#/components/schemas/Amount" }
+        deliverAmount: { $ref: "#/components/schemas/Amount" }
+        receiveAmount: { $ref: "#/components/schemas/Amount" }
+        rate:
+          description: EURC per USDC, the locked rate.
+          $ref: "#/components/schemas/DecimalString"
+        fee: { $ref: "#/components/schemas/Amount" }
+        partnerMarkup: { $ref: "#/components/schemas/Amount" }
+        deposit: { $ref: "#/components/schemas/Amount" }
+        maturity: { $ref: "#/components/schemas/Timestamp" }
+        expiresAt: { $ref: "#/components/schemas/Timestamp" }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        status:
+          type: string
+          enum: [open, used, expired]
+        signature:
+          type: object
+          additionalProperties: false
+          required: [digest, signature, signer]
+          properties:
+            digest: { type: string }
+            signature: { type: string }
+            signer: { $ref: "#/components/schemas/Address" }
+    ExecutionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        execution:
+          $ref: "#/components/schemas/Execution"
+    LockRequest:
+      type: object
+      additionalProperties: false
+      required: [quoteId]
+      properties:
+        quoteId: { $ref: "#/components/schemas/Uuid" }
+        execution: { $ref: "#/components/schemas/Execution" }
+    Transaction:
+      description: One transaction for the customer's wallet to sign and send, in order.
+      type: object
+      additionalProperties: false
+      required: [chainId, to, data, value, description]
+      properties:
+        chainId: { type: integer }
+        to: { $ref: "#/components/schemas/Address" }
+        data: { type: string, pattern: "^0x[0-9a-fA-F]*$" }
+        value: { $ref: "#/components/schemas/Amount" }
+        description: { type: string }
+    Lock:
+      allOf: [{ $ref: "#/components/schemas/LockFields" }]
+      unevaluatedProperties: false
+    LockFields:
+      type: object
+      required:
+        - id
+        - mode
+        - status
+        - quoteId
+        - customerId
+        - pair
+        - side
+        - wallet
+        - receiver
+        - usdcNotional
+        - deliverAmount
+        - receiveAmount
+        - rate
+        - fee
+        - partnerMarkup
+        - deposit
+        - maturity
+        - createdAt
+        - chain
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        status: { $ref: "#/components/schemas/LockStatus" }
+        quoteId: { $ref: "#/components/schemas/Uuid" }
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        pair: { $ref: "#/components/schemas/Pair" }
+        side: { $ref: "#/components/schemas/Side" }
+        wallet: { $ref: "#/components/schemas/Address" }
+        receiver: { $ref: "#/components/schemas/Address" }
+        usdcNotional: { $ref: "#/components/schemas/Amount" }
+        deliverAmount: { $ref: "#/components/schemas/Amount" }
+        receiveAmount: { $ref: "#/components/schemas/Amount" }
+        rate: { $ref: "#/components/schemas/DecimalString" }
+        fee: { $ref: "#/components/schemas/Amount" }
+        partnerMarkup: { $ref: "#/components/schemas/Amount" }
+        deposit: { $ref: "#/components/schemas/Amount" }
+        maturity: { $ref: "#/components/schemas/Timestamp" }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        openedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        closedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        chain:
+          type: object
+          additionalProperties: false
+          required: [chainId, lockId, createTx, closeTx]
+          properties:
+            chainId: { type: integer }
+            lockId:
+              description: LockManager's id, once the chain has the lock.
+              oneOf: [{ type: string, pattern: "^[0-9]+$" }, { type: "null" }]
+            createTx: { oneOf: [{ $ref: "#/components/schemas/TxHash" }, { type: "null" }] }
+            closeTx: { oneOf: [{ $ref: "#/components/schemas/TxHash" }, { type: "null" }] }
+    LockWithTransactions:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/LockFields"
+        - type: object
+          required: [transactions, submitted]
+          properties:
+            transactions:
+              description: For `unsigned`, what the wallet signs, in order. Empty for `managed`.
+              type: array
+              items: { $ref: "#/components/schemas/Transaction" }
+            submitted:
+              description: For `managed`, the transactions Certa sent. Empty for `unsigned`.
+              type: array
+              items: { $ref: "#/components/schemas/TxHash" }
+    CancelRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        execution: { $ref: "#/components/schemas/Execution" }
+        previewOnly: { type: boolean, default: false }
+    Cancellation:
+      type: object
+      additionalProperties: false
+      required: [lockId, cost, refund, expiresAt, transactions, submitted]
+      properties:
+        lockId: { $ref: "#/components/schemas/Uuid" }
+        cost:
+          description: What cancelling costs now. Never negative.
+          $ref: "#/components/schemas/Amount"
+        refund:
+          description: What comes back from the deposit.
+          $ref: "#/components/schemas/Amount"
+        extraDue:
+          description: What the customer pays beyond the deposit, if the cost exceeds it.
+          $ref: "#/components/schemas/Amount"
+        expiresAt: { $ref: "#/components/schemas/Timestamp" }
+        transactions:
+          type: array
+          items: { $ref: "#/components/schemas/Transaction" }
+        submitted:
+          type: array
+          items: { $ref: "#/components/schemas/TxHash" }
+    SettlementPreview:
+      type: object
+      additionalProperties: false
+      required:
+        [lockId, deliverAmount, receiveAmount, lockedRate, marketRate, valueAtMarket, gainVsMarket]
+      properties:
+        lockId: { $ref: "#/components/schemas/Uuid" }
+        deliverAmount: { $ref: "#/components/schemas/Amount" }
+        receiveAmount: { $ref: "#/components/schemas/Amount" }
+        lockedRate: { $ref: "#/components/schemas/DecimalString" }
+        marketRate: { $ref: "#/components/schemas/DecimalString" }
+        valueAtMarket:
+          description: What the delivered amount would buy at `marketRate`, in the received token.
+          $ref: "#/components/schemas/Amount"
+        gainVsMarket:
+          description: receiveAmount − valueAtMarket, in minor units of the received token. Negative means the market is better.
+          type: string
+          pattern: "^-?(0|[1-9][0-9]{0,30})$"
+    CustomerRequest:
+      type: object
+      additionalProperties: false
+      required: [name, country, wallets]
+      properties:
+        externalId:
+          description: Your own reference, unique within your organisation.
+          type: string
+          maxLength: 200
+        name: { type: string, minLength: 1, maxLength: 200 }
+        country:
+          description: ISO 3166-1 alpha-2.
+          type: string
+          pattern: "^[A-Z]{2}$"
+        wallets:
+          type: array
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/Address" }
+        managedWallet:
+          description: "Sandbox only. Certa creates a testnet wallet for the customer, for `execution: managed`."
+          type: boolean
+          default: false
+    Customer:
+      type: object
+      additionalProperties: false
+      required: [id, mode, externalId, name, country, wallets, kybStatus, createdAt]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        externalId: { type: [string, "null"] }
+        name: { type: string }
+        country: { type: string }
+        wallets:
+          type: array
+          items: { $ref: "#/components/schemas/Address" }
+        managedWallet: { oneOf: [{ $ref: "#/components/schemas/Address" }, { type: "null" }] }
+        kybStatus: { $ref: "#/components/schemas/KybStatus" }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+    KybStatus:
+      type: string
+      enum: [not_started, pending, approved, rejected]
+    KybRequest:
+      type: object
+      additionalProperties: false
+      required: [company, country]
+      properties:
+        company: { type: string, minLength: 1, maxLength: 200 }
+        country: { type: string, pattern: "^[A-Z]{2}$" }
+    Kyb:
+      type: object
+      additionalProperties: false
+      required: [customerId, status, updatedAt]
+      properties:
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        status: { $ref: "#/components/schemas/KybStatus" }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+    Rates:
+      type: object
+      additionalProperties: false
+      required: [pair, side, usdcNotional, spot, asOf, rates]
+      properties:
+        pair: { $ref: "#/components/schemas/Pair" }
+        side: { $ref: "#/components/schemas/Side" }
+        usdcNotional: { $ref: "#/components/schemas/Amount" }
+        spot: { $ref: "#/components/schemas/DecimalString" }
+        asOf: { $ref: "#/components/schemas/Timestamp" }
+        rates:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [tenorSeconds, rate, receiveAmount, fee, deposit]
+            properties:
+              tenorSeconds: { type: integer }
+              rate: { $ref: "#/components/schemas/DecimalString" }
+              receiveAmount: { $ref: "#/components/schemas/Amount" }
+              fee: { $ref: "#/components/schemas/Amount" }
+              deposit: { $ref: "#/components/schemas/Amount" }
+    Limits:
+      type: object
+      additionalProperties: false
+      required: [scope, perLock, remaining]
+      properties:
+        scope:
+          type: string
+          enum: [customer, partner]
+        customerId: { oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }] }
+        perLock:
+          description: The largest single lock, USDC minor units.
+          $ref: "#/components/schemas/Amount"
+        remaining:
+          description: What can still be locked, USDC minor units, by the tightest limit.
+          $ref: "#/components/schemas/Amount"
+        open:
+          description: USDC notional of active locks.
+          $ref: "#/components/schemas/Amount"
+    EventType:
+      type: string
+      enum:
+        - quote.expired
+        - lock.created
+        - lock.maturing
+        - lock.settled
+        - lock.cancelled
+        - lock.defaulted
+        - deposit.low
+        - customer.kyb_updated
+    Event:
+      type: object
+      additionalProperties: false
+      required: [id, type, mode, createdAt, data]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        type: { $ref: "#/components/schemas/EventType" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        data:
+          description: The object the event is about (a Quote, Lock or Customer) as it was then.
+          type: object
+    WebhookRequest:
+      type: object
+      additionalProperties: false
+      required: [url, events]
+      properties:
+        url:
+          description: HTTPS (HTTP only on local). Private and loopback addresses are refused.
+          type: string
+          format: uri
+          maxLength: 2048
+        events:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/EventType" }
+        description: { type: string, maxLength: 200 }
+    Webhook:
+      allOf: [{ $ref: "#/components/schemas/WebhookFields" }]
+      unevaluatedProperties: false
+    WebhookFields:
+      type: object
+      required: [id, mode, url, events, enabled, createdAt]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        url: { type: string }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/EventType" }
+        description: { type: [string, "null"] }
+        enabled: { type: boolean }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+    WebhookWithSecret:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/WebhookFields"
+        - type: object
+          properties:
+            secret:
+              description: The signing secret. Only in the first response; an idempotent replay leaves it out, as replays are not stored with secrets.
+              type: string
+              pattern: "^whsec_[A-Za-z0-9]{32,}$"
+    Organisation:
+      type: object
+      additionalProperties: false
+      required: [id, name, mode, role, createdAt]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string }
+        mode: { $ref: "#/components/schemas/Mode" }
+        role: { $ref: "#/components/schemas/Role" }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+    Me:
+      type: object
+      additionalProperties: false
+      required: [id, email, platformAdmin, organisations]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        email: { type: string }
+        platformAdmin: { type: boolean }
+        organisations:
+          type: array
+          items: { $ref: "#/components/schemas/Organisation" }
+    ApiKey:
+      allOf: [{ $ref: "#/components/schemas/ApiKeyFields" }]
+      unevaluatedProperties: false
+    ApiKeyWithSecret:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/ApiKeyFields"
+        - type: object
+          properties:
+            secret:
+              description: The key. Only in the first response; an idempotent replay leaves it out, as it is never stored.
+              type: string
+              pattern: "^sk_(test|live)_[A-Za-z0-9]{32,}$"
+    ApiKeyFields:
+      type: object
+      required: [id, name, prefix, mode, scopes, createdAt, lastUsedAt, revokedAt]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        name: { type: string }
+        prefix:
+          description: The first characters of the key, to recognise it.
+          type: string
+        mode: { $ref: "#/components/schemas/Mode" }
+        scopes:
+          type: array
+          items: { $ref: "#/components/schemas/Scope" }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        lastUsedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        revokedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }

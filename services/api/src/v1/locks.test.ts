@@ -1,0 +1,276 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { config as dotenv } from "dotenv";
+import { decodeFunctionData, type Hex } from "viem";
+import { LOCK_ABI, settlementPreview } from "./locks.js";
+import { activateLock, conforms, harness, type Harness } from "./testing.js";
+
+dotenv({ path: "../../.env", quiet: true });
+const url = process.env.DATABASE_URL;
+
+const WALLET = "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E";
+
+describe("settlement preview", () => {
+  const q = (side: string) =>
+    ({
+      side,
+      deliverAmount: { toFixed: () => "1000000000" }, // 1,000
+      receiveAmount: { toFixed: () => "918000000" }, // 918
+      rate: { toFixed: () => "918000000000000000" },
+    }) as never;
+  it("values the delivery at the market rate, rounded down, and the gain against it", () => {
+    expect(settlementPreview("l", q("sell_base"), 917_500_000_000_000_000n)).toMatchObject({
+      valueAtMarket: "917500000",
+      gainVsMarket: "500000",
+      lockedRate: "0.918",
+      marketRate: "0.9175",
+    });
+    // buy_base: delivers EURC, receives USDC; value = deliver / rate.
+    expect(settlementPreview("l", q("buy_base"), 3n * 10n ** 18n).valueAtMarket).toBe("333333333");
+    expect(settlementPreview("l", q("sell_base"), 10n ** 18n).gainVsMarket).toBe("-82000000");
+  });
+});
+
+describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
+  let h: Harness;
+  let p: Awaited<ReturnType<Harness["partner"]>>;
+  let customerId: string;
+  let managed: { id: string; wallet: string };
+
+  beforeAll(async () => {
+    h = harness();
+    p = await h.partner();
+    const mk = async (managedWallet: boolean) =>
+      (
+        await h.post(
+          "/v1/customers",
+          { name: "Acme", country: "DE", wallets: [WALLET], managedWallet },
+          p.auth,
+        )
+      ).json();
+    const c = await mk(false);
+    const m = await mk(true);
+    await h.db.customer.updateMany({
+      where: { id: { in: [c.id, m.id] } },
+      data: { kybStatus: "approved" },
+    });
+    customerId = c.id;
+    managed = { id: m.id, wallet: m.managedWallet };
+  });
+  afterAll(() => h.close());
+
+  const quote = async (extra: object = {}) => {
+    const r = await h.post(
+      "/v1/quotes",
+      {
+        pair: "USDC/EURC",
+        side: "sell_base",
+        usdcNotional: "1000000000",
+        tenorSeconds: 7 * 86400,
+        customerId,
+        ...extra,
+      },
+      p.auth,
+    );
+    expect(r.statusCode).toBe(201);
+    return r.json();
+  };
+
+  const activate = (apiLockId: string) => activateLock(h, apiLockId);
+
+  it("accepts a quote once: unsigned transactions, replay-safe, never a second lock", async () => {
+    const q = await quote();
+    const key = randomUUID();
+    const res = await h.post("/v1/locks", { quoteId: q.id }, { ...p.auth, "idempotency-key": key });
+    expect(res.statusCode).toBe(201);
+    const l = conforms("createLock", res);
+    expect(l).toMatchObject({
+      status: "pending",
+      quoteId: q.id,
+      customerId,
+      wallet: WALLET,
+      deposit: q.deposit,
+      submitted: [],
+      chain: { chainId: h.config.chain.id, lockId: null, createTx: null, closeTx: null },
+    });
+    const [approve, create] = l.transactions;
+    const ap = decodeFunctionData({ abi: LOCK_ABI, data: approve.data as Hex });
+    expect(ap.functionName).toBe("approve");
+    expect(ap.args).toEqual([
+      h.chain.lockManager,
+      BigInt(q.deposit) + BigInt(q.fee) + BigInt(q.partnerMarkup),
+    ]);
+    expect(approve.to).toBe(h.chain.usdc);
+    const cr = decodeFunctionData({ abi: LOCK_ABI, data: create.data as Hex });
+    expect(cr.functionName).toBe("createLock");
+    const [terms, sig] = cr.args as unknown as [Record<string, unknown>, Hex];
+    expect(sig).toBe(q.signature.signature);
+    expect(terms).toMatchObject({
+      customer: WALLET,
+      deliverAmount: BigInt(q.deliverAmount),
+      receiveAmount: BigInt(q.receiveAmount),
+      deposit: BigInt(q.deposit),
+      maturity: BigInt(Date.parse(q.maturity) / 1000),
+      expiry: BigInt(Date.parse(q.expiresAt) / 1000),
+    });
+
+    const replay = await h.post(
+      "/v1/locks",
+      { quoteId: q.id },
+      { ...p.auth, "idempotency-key": key },
+    );
+    expect(replay.headers["idempotent-replayed"]).toBe("true");
+    expect(replay.json().id).toBe(l.id);
+    const again = await h.post("/v1/locks", { quoteId: q.id }, p.auth);
+    expect(again.statusCode).toBe(409);
+    expect(conforms("createLock", again).code).toBe("QUOTE_USED");
+    expect(await h.db.apiLock.count({ where: { quoteId: q.id } })).toBe(1);
+    expect((await h.get(`/v1/quotes/${q.id}`, p.auth)).json().status).toBe("used");
+  });
+
+  it("creates one lock when many requests race for the same quote", async () => {
+    const q = await quote();
+    const sameKey = randomUUID();
+    const results = await Promise.all([
+      ...Array.from({ length: 6 }, () =>
+        h.post("/v1/locks", { quoteId: q.id }, { ...p.auth, "idempotency-key": sameKey }),
+      ),
+      ...Array.from({ length: 6 }, () => h.post("/v1/locks", { quoteId: q.id }, p.auth)),
+    ]);
+    for (const r of results) conforms("createLock", r);
+    const ids = new Set(results.filter((r) => r.statusCode === 201).map((r) => r.json().id));
+    expect(ids.size).toBe(1);
+    expect(results.every((r) => [201, 409].includes(r.statusCode))).toBe(true);
+    expect(await h.db.apiLock.count({ where: { quoteId: q.id } })).toBe(1);
+  });
+
+  it("refuses an expired quote", async () => {
+    const q = await quote();
+    h.clock.advance(31_000);
+    const res = await h.post("/v1/locks", { quoteId: q.id }, p.auth);
+    expect(res.statusCode).toBe(422);
+    expect(conforms("createLock", res).code).toBe("QUOTE_EXPIRED");
+  });
+
+  it("executes with the customer's Certa-held wallet, and records nothing if the chain refuses", async () => {
+    const q = await quote({ customerId: managed.id, wallet: managed.wallet });
+    h.chain.failSends = true;
+    const failed = await h.post("/v1/locks", { quoteId: q.id, execution: "managed" }, p.auth);
+    h.chain.failSends = false;
+    expect(failed.statusCode).toBe(422);
+    expect(conforms("createLock", failed).code).toBe("TRANSACTION_FAILED");
+    expect(await h.db.apiLock.count({ where: { quoteId: q.id } })).toBe(0);
+
+    const before = h.sends.length;
+    const res = await h.post("/v1/locks", { quoteId: q.id, execution: "managed" }, p.auth);
+    expect(res.statusCode).toBe(201);
+    const l = conforms("createLock", res);
+    expect(l.transactions).toEqual([]);
+    expect(l.submitted).toHaveLength(2);
+    expect(h.sends.length).toBe(before + 1);
+    const row = await h.db.apiLock.findUniqueOrThrow({ where: { id: l.id } });
+    expect(row.submittedTxs).toEqual(l.submitted);
+
+    // Managed execution needs the quote to be for the managed wallet.
+    const plain = await quote();
+    const wrong = await h.post("/v1/locks", { quoteId: plain.id, execution: "managed" }, p.auth);
+    expect(wrong.statusCode).toBe(422);
+    expect(conforms("createLock", wrong).field).toBe("execution");
+  });
+
+  it("lists with filters and reads one lock", async () => {
+    const q = await quote();
+    const l = (await h.post("/v1/locks", { quoteId: q.id }, p.auth)).json();
+    const got = await h.get(`/v1/locks/${l.id}`, p.auth);
+    expect(conforms("getLock", got).id).toBe(l.id);
+    const list = conforms(
+      "listLocks",
+      await h.get(`/v1/locks?status=pending&customerId=${customerId}&limit=100`, p.auth),
+    );
+    expect(list.data.map((x: { id: string }) => x.id)).toContain(l.id);
+    const none = conforms(
+      "listLocks",
+      await h.get(`/v1/locks?maturityTo=2000-01-01T00:00:00Z`, p.auth),
+    );
+    expect(none.data).toEqual([]);
+    const other = await h.partner();
+    expect((await h.get(`/v1/locks/${l.id}`, other.auth)).statusCode).toBe(404);
+    const preview = await h.get(`/v1/locks/${l.id}/preview?marketRate=0.9`, p.auth);
+    expect(conforms("previewSettlement", preview).lockId).toBe(l.id);
+  });
+
+  it("settles only an active, matured lock, with the delivery approval first", async () => {
+    const q = await quote();
+    const l = (await h.post("/v1/locks", { quoteId: q.id }, p.auth)).json();
+    const pending = await h.post(`/v1/locks/${l.id}/settle`, {}, p.auth);
+    expect(pending.statusCode).toBe(409);
+    expect(conforms("settleLock", pending).code).toBe("WRONG_STATE");
+
+    const { onchainId } = await activate(l.id);
+    const early = await h.post(`/v1/locks/${l.id}/settle`, {}, p.auth);
+    expect(early.statusCode).toBe(409);
+
+    h.clock.advance(Date.parse(q.maturity) + 1_000 - h.clock.now().getTime());
+    const res = await h.post(`/v1/locks/${l.id}/settle`, {}, p.auth);
+    expect(res.statusCode).toBe(200);
+    const s = conforms("settleLock", res);
+    expect(s.status).toBe("active");
+    expect(s.chain.lockId).toBe(onchainId.toString());
+    const [approve, settle] = s.transactions;
+    expect(approve.to).toBe(h.chain.usdc); // sell_base delivers USDC
+    expect(decodeFunctionData({ abi: LOCK_ABI, data: approve.data }).args).toEqual([
+      h.chain.settlement,
+      BigInt(q.deliverAmount),
+    ]);
+    expect(settle.to).toBe(h.chain.settlement);
+    expect(decodeFunctionData({ abi: LOCK_ABI, data: settle.data }).args).toEqual([onchainId]);
+  });
+
+  it("reports limits for a customer and for the partner", async () => {
+    const q = await quote();
+    const l = (await h.post("/v1/locks", { quoteId: q.id }, p.auth)).json();
+    const before = conforms(
+      "getLimits",
+      await h.get(`/v1/limits?customerId=${customerId}`, p.auth),
+    );
+    await activate(l.id);
+    const after = conforms("getLimits", await h.get(`/v1/limits?customerId=${customerId}`, p.auth));
+    expect(BigInt(after.open) - BigInt(before.open)).toBe(BigInt(q.usdcNotional));
+    expect(after).toMatchObject({ scope: "customer", customerId, perLock: "50000000000" });
+    expect(BigInt(after.remaining)).toBeLessThanOrEqual(BigInt(after.perLock));
+    const partner = conforms("getLimits", await h.get("/v1/limits", p.auth));
+    expect(partner).toMatchObject({ scope: "partner", customerId: null });
+    expect(BigInt(partner.open)).toBeGreaterThanOrEqual(BigInt(q.usdcNotional));
+    const missing = await h.get(`/v1/limits?customerId=${randomUUID()}`, p.auth);
+    expect(missing.statusCode).toBe(404);
+  });
+
+  it("prices a cancellation, signed for 30 seconds, never negative", async () => {
+    const q = await quote();
+    const l = (await h.post("/v1/locks", { quoteId: q.id }, p.auth)).json();
+    const notYet = await h.post(`/v1/locks/${l.id}/cancel`, { previewOnly: true }, p.auth);
+    expect(notYet.statusCode).toBe(409);
+    conforms("cancelLock", notYet);
+
+    const { onchainId } = await activate(l.id);
+    const preview = conforms(
+      "cancelLock",
+      await h.post(`/v1/locks/${l.id}/cancel`, { previewOnly: true }, p.auth),
+    );
+    expect(preview.transactions).toEqual([]);
+    expect(BigInt(preview.cost)).toBeGreaterThanOrEqual(0n);
+    expect(BigInt(preview.refund) + BigInt(preview.cost) - BigInt(preview.extraDue)).toBe(
+      BigInt(q.deposit),
+    );
+    expect(Date.parse(preview.expiresAt) - h.clock.now().getTime()).toBeLessThanOrEqual(30_000);
+
+    const res = conforms("cancelLock", await h.post(`/v1/locks/${l.id}/cancel`, {}, p.auth));
+    const call = res.transactions.at(-1);
+    expect(call.to).toBe(h.chain.lockManager);
+    const decoded = decodeFunctionData({ abi: LOCK_ABI, data: call.data });
+    expect(decoded.functionName).toBe("cancelLock");
+    const [id, terms] = decoded.args as unknown as [bigint, { cost: bigint }];
+    expect(id).toBe(onchainId);
+    expect(terms.cost).toBe(BigInt(res.cost));
+  });
+});

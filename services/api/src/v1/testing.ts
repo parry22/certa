@@ -1,0 +1,219 @@
+/**
+ * Test harness for /v1: the API on the local Postgres with a mock quote engine, a captured
+ * mailbox and helpers to sign in, make an organisation and get an API key.
+ */
+import { randomUUID } from "node:crypto";
+import type { Address } from "viem";
+import { expect } from "vitest";
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { loadConfig, type CertaConfig } from "@certa/config";
+import { MockVenue, SimClock, createAdapters, type EmailMessage } from "@certa/adapters";
+import { parseMoney } from "@certa/money";
+import { createDb, type PrismaClient } from "@certa/db";
+import { specValidator } from "@certa/api-spec";
+import {
+  LOCAL_ENCRYPTION_KEY,
+  MemoryRequestLimiter,
+  SecretBox,
+  type RequestLimiter,
+} from "@certa/platform";
+import {
+  MemoryParamsStore,
+  MemoryRateLimiter,
+  MemoryRiskReader,
+  createSigner,
+  defaultParams,
+} from "@certa/quoting";
+import { buildApi } from "../app.js";
+import type { QuotingDeps } from "./quotes.js";
+import type { LockChain, TxCall } from "./locks.js";
+
+const spec = specValidator();
+
+/** Check a response against the spec, as the contract tests do; returns the parsed body. */
+export function conforms(opId: string, res: LightMyRequestResponse) {
+  const body = res.body === "" ? undefined : res.json();
+  expect(spec.response(opId, res.statusCode, body), `${opId} ${res.statusCode}`).toEqual([]);
+  return body;
+}
+
+export const LOCK_MANAGER = "0xC02E072328C2469Dee00E07AF5585E76322bd2b4" as Address;
+/** Anvil's public test key 0; never holds value. */
+const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+
+export interface Harness {
+  app: FastifyInstance;
+  db: PrismaClient;
+  config: CertaConfig;
+  clock: SimClock;
+  risk: MemoryRiskReader;
+  sent: EmailMessage[];
+  /** Swap the request limiter (to test 429). */
+  setLimiter(l: RequestLimiter): void;
+  /** Whether FeeRouter treats the partner as active. */
+  partners: Set<string>;
+  /** What managed execution sent, by wallet key; set `failSends` to make the chain refuse. */
+  sends: Array<{ key: string; calls: TxCall[] }>;
+  chain: LockChain & { failSends: boolean };
+  post(
+    path: string,
+    body: unknown,
+    headers?: Record<string, string>,
+  ): Promise<LightMyRequestResponse>;
+  get(path: string, headers?: Record<string, string>): Promise<LightMyRequestResponse>;
+  signIn(email?: string): Promise<string>;
+  /** A fresh organisation with an API key holding every scope. */
+  partner(): Promise<{ cookie: string; orgId: string; key: string; auth: Record<string, string> }>;
+  close(): Promise<void>;
+}
+
+export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = {}): Harness {
+  const url = process.env.DATABASE_URL!;
+  const config = loadConfig({ ...process.env, CERTA_ENV: "local" }, { localDeploymentsFile: null });
+  const db = createDb(url);
+  // The mock feeds are scripted around the SimClock; quotes are priced at its time.
+  const clock = new SimClock(new Date());
+  const adapters = createAdapters(config, { clock, scenario: [] });
+  const sent: EmailMessage[] = [];
+  let limiter: RequestLimiter = new MemoryRequestLimiter();
+  const risk = new MemoryRiskReader(config);
+  const partners = new Set<string>();
+  const sends: Array<{ key: string; calls: TxCall[] }> = [];
+  const chain: LockChain & { failSends: boolean } = {
+    chainId: config.chain.id,
+    lockManager: LOCK_MANAGER,
+    settlement: "0x00000000000000000000000000000000005e771E",
+    usdc: config.tokens.USDC.address as Address,
+    eurc: config.tokens.EURC.address as Address,
+    failSends: false,
+    async send(key, calls) {
+      if (chain.failSends)
+        throw Object.assign(new Error("x"), { shortMessage: "execution reverted" });
+      sends.push({ key, calls });
+      return calls.map(
+        (_, i) =>
+          `0x${String(sends.length).padStart(2, "0")}${String(i).padStart(62, "0")}` as `0x${string}`,
+      );
+    },
+  };
+  const quoting: QuotingDeps = {
+    engine: {
+      config,
+      clock,
+      priceFeeds: adapters.priceFeeds,
+      venue: new MockVenue(adapters.scenario, adapters.priceFeeds[0]!, {
+        depth: parseMoney("2000000", "USDC"),
+      }),
+      risk,
+      signer: createSigner(KEY, config.chain.id, LOCK_MANAGER),
+      limiter: new MemoryRateLimiter(opts.quotesPerMinute ?? 10_000),
+      params: new MemoryParamsStore(defaultParams(config)),
+    },
+    partnerActive: async (id) => partners.has(id),
+  };
+  const app = buildApi({
+    config,
+    adapters: {
+      ...adapters,
+      email: { send: async (m) => (sent.push(m), { id: String(sent.length) }) },
+    },
+    checks: {},
+    now: () => clock.now(),
+    v1: {
+      db,
+      limiter: { take: (k, n) => limiter.take(k, n) },
+      docsBase: "https://docs.test",
+      appUrl: "http://app.test",
+      quoting: opts.quoting === false ? null : quoting,
+      secretBox: new SecretBox(LOCAL_ENCRYPTION_KEY),
+      chain,
+    },
+  });
+
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    app.inject({
+      method: "POST",
+      url: path,
+      payload: body as object,
+      headers: { "idempotency-key": randomUUID(), ...headers },
+    });
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    app.inject({ method: "GET", url: path, headers });
+
+  async function signIn(email = `dev+${randomUUID()}@example.com`): Promise<string> {
+    const res = await post("/v1/auth/magic-link", { email });
+    expect(res.statusCode).toBe(202);
+    const token = /token=([A-Za-z0-9]+)/.exec(sent.at(-1)!.text)![1]!;
+    const s = await post("/v1/auth/session", { token });
+    expect(s.statusCode).toBe(201);
+    return String(s.headers["set-cookie"]).split(";")[0]!;
+  }
+
+  async function partner() {
+    const cookie = await signIn();
+    const org = await post("/v1/organisations", { name: "Test partner" }, { cookie });
+    const orgId = org.json().id as string;
+    const k = await post(
+      "/v1/api-keys",
+      { name: "server", scopes: ["read", "quote", "lock", "admin"] },
+      { cookie, "certa-organisation": orgId },
+    );
+    const key = k.json().secret as string;
+    return { cookie, orgId, key, auth: { authorization: `Bearer ${key}` } };
+  }
+
+  return {
+    app,
+    db,
+    config,
+    clock,
+    risk,
+    sent,
+    partners,
+    sends,
+    chain,
+    setLimiter: (l) => {
+      limiter = l;
+    },
+    post,
+    get,
+    signIn,
+    partner,
+    async close() {
+      await app.close();
+      await db.$disconnect();
+    },
+  };
+}
+
+/** What the indexer does when LockCreated arrives: mirror row, link, active. */
+export async function activateLock(h: Harness, apiLockId: string) {
+  const a = await h.db.apiLock.findUniqueOrThrow({ where: { id: apiLockId } });
+  const q = await h.db.quote.findUniqueOrThrow({ where: { id: a.quoteId } });
+  const onchainId = String(Math.floor(Math.random() * 1e12));
+  const m = await h.db.lock.create({
+    data: {
+      chainId: h.config.chain.id,
+      onchainId,
+      customer: q.customer,
+      receiver: q.receiver,
+      pair: q.pair,
+      side: q.side,
+      status: "active",
+      usdcNotional: q.usdcNotional,
+      deliverAmount: q.deliverAmount,
+      receiveAmount: q.receiveAmount,
+      rate: q.rate,
+      deposit: q.deposit,
+      reserve: "1",
+      fee: q.fee,
+      partnerMarkup: q.partnerMarkup,
+      partnerId: q.partnerId,
+      openedAt: h.clock.now(),
+      maturity: q.maturity,
+      createTx: `0x${"cd".repeat(32)}`,
+    },
+  });
+  await h.db.apiLock.update({ where: { id: a.id }, data: { status: "active", lockId: m.id } });
+  return { onchainId: BigInt(onchainId), q };
+}

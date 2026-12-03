@@ -1,0 +1,325 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterAll, describe, expect, it } from "vitest";
+import { config } from "dotenv";
+import { createDb, type PrismaClient } from "@certa/db";
+import {
+  Auth,
+  AuthError,
+  Idempotency,
+  MemoryRequestLimiter,
+  SecretBox,
+  backoffMs,
+  canonicalJson,
+  checkUrlShape,
+  emit,
+  isPublicAddress,
+  keyMode,
+  modeOf,
+  newApiKey,
+  randomToken,
+  requestHash,
+  requireScope,
+  secretBoxFor,
+  send,
+  sign,
+  verify,
+  type Db,
+} from "./index.js";
+
+config({ path: "../../.env", quiet: true });
+const url = process.env.DATABASE_URL;
+const T0 = new Date("2026-12-03T10:00:00.000Z");
+
+describe("secrets", () => {
+  it("seals and opens, and refuses a tampered or foreign secret", () => {
+    const box = new SecretBox("ab".repeat(32));
+    const sealed = box.seal("0xdeadbeef");
+    expect(sealed).not.toContain("deadbeef");
+    expect(box.open(sealed)).toBe("0xdeadbeef");
+    const bad = sealed.slice(0, -2) + (sealed.endsWith("A") ? "BB" : "AA");
+    expect(() => box.open(bad)).toThrow();
+    expect(() => new SecretBox("cd".repeat(32)).open(sealed)).toThrow();
+  });
+
+  it("needs CERTA_ENCRYPTION_KEY outside local", () => {
+    expect(() => secretBoxFor("sandbox", "")).toThrow(/CERTA_ENCRYPTION_KEY/);
+    expect(secretBoxFor("local", "")).toBeInstanceOf(SecretBox);
+  });
+
+  it("makes base62 tokens of the asked length", () => {
+    const t = randomToken(40);
+    expect(t).toMatch(/^[0-9A-Za-z]{40}$/);
+    expect(randomToken(40)).not.toBe(t);
+  });
+});
+
+describe("API keys", () => {
+  it("issues test keys everywhere but production", () => {
+    expect(["local", "sandbox", "staging"].map(modeOf)).toEqual(["test", "test", "test"]);
+    expect(modeOf("production")).toBe("live");
+    const k = newApiKey("test");
+    expect(k.secret).toMatch(/^sk_test_[A-Za-z0-9]{40}$/);
+    expect(k.prefix).toBe(k.secret.slice(0, 12));
+    expect(k.hash).not.toContain(k.secret.slice(8));
+    expect(keyMode(k.secret)).toBe("test");
+    expect(keyMode("sk_live_short")).toBeNull();
+  });
+});
+
+describe("webhook signatures", () => {
+  it("verifies within 5 minutes, with either secret during a rotation", () => {
+    const body = '{"type":"lock.created"}';
+    const header = sign(["whsec_old", "whsec_new"], body, T0);
+    expect(verify("whsec_new", body, header, T0)).toBe(true);
+    expect(verify("whsec_old", body, header, new Date(T0.getTime() + 299_000))).toBe(true);
+    expect(verify("whsec_new", body, header, new Date(T0.getTime() + 301_000))).toBe(false);
+    expect(verify("whsec_other", body, header, T0)).toBe(false);
+    expect(verify("whsec_new", body + " ", header, T0)).toBe(false);
+  });
+
+  it("backs off from 1 minute to 12 hours", () => {
+    expect([1, 2, 3, 4, 5, 6, 9].map(backoffMs)).toEqual([
+      60_000, 300_000, 1_800_000, 7_200_000, 21_600_000, 43_200_000, 43_200_000,
+    ]);
+  });
+
+  it("refuses private, loopback and link-local receivers outside local", () => {
+    for (const ip of [
+      "10.1.2.3",
+      "127.0.0.1",
+      "169.254.169.254",
+      "192.168.1.1",
+      "::1",
+      "fd00::1",
+    ]) {
+      expect(isPublicAddress(ip), ip).toBe(false);
+    }
+    expect(isPublicAddress("8.8.8.8")).toBe(true);
+    expect(isPublicAddress("2001:4860:4860::8888")).toBe(true);
+    const strict = { allowLocal: false };
+    expect(() => checkUrlShape("http://example.com/hook", strict)).toThrow(/https/);
+    expect(() => checkUrlShape("https://169.254.169.254/latest", strict)).toThrow(/public/);
+    expect(() => checkUrlShape("https://u:p@example.com", strict)).toThrow(/credentials/);
+    expect(checkUrlShape("https://example.com/hook", strict).host).toBe("example.com");
+  });
+
+  it("will not send to a name that resolves to a private address", async () => {
+    const r = await send(
+      "https://hooks.example.com/x",
+      "{}",
+      "t=1",
+      { allowLocal: false },
+      async () => ["10.0.0.5"],
+    );
+    expect(r).toEqual({
+      ok: false,
+      status: null,
+      error: "hooks.example.com resolves to a private address.",
+    });
+  });
+
+  it("delivers to a local receiver with the signature header, and reports failures", async () => {
+    const got: Array<{ sig: string | undefined; body: string }> = [];
+    let status = 500;
+    const server = createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        got.push({ sig: req.headers["certa-signature"] as string | undefined, body });
+        res.statusCode = status;
+        res.end();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as AddressInfo).port;
+    const target = `http://127.0.0.1:${port}/hook`;
+    const local = { allowLocal: true };
+    expect(await send(target, '{"a":1}', "t=1,v1=x", local)).toEqual({
+      ok: false,
+      status: 500,
+      error: null,
+    });
+    status = 204;
+    expect((await send(target, '{"a":1}', "t=1,v1=x", local)).ok).toBe(true);
+    expect(got[1]).toEqual({ sig: "t=1,v1=x", body: '{"a":1}' });
+    server.close();
+  });
+});
+
+describe("idempotency request hashing", () => {
+  it("ignores key order and undefined fields, not values", () => {
+    expect(canonicalJson({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: undefined } })).toBe(
+      '{"a":{"d":[1,{"x":1,"y":2}]},"b":1}',
+    );
+    expect(requestHash("post", "/v1/locks", { a: 1, b: 2 })).toBe(
+      requestHash("POST", "/v1/locks", { b: 2, a: 1 }),
+    );
+    expect(requestHash("POST", "/v1/locks", { a: 1 })).not.toBe(
+      requestHash("POST", "/v1/locks", { a: 2 }),
+    );
+  });
+});
+
+describe.skipIf(!url)("with Postgres", { timeout: 30_000 }, () => {
+  const db: PrismaClient = createDb(url ?? "");
+  afterAll(() => db.$disconnect());
+  const ROLLBACK = new Error("rollback");
+  async function inTx(fn: (tx: Db) => Promise<void>) {
+    await expect(
+      db.$transaction(
+        async (tx) => {
+          await fn(tx);
+          throw ROLLBACK;
+        },
+        { timeout: 25_000, maxWait: 10_000 },
+      ),
+    ).rejects.toBe(ROLLBACK);
+  }
+  const org = (tx: Db, mode = "test") =>
+    tx.organisation.create({
+      data: { name: "Acme", mode, partnerId: `0x${randomToken(16)}` },
+    });
+
+  it("authenticates an API key in its own mode only, and not once revoked", async () => {
+    await inTx(async (tx) => {
+      const o = await org(tx);
+      const k = newApiKey("test");
+      const row = await tx.apiKey.create({
+        data: {
+          organisationId: o.id,
+          name: "ci",
+          prefix: k.prefix,
+          hash: k.hash,
+          mode: "test",
+          scopes: ["read", "quote"],
+        },
+      });
+      const auth = new Auth({ db: tx, env: "sandbox", now: () => T0 });
+      const p = await auth.apiKey(k.secret);
+      expect(p).toMatchObject({ organisationId: o.id, mode: "test", onBehalfOf: false });
+      expect([...p.scopes]).toEqual(["read", "quote"]);
+      expect(() => requireScope(p, "lock")).toThrow(/lock scope/);
+      expect((await tx.apiKey.findUniqueOrThrow({ where: { id: row.id } })).lastUsedAt).toEqual(T0);
+
+      const prod = new Auth({ db: tx, env: "production", now: () => T0 });
+      await expect(prod.apiKey(k.secret)).rejects.toThrow(/takes sk_live_ keys/);
+      await tx.apiKey.update({ where: { id: row.id }, data: { revokedAt: T0 } });
+      await expect(auth.apiKey(k.secret)).rejects.toBeInstanceOf(AuthError);
+      await expect(auth.apiKey("sk_test_" + "x".repeat(40))).rejects.toThrow(/not valid/);
+    });
+  });
+
+  it("signs in once per link, then scopes by role; admins act on behalf, audited", async () => {
+    await inTx(async (tx) => {
+      let now = T0;
+      const auth = new Auth({ db: tx, env: "local", now: () => now });
+      const token = (await auth.magicLink("Ana@Example.com "))!;
+      const { sessionToken, user } = await auth.signIn(token);
+      expect(user.email).toBe("ana@example.com");
+      await expect(auth.signIn(token)).rejects.toThrow(/used or expired/);
+      const me = await auth.session(sessionToken);
+      expect(me.id).toBe(user.id);
+
+      const o = await org(tx);
+      await tx.member.create({
+        data: { organisationId: o.id, userId: user.id, role: "developer" },
+      });
+      const p = await auth.member(me, { organisation: o.id });
+      expect([...p.scopes].sort()).toEqual(["lock", "quote", "read"]);
+      await expect(auth.member(me, { onBehalfOf: o.id })).rejects.toThrow(/platform admins/);
+      await tx.appUser.update({ where: { id: user.id }, data: { platformAdmin: true } });
+      const admin = await auth.member(await auth.session(sessionToken), { onBehalfOf: o.id });
+      expect(admin.onBehalfOf).toBe(true);
+      expect(admin.scopes.has("admin")).toBe(true);
+
+      now = new Date(T0.getTime() + 13 * 3_600_000); // idle over 12 hours
+      await expect(auth.session(sessionToken)).rejects.toThrow(/expired/);
+    });
+  });
+
+  it("limits sign-in links to 5 per address per 15 minutes", async () => {
+    await inTx(async (tx) => {
+      const auth = new Auth({ db: tx, env: "local", now: () => T0 });
+      const tokens = [];
+      for (let i = 0; i < 6; i++) tokens.push(await auth.magicLink("bo@example.com"));
+      expect(tokens.filter((t) => t === null)).toHaveLength(1);
+    });
+  });
+
+  it("queues one delivery per endpoint that wants the event", async () => {
+    await inTx(async (tx) => {
+      const o = await org(tx);
+      const ep = (events: string[], enabled = true) =>
+        tx.webhookEndpoint.create({
+          data: {
+            organisationId: o.id,
+            mode: "test",
+            url: "https://example.com",
+            events,
+            secretCipher: "x",
+            enabled,
+          },
+        });
+      const a = await ep(["lock.created", "lock.settled"]);
+      await ep(["lock.settled"]);
+      await ep(["lock.created"], false);
+      const id = await emit(
+        tx,
+        { organisationId: o.id, mode: "test", type: "lock.created", data: { id: "l1" } },
+        T0,
+      );
+      const deliveries = await tx.webhookDelivery.findMany({ where: { eventId: id } });
+      expect(deliveries.map((d) => d.endpointId)).toEqual([a.id]);
+      await expect(
+        tx.$executeRawUnsafe(`UPDATE event SET type = 'x' WHERE id = '${id}'`),
+      ).rejects.toThrow(/append-only|permission denied/);
+    });
+  });
+
+  it("lets only one of many concurrent requests with a key run, then replays it", async () => {
+    const scope = `test:${randomToken(12)}`;
+    const idem = new Idempotency(db, () => T0);
+    const hash = requestHash("POST", "/v1/locks", { quoteId: "q1" });
+    try {
+      const claims = await Promise.all(
+        Array.from({ length: 8 }, () => idem.claim(scope, "k1", hash)),
+      );
+      expect(claims.filter((c) => c.kind === "new")).toHaveLength(1);
+      expect(claims.filter((c) => c.kind === "in_use")).toHaveLength(7);
+      await idem.finish(scope, "k1", 201, { id: "lock-1" });
+      expect(await idem.claim(scope, "k1", hash)).toEqual({
+        kind: "replay",
+        status: 201,
+        body: { id: "lock-1" },
+      });
+      const other = requestHash("POST", "/v1/locks", { quoteId: "q2" });
+      expect(await idem.claim(scope, "k1", other)).toEqual({ kind: "reused" });
+
+      // A failed request is released so the client can retry with the same key.
+      expect(await idem.claim(scope, "k2", hash)).toEqual({ kind: "new" });
+      await idem.release(scope, "k2");
+      expect(await idem.claim(scope, "k2", hash)).toEqual({ kind: "new" });
+
+      // After 24 hours the key is free again, and the sweep deletes it.
+      const later = new Idempotency(db, () => new Date(T0.getTime() + 24 * 3_600_000 + 1));
+      expect(await later.claim(scope, "k1", other)).toEqual({ kind: "new" });
+    } finally {
+      await db.idempotencyKey.deleteMany({ where: { scope } });
+    }
+  });
+});
+
+describe("request limits", () => {
+  it("bursts to 200, then allows 100 a second", async () => {
+    const l = new MemoryRequestLimiter();
+    let ok = 0;
+    for (let i = 0; i < 250; i++) if ((await l.take("k", 0)).ok) ok++;
+    expect(ok).toBe(200);
+    expect(await l.take("k", 0)).toEqual({ ok: false, retryAfterSeconds: 1 });
+    let later = 0;
+    for (let i = 0; i < 150; i++) if ((await l.take("k", 1_000)).ok) later++;
+    expect(later).toBe(100);
+    expect((await l.take("other", 1_000)).ok).toBe(true);
+  });
+});

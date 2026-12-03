@@ -55,3 +55,27 @@ export function pairIdOf(pair: string): Hex {
 export function partnerIdOf(label: string | undefined): Hex {
   return label ? keccak256(toHex(label)) : `0x${"0".repeat(64)}`;
 }
+
+/**
+ * EIP-712 shape of LockManager's CancelQuote (contracts/src/libraries/Types.sol), signed with
+ * the same domain as a Quote (`quoteDomain`). Field order and types match CANCEL_TYPEHASH:
+ * "CancelQuote(uint256 lockId,uint256 cost,uint64 expiry,uint256 nonce)".
+ */
+export const CANCEL_QUOTE_TYPES = {
+  CancelQuote: [
+    { name: "lockId", type: "uint256" },
+    { name: "cost", type: "uint256" },
+    { name: "expiry", type: "uint64" },
+    { name: "nonce", type: "uint256" },
+  ],
+} as const;
+
+export interface CancelQuoteMessage {
+  /** The on-chain lock id. */
+  lockId: bigint;
+  /** USDC minor units; the deposit pays first, LockManager pulls any excess from the customer. */
+  cost: bigint;
+  /** Unix seconds; LockManager refuses it after this. */
+  expiry: bigint;
+  nonce: bigint;
+}

@@ -9,18 +9,30 @@
     "start": "node --env-file-if-exists=../../.env dist/index.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "dev:key": "tsx --env-file-if-exists=../../.env scripts/dev-key.ts",
+    "e2e": "sh scripts/e2e-curl.sh",
+    "load:quotes": "tsx scripts/load-quotes.ts"
   },
   "devDependencies": {
-    "@certa/tsconfig": "workspace:*"
+    "@certa/tsconfig": "workspace:*",
+    "dotenv": "^18.0.10"
   },
   "dependencies": {
     "@certa/adapters": "workspace:*",
+    "@certa/api-spec": "workspace:*",
     "@certa/config": "workspace:*",
     "@certa/db": "workspace:*",
     "@certa/hedging": "workspace:*",
+    "@certa/money": "workspace:*",
+    "@certa/platform": "workspace:*",
+    "@certa/pricing-model": "workspace:*",
+    "@certa/quoting": "workspace:*",
     "@certa/runtime": "workspace:*",
+    "@certa/types": "workspace:*",
     "fastify": "5.12.8",
+    "ioredis": "6.1.0",
+    "viem": "2.58.8",
     "zod": "4.6.7"
   }
 }

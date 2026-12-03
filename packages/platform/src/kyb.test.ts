@@ -1,0 +1,142 @@
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { config } from "dotenv";
+import { createDb, type PrismaClient } from "@certa/db";
+import { startKyb, syncKyb, type KybChecks } from "./index.js";
+
+config({ path: "../../.env", quiet: true });
+const url = process.env.DATABASE_URL;
+const T0 = new Date("2026-12-03T10:00:00.000Z");
+
+/** A provider whose verdicts the test sets. */
+function provider() {
+  const verdicts = new Map<string, string>();
+  const checks: KybChecks = {
+    async startCheck(i) {
+      const caseId = `case-${i.customerId}`;
+      verdicts.set(caseId, "kyb_pending");
+      return { caseId, status: "kyb_pending" };
+    },
+    async getCase(id) {
+      return { status: verdicts.get(id) ?? "kyb_pending" };
+    },
+  };
+  return {
+    checks,
+    decide: (customerId: string, v: string) => verdicts.set(`case-${customerId}`, v),
+  };
+}
+
+describe.skipIf(!url)("KYB", { timeout: 30_000 }, () => {
+  let db: PrismaClient;
+  let orgId: string;
+  beforeAll(async () => {
+    db = createDb(url!);
+    const org = await db.organisation.create({
+      data: { name: "KYB test", mode: "test", partnerId: `0x${randomBytes(32).toString("hex")}` },
+    });
+    orgId = org.id;
+  });
+  afterAll(() => db.$disconnect());
+
+  const customer = (wallets: string[], managedWallet: string | null = null) =>
+    db.customer.create({
+      data: {
+        organisationId: orgId,
+        mode: "test",
+        name: "Acme",
+        country: "DE",
+        wallets,
+        managedWallet,
+      },
+    });
+  const A = "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E";
+  const B = "0x0000000000000000000000000000000000000B0b";
+
+  it("approves on-chain first, then marks the customer approved and sends the event", async () => {
+    const p = provider();
+    const c = await customer([A], B);
+    const started = await startKyb(db, p.checks, c, { company: "Acme GmbH", country: "DE" }, T0);
+    expect(started.status).toBe("pending");
+    // Asking again returns the same check, not a second one.
+    const again = await startKyb(
+      db,
+      p.checks,
+      await db.customer.findUniqueOrThrow({ where: { id: c.id } }),
+      { company: "Acme GmbH", country: "DE" },
+      T0,
+    );
+    expect(again.status).toBe("pending");
+    expect(await db.kybCase.count({ where: { customerId: c.id } })).toBe(1);
+
+    const sent: string[][] = [];
+    const deps = {
+      db,
+      checks: p.checks,
+      now: () => T0,
+      approveOnChain: async (a: string[]) => (sent.push(a), `0x${"ab".repeat(32)}`),
+    };
+    await syncKyb(deps);
+    expect(sent).toEqual([]); // still pending at the provider
+    p.decide(c.id, "approved");
+
+    // The chain call fails: nothing is marked, and the next pass retries it.
+    let fail = true;
+    await expect(
+      syncKyb({
+        ...deps,
+        approveOnChain: async (a) => {
+          if (fail) throw new Error("rpc down");
+          return deps.approveOnChain(a);
+        },
+      }),
+    ).rejects.toThrow("rpc down");
+    expect((await db.customer.findUniqueOrThrow({ where: { id: c.id } })).kybStatus).toBe(
+      "pending",
+    );
+    fail = false;
+
+    await syncKyb(deps);
+    expect(sent.at(-1)).toEqual([A, B]);
+    const after = await db.customer.findUniqueOrThrow({ where: { id: c.id } });
+    expect(after.kybStatus).toBe("approved");
+    const events = await db.event.findMany({
+      where: { organisationId: orgId, type: "customer.kyb_updated" },
+    });
+    const mine = events.filter((e) => (e.data as { id: string }).id === c.id);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.data).toMatchObject({ id: c.id, kybStatus: "approved", wallets: [A] });
+
+    // A second pass does nothing.
+    const n = sent.length;
+    expect(await syncKyb(deps)).toMatchObject({ onchain: 0 });
+    expect(sent.length).toBe(n);
+  });
+
+  it("marks a rejected customer and never touches the chain", async () => {
+    const p = provider();
+    const c = await customer([A]);
+    await startKyb(db, p.checks, c, { company: "Shady Ltd", country: "GB" }, T0);
+    p.decide(c.id, "rejected");
+    const sent: string[][] = [];
+    await syncKyb({
+      db,
+      checks: p.checks,
+      now: () => T0,
+      approveOnChain: async (a) => (sent.push(a), "0x"),
+    });
+    expect(sent).toEqual([]);
+    expect((await db.customer.findUniqueOrThrow({ where: { id: c.id } })).kybStatus).toBe(
+      "rejected",
+    );
+    const again = await startKyb(
+      db,
+      p.checks,
+      await db.customer.findUniqueOrThrow({ where: { id: c.id } }),
+      { company: "Shady Ltd", country: "GB" },
+      T0,
+    );
+    expect(again.status).toBe("rejected"); // not restarted
+    expect(await db.kybCase.count({ where: { customerId: c.id } })).toBe(1);
+  });
+});

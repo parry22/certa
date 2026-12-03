@@ -27,12 +27,17 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { loadConfig } from "@certa/config";
 import { createAdapters, systemClock } from "@certa/adapters";
-import { MemoryRateLimiter } from "../src/limits.js";
-import { chainRiskReader } from "../src/risk.js";
-import { createSigner } from "../src/signer.js";
-import { MemoryParamsStore, MemoryQuoteStore, defaultParams } from "../src/stores.js";
-import { createQuote, type EngineDeps } from "../src/engine.js";
-import { pairIdOf } from "../src/typed-data.js";
+import {
+  MemoryRateLimiter,
+  chainRiskReader,
+  createSigner,
+  MemoryParamsStore,
+  MemoryQuoteStore,
+  defaultParams,
+  createQuote,
+  type EngineDeps,
+  pairIdOf,
+} from "@certa/quoting";
 
 const root = new URL("../../../", import.meta.url);
 const abiOf = (name: string, file = `${name}.sol`) =>
