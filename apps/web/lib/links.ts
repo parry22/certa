@@ -1,10 +1,10 @@
 /**
- * Where each call to action goes. The apps run on their own ports locally; deployed
- * environments set the public URLs.
+ * Navigation targets across the Certa platform.
  */
 export const LINKS = {
   runway: process.env.NEXT_PUBLIC_CERTA_RUNWAY_URL ?? "http://localhost:3001",
+  pool: process.env.NEXT_PUBLIC_CERTA_POOL_URL ?? "http://localhost:3002",
+  partners: process.env.NEXT_PUBLIC_CERTA_PARTNERS_URL ?? "http://localhost:3003",
   docs: process.env.NEXT_PUBLIC_CERTA_DOCS_URL ?? "http://localhost:3005",
-  /** Sandbox access requests go to this inbox until the public API (Phase 4) issues keys. */
-  accessEmail: process.env.NEXT_PUBLIC_CERTA_ACCESS_EMAIL ?? "access@certa.example",
+  accessEmail: process.env.NEXT_PUBLIC_CERTA_ACCESS_EMAIL ?? "treasury@certa.finance",
 } as const;
