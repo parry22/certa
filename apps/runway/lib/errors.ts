@@ -10,12 +10,12 @@ import type { ActionResult, UserError } from "./types";
 const WORDS: Record<string, { title: string; hint?: string }> = {
   INVALID_REQUEST: { title: "Something in the request is not right" },
   UNAUTHORIZED: {
-    title: "That key does not work",
-    hint: "Sign in again with a valid sk_test_ key, or create a new sandbox account.",
+    title: "You are signed out",
+    hint: "Sign in again: with Google, with a valid sk_test_ key, or with a new sandbox account.",
   },
   FORBIDDEN: {
-    title: "This key may not do that",
-    hint: "Use a key with every scope, like the one sandbox sign-up gives you.",
+    title: "Not allowed",
+    hint: "Use a key with every scope, like the one sandbox sign-up gives you, or an organisation where you are owner or admin.",
   },
   NOT_FOUND: { title: "Not found", hint: "It may belong to another organisation or mode." },
   CONFLICT: { title: "That already exists" },

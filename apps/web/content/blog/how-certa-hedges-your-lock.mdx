@@ -1,0 +1,41 @@
+{/* Draft (W12): every statement is taken from docs/decisions.md. Not published until the owner approves the text. */}
+
+When you lock a rate, {props.name} owes you a fixed amount of EURC on a future date. The
+market will move before then. The hedging engine is what keeps that promise from depending
+on which way it moves.
+
+## Every lock is hedged
+
+We tested the alternative. A backtest over 12 months of ECB data and 1,908 locks found that,
+hedged, the book keeps the fee and the risk buffer on every lock. Unhedged, it would have lost
+money on up to 60% of them. So every lock is hedged.
+
+## Netting first, then the venues
+
+Locks in opposite directions cancel each other out. The engine hedges only the net exposure,
+and rebalances when it moves by more than $5,000. When it trades, it fills first on venues
+where the trade reduces an open position, then routes the rest by cost. In a simulated month
+this one rule cut margin transfers from 4,831 to 10.
+
+Margin at each venue is kept inside a 25–40% band, and each sweep tops it up before it sends
+any hedge order. On mainnet, margin comes from the pool through HedgeVault, capped at 20% of the
+pool's assets in total and 5% a day. Losses are booked only when they are realised.
+
+On Arc testnet today the venues are mocks. A real venue adapter follows once venue access is
+confirmed.
+
+## Funding is in the price
+
+A hedge can pay funding at the venue. The quote includes that cost over the life of the lock
+when the hedge would pay it, and counts zero when it would receive it, because funding can
+turn over a lock's life.
+
+## Limits that pause, never break, a lock
+
+A risk monitor watches the book. It pauses new locks on a hard breach: more
+than $25,000 unhedged for 2 minutes, venue margin under 15%, both price feeds stale, a venue
+unreachable for 60 seconds, or a daily loss over 1% of the pool. A reconciliation mismatch
+pauses too. Only an admin can unpause.
+
+A pause stops new locks only. Our acceptance test on a local chain has the risk monitor pause
+new locks, then checks that every open lock still settles exactly.

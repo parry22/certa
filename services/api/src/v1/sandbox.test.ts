@@ -68,17 +68,17 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
     h.setSignupsLeft(1_000);
   });
 
-  it("sends 25 USDC and 25 EURC once per organisation per day, and says when it is empty", async () => {
+  it("sends 15 USDC (and 15 EURC when asked) once per organisation per day, and says when it is empty", async () => {
     const { auth } = await h.partner();
     const c = await approvedCustomer(auth);
-    const res = await h.post("/v1/sandbox/faucet", { customerId: c.id }, auth);
+    const res = await h.post("/v1/sandbox/faucet", { customerId: c.id, eurc: true }, auth);
     expect(res.statusCode, res.body).toBe(201);
     const body = conforms("sandboxFaucet", res);
-    expect(body).toMatchObject({ wallet: c.managedWallet, usdc: "25000000", eurc: "25000000" });
+    expect(body).toMatchObject({ wallet: c.managedWallet, usdc: "15000000", eurc: "15000000" });
     expect(body.submitted).toHaveLength(2);
     expect(h.sandbox.sentFromFaucet.slice(-2)).toEqual([
-      { token: "USDC", to: c.managedWallet, amount: 25_000_000n },
-      { token: "EURC", to: c.managedWallet, amount: 25_000_000n },
+      { token: "USDC", to: c.managedWallet, amount: 15_000_000n },
+      { token: "EURC", to: c.managedWallet, amount: 15_000_000n },
     ]);
 
     const again = await h.post("/v1/sandbox/faucet", { customerId: c.id }, auth);
@@ -98,10 +98,31 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
     expect(empty.statusCode).toBe(503);
     expect(empty.json().code).toBe("FAUCET_EMPTY");
     h.sandbox.balances.usdc = 1_000_000_000n;
-    // A refused request is no grant: the next one still works.
-    expect((await h.post("/v1/sandbox/faucet", { customerId: c2.id }, other.auth)).statusCode).toBe(
-      201,
-    );
+    // A refused request is no grant: the next one still works. Without `eurc` only USDC goes.
+    const usdcOnly = await h.post("/v1/sandbox/faucet", { customerId: c2.id }, other.auth);
+    expect(usdcOnly.statusCode).toBe(201);
+    expect(usdcOnly.json()).toMatchObject({ usdc: "15000000", eurc: "0" });
+    expect(usdcOnly.json().submitted).toHaveLength(1);
+  });
+
+  it("stops at the daily total across organisations, with Retry-After", async () => {
+    const { auth } = await h.partner();
+    const c = await approvedCustomer(auth);
+    const day = await h.db.sandboxFaucetGrant.findMany({
+      where: { createdAt: { gt: new Date(Date.now() - 86_400_000) } },
+      select: { usdc: true },
+    });
+    const sent = day.reduce((s, g) => s + BigInt(g.usdc.toFixed(0)), 0n);
+    // The total already sent is the cap: one more grant would pass it.
+    h.sandbox.faucetAmounts = { usdc: 15_000_000n, eurc: 15_000_000n, dailyUsdc: sent };
+    try {
+      const res = await h.post("/v1/sandbox/faucet", { customerId: c.id }, auth);
+      expect(res.statusCode, res.body).toBe(503);
+      expect(res.json().code).toBe("FAUCET_EMPTY");
+      expect(Number(res.headers["retry-after"])).toBeGreaterThan(0);
+    } finally {
+      h.sandbox.faucetAmounts = { usdc: 15_000_000n, eurc: 15_000_000n, dailyUsdc: 10n ** 30n };
+    }
   });
 
   it("time travels a lock to maturity, then it settles at once; or past its grace", async () => {
@@ -323,5 +344,35 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
       });
       expect(docs.headers["access-control-allow-origin"]).toBe("https://docs.test");
     });
+  });
+});
+
+describe.skipIf(!url)("/v1 sandbox tools outside the sandbox", { timeout: 60_000 }, () => {
+  let h: Harness;
+  beforeAll(() => {
+    h = harness({ env: "production" });
+  });
+  afterAll(() => h.close());
+
+  // Decision (2026-12-03): 422 NOT_AVAILABLE_IN_MODE, not 404. The route exists; it is the
+  // environment that refuses, and the code says so in every SDK.
+  it("answers 422 NOT_AVAILABLE_IN_MODE on every sandbox route", async () => {
+    const { auth } = await h.partner();
+    const calls = [
+      h.post("/v1/sandbox/signup", { email: "dev@example.com" }),
+      h.post("/v1/sandbox/faucet", { customerId: "00000000-0000-4000-8000-000000000000" }, auth),
+      h.post("/v1/sandbox/partner/activate", {}, auth),
+      h.post(
+        "/v1/sandbox/locks/00000000-0000-4000-8000-000000000000/advance",
+        { to: "maturity" },
+        auth,
+      ),
+      h.post("/v1/sandbox/scenarios", { type: "rate_move", bps: 100 }, auth),
+      h.post("/v1/sandbox/quotes/00000000-0000-4000-8000-000000000000/expire", {}, auth),
+    ];
+    for (const res of await Promise.all(calls)) {
+      expect(res.statusCode, res.body).toBe(422);
+      expect(res.json().code).toBe("NOT_AVAILABLE_IN_MODE");
+    }
   });
 });

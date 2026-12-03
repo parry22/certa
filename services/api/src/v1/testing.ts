@@ -2,7 +2,8 @@
  * Test harness for /v1: the API on the local Postgres with a mock quote engine, a captured
  * mailbox and helpers to sign in, make an organisation and get an API key.
  */
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { SignJWT, createLocalJWKSet, type JWK } from "jose";
 import type { Address, Hex } from "viem";
 import { expect } from "vitest";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
@@ -12,6 +13,7 @@ import { parseMoney } from "@certa/money";
 import { createDb, type PrismaClient } from "@certa/db";
 import { specValidator } from "@certa/api-spec";
 import {
+  GoogleIdTokens,
   LOCAL_ENCRYPTION_KEY,
   MemoryRequestLimiter,
   SecretBox,
@@ -41,6 +43,16 @@ export function conforms(opId: string, res: LightMyRequestResponse) {
 export const LOCK_MANAGER = "0xC02E072328C2469Dee00E07AF5585E76322bd2b4" as Address;
 /** The /admin bearer token the harness's API accepts. */
 export const ADMIN_TOKEN = "a".repeat(40);
+/** The Google OAuth client id the harness's API accepts ID tokens for. */
+export const GOOGLE_CLIENT = "certa-test.apps.googleusercontent.com";
+/** A local RSA key standing in for Google's: the harness's API trusts only its public half. */
+const googleKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const googleJwk: JWK = {
+  ...googleKey.publicKey.export({ format: "jwk" }),
+  kid: "test",
+  alg: "RS256",
+};
+
 /** Anvil's public test key 0; never holds value. */
 const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
@@ -75,12 +87,23 @@ export interface Harness {
   ): Promise<LightMyRequestResponse>;
   get(path: string, headers?: Record<string, string>): Promise<LightMyRequestResponse>;
   signIn(email?: string): Promise<string>;
+  /** An ID token as Google would sign it for GOOGLE_CLIENT; `claims` override the defaults. */
+  googleIdToken(claims?: Record<string, unknown>): Promise<string>;
   /** A fresh organisation with an API key holding every scope. */
   partner(): Promise<{ cookie: string; orgId: string; key: string; auth: Record<string, string> }>;
   close(): Promise<void>;
 }
 
-export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = {}): Harness {
+export function harness(
+  opts: {
+    quotesPerMinute?: number;
+    quoting?: boolean;
+    /** Run the API as this environment (default local), e.g. production for sandbox gating. */
+    env?: "local" | "production";
+    /** false: run without Google sign-in configured (GOOGLE_CLIENT_IDS unset). */
+    google?: boolean;
+  } = {},
+): Harness {
   const url = process.env.DATABASE_URL!;
   const config = loadConfig({ ...process.env, CERTA_ENV: "local" }, { localDeploymentsFile: null });
   const db = createDb(url);
@@ -116,6 +139,9 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
     sentFromFaucet: [],
     activated: [],
     faucetAddress: "0xfA0Ce7000000000000000000000000000000fA0C" as Address,
+    // Every test file shares one database, so the daily total is out of reach unless a test
+    // lowers it.
+    faucetAmounts: { usdc: 15_000_000n, eurc: 15_000_000n, dailyUsdc: 10n ** 30n },
     async activatePartner(partnerId, payout) {
       sandbox.activated.push({ partnerId, payout });
       partners.add(partnerId);
@@ -157,7 +183,7 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
     partnerActive: async (id) => partners.has(id),
   };
   const app = buildApi({
-    config,
+    config: opts.env ? { ...config, env: opts.env } : config,
     adapters: {
       ...adapters,
       email: { send: async (m) => (sent.push(m), { id: String(sent.length) }) },
@@ -176,6 +202,13 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
       sandbox,
       corsOrigins: ["https://docs.test"],
       signups: { take: () => signupsLeft-- > 0 },
+      google:
+        opts.google === false
+          ? null
+          : new GoogleIdTokens({
+              clientIds: [GOOGLE_CLIENT],
+              keys: createLocalJWKSet({ keys: [googleJwk] }),
+            }),
     },
   });
 
@@ -196,6 +229,22 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
     const s = await post("/v1/auth/session", { token });
     expect(s.statusCode).toBe(201);
     return String(s.headers["set-cookie"]).split(";")[0]!;
+  }
+
+  function googleIdToken(claims: Record<string, unknown> = {}): Promise<string> {
+    const s = Math.floor(clock.now().getTime() / 1000);
+    return new SignJWT({
+      iss: "https://accounts.google.com",
+      aud: GOOGLE_CLIENT,
+      sub: randomUUID(),
+      email: `dev+${randomUUID()}@example.com`,
+      email_verified: true,
+      iat: s - 5,
+      exp: s + 3_595,
+      ...claims,
+    })
+      .setProtectedHeader({ alg: "RS256", kid: "test" })
+      .sign(googleKey.privateKey);
   }
 
   async function partner() {
@@ -231,6 +280,7 @@ export function harness(opts: { quotesPerMinute?: number; quoting?: boolean } = 
     post,
     get,
     signIn,
+    googleIdToken,
     partner,
     async close() {
       await app.close();

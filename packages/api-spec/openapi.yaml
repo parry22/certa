@@ -32,7 +32,7 @@ tags:
   - name: Webhooks and events
   - name: Account
   - name: Sandbox
-    description: Tools for testing on Arc testnet. They answer `NOT_AVAILABLE_IN_MODE` anywhere else.
+    description: Tools for testing on Arc testnet. Anywhere else every route answers `422 NOT_AVAILABLE_IN_MODE` (never 404).
   - name: Site
     description: Requests from Certa's website and apps. No credentials needed.
 paths:
@@ -679,6 +679,48 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/google:
+    post:
+      tags: [Account]
+      operationId: createGoogleSession
+      summary: Exchange a Google ID token for a session cookie (Certa's own apps)
+      description: |
+        The app runs Google's OAuth code flow on its server and sends the `id_token` Google
+        returned. The API checks Google's RS256 signature, the issuer, that the audience is one
+        of its configured OAuth clients, the expiry and age, and that Google verified the email
+        address. The user is created on first sign-in. Answers like `POST /v1/auth/session`.
+        `503 UNAVAILABLE` when Google sign-in is not configured (`GOOGLE_CLIENT_IDS`) or Google's
+        keys cannot be fetched.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [idToken]
+              properties:
+                idToken:
+                  description: The ID token (a JWT) from Google's token endpoint.
+                  type: string
+                  minLength: 20
+                  maxLength: 4096
+                  pattern: "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*$"
+      responses:
+        "201":
+          description: Signed in. The session is in the `certa_session` cookie.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/me:
     get:
       tags: [Account]
@@ -879,11 +921,13 @@ paths:
     post:
       tags: [Sandbox]
       operationId: sandboxFaucet
-      summary: Send test USDC and EURC to a wallet
+      summary: Send test USDC (and EURC if asked) to a wallet
       description: |
-        Sandbox only. Sends 25 test USDC and 25 test EURC on Arc testnet to one of your
-        customers' wallets (their Certa-held sandbox wallet by default), once per organisation
-        every 24 hours. The tokens have no value.
+        Sandbox only. Sends 15 test USDC on Arc testnet to one of your customers' wallets (their
+        Certa-held sandbox wallet by default), and 15 test EURC too when `eurc` is true (only
+        `buy_base` locks need EURC). Once per organisation every 24 hours, and at most 300 test
+        USDC a day across all organisations: past that it answers `503 FAUCET_EMPTY` with
+        `Retry-After`. The tokens have no value; please take only what you need.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/OnBehalfOf"
@@ -900,6 +944,10 @@ paths:
                 wallet:
                   description: One of the customer's wallets. Default the Certa-held sandbox wallet.
                   $ref: "#/components/schemas/Address"
+                eurc:
+                  type: boolean
+                  default: false
+                  description: Also send test EURC, for `buy_base` locks. Default false.
       responses:
         "201":
           description: What was sent.
@@ -926,9 +974,9 @@ paths:
         USDC with no value; by default they go back to the sandbox faucet. A sandbox sign-up is
         activated this way automatically. Needs the `admin` scope.
 
-        Only where the API holds FeeRouter's admin key for the sandbox contracts (a local run
-        with `CERTA_DEPLOYMENT=sandbox`); elsewhere it answers `422 NOT_AVAILABLE_IN_MODE` and
-        Certa activates partners by hand. Never on the main deployment.
+        Works in the hosted sandbox and in a local run with `CERTA_DEPLOYMENT=sandbox`: the API
+        holds FeeRouter's admin role on the sandbox contracts only. Free (test gas only). Never
+        on the main deployment, where it answers `422 NOT_AVAILABLE_IN_MODE`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/OnBehalfOf"
@@ -1470,7 +1518,7 @@ components:
             PRICE_MOVED: "The early exit now costs more than the `maxCost` you sent, so nothing was signed, sent or changed. `detail.cost` is the new cost and `detail.maxCost` yours; preview again and confirm with a new `maxCost` (and a new `Idempotency-Key`)."
             WRONG_STATE: "The lock is not in a state that allows this, for example cancelling a lock that has settled or reached maturity."
             NOT_AVAILABLE_IN_MODE: "This works only in another mode, for example sandbox tools or managed execution with a live key."
-            PARTNER_NOT_ACTIVE: "A markup above 0 needs your organisation's payout address activated on-chain (FeeRouter) first, in any mode. Ask Certa to activate it, or quote with `markupBps: 0`. In a local sandbox, `POST /v1/sandbox/partner/activate` does it."
+            PARTNER_NOT_ACTIVE: "A markup above 0 needs your organisation's payout address activated on-chain (FeeRouter) first, in any mode. In the sandbox (hosted or local), `POST /v1/sandbox/partner/activate` does it, free; otherwise quote with `markupBps: 0`."
             WALLET_SCREENING_FAILED: "Wallet screening refused one of the customer's wallets. Contact support with the `requestId`."
             TRANSACTION_FAILED: "An on-chain transaction Certa sent for you (managed execution, or a sandbox tool) was refused by the chain. The message gives the chain's reason; nothing was recorded, and the lock is unchanged. Check the wallet holds enough USDC for gas and the amounts, then retry with a new `Idempotency-Key`."
             FAUCET_EMPTY: "The sandbox faucet is out of test funds. Try again later; we top it up by hand."

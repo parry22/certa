@@ -7,7 +7,15 @@ import { redirect } from "next/navigation";
 import { CertaError, Certa } from "@certa/sdk";
 import { productName } from "@certa/config";
 import { parseMoney } from "@certa/money";
-import { apiUrl, clearSession, clientFor, getCerta, storeKey } from "../lib/certa";
+import {
+  apiUrl,
+  clearSession,
+  clientFor,
+  getCerta,
+  googleSession,
+  sessionClient,
+  storeKey,
+} from "../lib/certa";
 import { findCompany, setUpCompany, COUNTRIES } from "../lib/company";
 import { appLimits, counterpartyLabel } from "../lib/config";
 import { appError, attempt, fail, toUserError } from "../lib/errors";
@@ -134,7 +142,17 @@ export async function signUpSandbox(_prev: SignUpState, form: FormData): Promise
   }
 }
 
+/** Sign out: end the Google session at the API (if any), then forget the key or session. */
 export async function signOut(): Promise<void> {
+  const g = await googleSession().catch(() => null);
+  if (g) {
+    try {
+      await sessionClient(g.token).account.signOut();
+    } catch (e) {
+      // The cookies go anyway; the API session then ends on its own (12 idle hours).
+      console.error("[runway] sign-out at the API failed:", e);
+    }
+  }
   await clearSession();
   redirect("/");
 }

@@ -48,3 +48,28 @@ export function siteTerms(): SiteTerms {
     counterparty: `${productName()} (testnet)`,
   };
 }
+
+/**
+ * The pool's approved risk limits, from @certa/config (the same figures the risk worker
+ * compares with the deployed contracts). USDC amounts in minor units as decimal strings.
+ */
+export interface SiteRiskLimits {
+  maxPerLockUsdcMinor: string;
+  maxPerCustomerUsdcMinor: string;
+  maxNetPerPairUsdcMinor: string;
+  maxPoolUtilisationBps: number;
+  poolReserveBps: number;
+  poolWithdrawNoticeDays: number;
+}
+
+export function siteRiskLimits(): SiteRiskLimits {
+  const r = config().risk;
+  return {
+    maxPerLockUsdcMinor: r.maxPerLockUsdcMinor.toString(),
+    maxPerCustomerUsdcMinor: r.maxPerCustomerUsdcMinor.toString(),
+    maxNetPerPairUsdcMinor: r.maxNetPerPairUsdcMinor.toString(),
+    maxPoolUtilisationBps: r.maxPoolUtilisationBps,
+    poolReserveBps: r.poolReserveBps,
+    poolWithdrawNoticeDays: r.poolWithdrawNoticeDays,
+  };
+}

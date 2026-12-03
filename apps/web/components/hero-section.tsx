@@ -1,7 +1,8 @@
 import Image from "next/image";
-import Link from "next/link";
 import { productName } from "@certa/config";
+import { messages } from "../lib/i18n";
 import heroMetal from "../public/images/metal-flutes-2.jpg";
+import { TrackedLink } from "./tracked-link";
 
 const CHART_POINTS =
   "M 0 68 C 55 66, 100 58, 150 54 C 202 50, 240 57, 290 46 C 340 36, 386 42, 442 31 C 498 21, 544 25, 600 16";
@@ -15,6 +16,7 @@ const RECENT_LOCKS = [
 
 export function HeroSection() {
   const name = productName();
+  const t = messages();
   return (
     <section className="bg-[#0a0a0a] pt-14 pb-20 sm:pt-20 sm:pb-24" aria-labelledby="hero-title">
       <div className="fyn-wrap">
@@ -25,18 +27,18 @@ export function HeroSection() {
           </h1>
 
           <div className="fyn-enter-2 mt-8 flex flex-wrap items-center gap-3">
-            <Link href="/demo?kind=demo" className="fyn-pill-light">
-              <span>Get Started</span>
+            <TrackedLink cta="hero_get_started" href="/demo?kind=demo" className="fyn-pill-light">
+              <span>{t.cta.getStarted}</span>
               <span className="fyn-chevron" aria-hidden="true">
                 ›
               </span>
-            </Link>
-            <Link href="/pricing" className="fyn-pill-dark">
-              <span>Indicative pricing</span>
+            </TrackedLink>
+            <TrackedLink cta="hero_pricing" href="/pricing" className="fyn-pill-dark">
+              <span>{t.cta.indicativePricing}</span>
               <span className="fyn-chevron" aria-hidden="true">
                 ›
               </span>
-            </Link>
+            </TrackedLink>
           </div>
         </div>
 

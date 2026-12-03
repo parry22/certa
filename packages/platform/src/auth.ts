@@ -1,7 +1,8 @@
 /**
  * Who is calling (decisions P2 and P4). Partners call with API keys; Certa's own apps call with
- * a session from a magic link. Both end as a Principal: an organisation, its mode, the scopes
- * granted and the actor to put in the audit log.
+ * a session from Google sign-in (google.ts; the magic link is kept but has no sender). Both
+ * end as a Principal: an organisation, its mode, the scopes granted and the actor to put in
+ * the audit log.
  */
 import type { Prisma, PrismaClient } from "@certa/db";
 import {
@@ -247,9 +248,23 @@ export class Auth {
     if (!link)
       throw new AuthError("UNAUTHORIZED", "That sign-in link is invalid, used or expired.");
     await this.d.db.magicLink.update({ where: { id: link.id }, data: { usedAt: now } });
+    return this.#startSession(link.email);
+  }
+
+  /**
+   * A session for an address an identity provider has verified (Google: see google.ts).
+   * Creates the user on first sign-in, keyed by the lower-cased address, so one person has
+   * one account whichever way they sign in.
+   */
+  async signInVerified(email: string): Promise<{ sessionToken: string; user: SessionUser }> {
+    return this.#startSession(email.trim().toLowerCase());
+  }
+
+  async #startSession(email: string): Promise<{ sessionToken: string; user: SessionUser }> {
+    const now = this.d.now();
     const user = await this.d.db.appUser.upsert({
-      where: { email: link.email },
-      create: { email: link.email },
+      where: { email },
+      create: { email },
       update: {},
     });
     const sessionToken = randomToken(43);

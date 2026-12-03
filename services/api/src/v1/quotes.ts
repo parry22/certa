@@ -164,7 +164,7 @@ export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
         throw new ApiError(
           422,
           "PARTNER_NOT_ACTIVE",
-          "A markup needs your payout address set up on-chain first. Ask Certa to activate it, or quote with markupBps 0.",
+          "A markup needs your payout address set up on-chain first. In the sandbox, POST /v1/sandbox/partner/activate does it; otherwise quote with markupBps 0.",
           "markupBps",
         );
       }

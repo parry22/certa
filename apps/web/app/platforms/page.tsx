@@ -28,7 +28,7 @@ const TRANCHES = [
   { item: "Q1 Reserve Allocation", maturity: "31 Mar 2027", amount: "€91,800.00", state: "Locked" },
 ];
 
-export default function TreasuryPage() {
+export default function PlatformsPage() {
   const name = productName();
 
   return (

@@ -7,7 +7,7 @@ import type { Lock } from "@certa/sdk";
 import { ErrorNote } from "../../../components/error-note";
 import { PageHead, Section } from "../../../components/page-head";
 import { LockStatusBadge, lockStatusLabel, LOCK_STATUSES } from "../../../components/status";
-import { call, collect, requireSession } from "../../../lib/certa";
+import { call, collect, requireSession, sessionMode } from "../../../lib/certa";
 import { FACTS } from "../../../lib/facts";
 import { formatUtc, legs, summariseLocks } from "../../../lib/format";
 
@@ -24,7 +24,8 @@ function Stat({ label, value, note }: { label: string; value: ReactNode; note?: 
 }
 
 export default async function Overview() {
-  const { certa, key } = await requireSession();
+  const s = await requireSession();
+  const { certa } = s;
   const [limits, customers, locks] = await Promise.all([
     call(() => certa.limits.get()),
     call(() => collect((p) => certa.customers.list(p))),
@@ -40,9 +41,19 @@ export default async function Overview() {
         <p>
           Mode:{" "}
           <span className="text-ink">
-            {key.mode === "test" ? "sandbox (test mode, Arc testnet)" : "live"}
+            {sessionMode(s) === "test" ? "sandbox (test mode, Arc testnet)" : "live"}
           </span>
-          . Key <code className="font-mono-ui text-ink">{key.prefix}…</code>.
+          .{" "}
+          {s.kind === "key" ? (
+            <>
+              Key <code className="font-mono-ui text-ink">{s.key.prefix}…</code>.
+            </>
+          ) : (
+            <>
+              Organisation <span className="text-ink">{s.organisation.name}</span>, signed in as{" "}
+              {s.email} ({s.organisation.role}).
+            </>
+          )}
         </p>
       </PageHead>
 

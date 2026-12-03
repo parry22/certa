@@ -4,12 +4,15 @@ import {
   amountBucket,
   bpsPercent,
   FALLBACK_LABEL,
+  tenorWords,
   parseUsdc,
   quoteIndicative,
   wholeUsdc,
 } from "./indicative";
 import { runwayNewLockHref } from "./links";
-import { siteTerms } from "./terms";
+import { loadConfig } from "@certa/config";
+import { riskLimitRows } from "./risk-limits";
+import { siteRiskLimits, siteTerms } from "./terms";
 
 const terms = { feeBps: 30, depositBps: 500, counterparty: "Certa (testnet)" };
 
@@ -75,5 +78,37 @@ describe("helpers", () => {
     expect(t.depositBps).toBe(500);
     expect(t.maxPerLockUsdcMinor).toBe("100000000000");
     expect(t.counterparty).toMatch(/ \(testnet\)$/);
+  });
+
+  it("words tenors from config", () => {
+    expect(tenorWords(3600)).toBe("1 hour");
+    expect(tenorWords(6 * 3600)).toBe("6 hours");
+    expect(tenorWords(2 * 86400)).toBe("2 days");
+    expect(tenorWords(365 * 86400)).toBe("365 days");
+  });
+
+  it("shows the pool's risk limits from config (/pool, /security)", () => {
+    const r = loadConfig(
+      {
+        DATABASE_URL: "postgresql://unused.invalid/site",
+        REDIS_URL: "redis://unused.invalid:6379",
+      },
+      { localDeploymentsFile: null },
+    ).risk;
+    const l = siteRiskLimits();
+    expect(l.maxPerLockUsdcMinor).toBe(r.maxPerLockUsdcMinor.toString());
+    expect(l.maxPerCustomerUsdcMinor).toBe(r.maxPerCustomerUsdcMinor.toString());
+    expect(l.maxNetPerPairUsdcMinor).toBe(r.maxNetPerPairUsdcMinor.toString());
+    expect(l.maxPoolUtilisationBps).toBe(r.maxPoolUtilisationBps);
+    expect(l.poolReserveBps).toBe(r.poolReserveBps);
+    expect(l.poolWithdrawNoticeDays).toBe(r.poolWithdrawNoticeDays);
+    expect(riskLimitRows(l).map((row) => row.value)).toEqual([
+      "100,000 USDC",
+      "250,000 USDC",
+      "1,000,000 USDC",
+      "60%",
+      "10% of notional",
+      "7 days",
+    ]);
   });
 });

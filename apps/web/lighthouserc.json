@@ -5,11 +5,15 @@
       "startServerReadyPattern": "Ready",
       "url": [
         "http://127.0.0.1:3106/",
-        "http://127.0.0.1:3106/hedging",
+        "http://127.0.0.1:3106/crypto-companies",
+        "http://127.0.0.1:3106/agencies",
+        "http://127.0.0.1:3106/platforms",
+        "http://127.0.0.1:3106/pool",
         "http://127.0.0.1:3106/pricing",
-        "http://127.0.0.1:3106/treasury",
-        "http://127.0.0.1:3106/demo",
-        "http://127.0.0.1:3106/legal"
+        "http://127.0.0.1:3106/security",
+        "http://127.0.0.1:3106/legal",
+        "http://127.0.0.1:3106/blog",
+        "http://127.0.0.1:3106/demo"
       ],
       "numberOfRuns": 1,
       "settings": {
@@ -19,8 +23,18 @@
     },
     "assert": {
       "assertions": {
-        "categories:performance": ["error", { "minScore": 0.9 }],
-        "categories:accessibility": ["error", { "minScore": 0.9 }]
+        "categories:performance": [
+          "error",
+          {
+            "minScore": 0.9
+          }
+        ],
+        "categories:accessibility": [
+          "error",
+          {
+            "minScore": 0.9
+          }
+        ]
       }
     },
     "upload": {

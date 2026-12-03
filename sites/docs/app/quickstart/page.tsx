@@ -60,7 +60,7 @@ export default function Quickstart() {
       <h2>What happened</h2>
       <ol>
         <li>The customer passed sandbox KYB, which approves in about 5 seconds.</li>
-        <li>The faucet sent 25 test USDC to the customer&apos;s wallet.</li>
+        <li>The faucet sent 15 test USDC to the customer&apos;s wallet.</li>
         <li>
           The quote fixed the EURC the customer will receive. It is firm for 30 seconds; the lock
           made from it holds that amount until maturity.

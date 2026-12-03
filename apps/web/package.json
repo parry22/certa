@@ -18,6 +18,9 @@
     "@certa/money": "workspace:*",
     "@certa/sdk": "workspace:*",
     "@certa/ui": "workspace:*",
+    "@mdx-js/loader": "3.1.1",
+    "@mdx-js/react": "3.1.1",
+    "@next/mdx": "16.4.6",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -29,6 +32,7 @@
     "@next/eslint-plugin-next": "16.4.6",
     "@playwright/test": "1.57.0",
     "@tailwindcss/postcss": "4.3.5",
+    "@types/mdx": "2.0.14",
     "@types/react": "19.3.3",
     "@types/react-dom": "^19.3.0",
     "axe-core": "4.11.0",

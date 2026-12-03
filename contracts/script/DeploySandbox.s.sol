@@ -15,6 +15,9 @@ import {IRiskManager} from "../src/interfaces/IRiskManager.sol";
 ///         testnet or the local chain, with SandboxLockManager (time travel) in place of
 ///         LockManager. Written to deployments/<chainId>-sandbox.json; the main deployment
 ///         and its file are untouched. The deployer gets TIME_TRAVEL with the other roles.
+///         SANDBOX_PARTNER_ADMIN (optional address) gets FeeRouter's admin role on this sandbox
+///         deployment only, so the hosted API can activate partner payout addresses (markups)
+///         itself. Never granted on the main deployment.
 contract DeploySandbox is DeployCerta {
     function _newLockManager(address admin, Deployed memory d, LockManager.Params memory p)
         internal
@@ -36,6 +39,10 @@ contract DeploySandbox is DeployCerta {
     function _wireExtra(Deployed memory d, address ops) internal override {
         SandboxLockManager lm = SandboxLockManager(address(d.lm));
         lm.grantRole(lm.TIME_TRAVEL(), ops);
+        address partnerAdmin = vm.envOr("SANDBOX_PARTNER_ADMIN", address(0));
+        if (partnerAdmin != address(0)) {
+            d.feeRouter.grantRole(d.feeRouter.DEFAULT_ADMIN_ROLE(), partnerAdmin);
+        }
     }
 
     function _deploymentName() internal view override returns (string memory) {

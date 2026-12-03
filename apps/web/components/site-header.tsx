@@ -3,13 +3,31 @@
 import { useState } from "react";
 import Link from "next/link";
 import { BrandMark } from "@certa/ui";
+import { format, messages } from "../lib/i18n";
 import { LINKS } from "../lib/links";
+import { TrackedLink } from "./tracked-link";
 
 // The mark lives in @certa/ui so the apps share it; re-exported for the footer.
 export { BrandMark };
 
+/** Every page of the site, in the header's order (W6). */
+function navItems(t: ReturnType<typeof messages>) {
+  return [
+    { href: "/crypto-companies", label: t.nav.cryptoCompanies },
+    { href: "/agencies", label: t.nav.agencies },
+    { href: "/platforms", label: t.nav.platforms },
+    { href: "/pool", label: t.nav.pool },
+    { href: "/pricing", label: t.nav.pricing },
+    { href: "/security", label: t.nav.security },
+    { href: "/legal", label: t.nav.compliance },
+    { href: "/blog", label: t.nav.blog },
+  ];
+}
+
 export function SiteHeader({ name }: { name: string }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const t = messages();
+  const items = navItems(t);
 
   return (
     <header className="sticky top-0 z-50 border-b border-white/[0.08] bg-[#0a0a0a]/90 backdrop-blur-md">
@@ -17,7 +35,7 @@ export function SiteHeader({ name }: { name: string }) {
         <Link
           href="/"
           className="group inline-flex items-center gap-2.5 text-white transition-opacity duration-200 hover:opacity-90"
-          aria-label={`${name} home`}
+          aria-label={format(t.header.home, { name })}
         >
           <BrandMark className="h-5 w-5" />
           <span className="font-mono-ui text-sm font-medium tracking-[0.18em] uppercase">
@@ -26,45 +44,46 @@ export function SiteHeader({ name }: { name: string }) {
         </Link>
 
         <nav
-          className="hidden items-center gap-7 text-[14px] text-[#8c8c8c] lg:flex"
-          aria-label="Primary"
+          className="hidden items-center gap-5 text-[14px] text-[#8c8c8c] xl:flex"
+          aria-label={t.nav.label}
         >
-          <Link href="/hedging" className="transition-colors duration-150 hover:text-white">
-            Hedging
-          </Link>
-          <Link href="/pricing" className="transition-colors duration-150 hover:text-white">
-            Pricing
-          </Link>
-          <Link href="/treasury" className="transition-colors duration-150 hover:text-white">
-            Treasury
-          </Link>
-          <Link href="/legal" className="transition-colors duration-150 hover:text-white">
-            Compliance
-          </Link>
+          {items.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="transition-colors duration-150 hover:text-white"
+            >
+              {item.label}
+            </Link>
+          ))}
           <a href={LINKS.docs} className="transition-colors duration-150 hover:text-white">
-            API Docs
+            {t.nav.apiDocs}
           </a>
         </nav>
 
-        <div className="hidden items-center gap-5 lg:flex">
+        <div className="hidden items-center gap-5 xl:flex">
           <Link
             href="/demo?kind=demo"
             className="text-[14px] font-medium text-[#8c8c8c] transition-colors duration-150 hover:text-white"
           >
-            Contact
+            {t.header.contact}
           </Link>
-          <Link href="/demo?kind=demo" className="fyn-pill-light h-9 px-4 text-[13px]">
-            <span>Get Started</span>
+          <TrackedLink
+            cta="header_get_started"
+            href="/demo?kind=demo"
+            className="fyn-pill-light h-9 px-4 text-[13px]"
+          >
+            <span>{t.cta.getStarted}</span>
             <span className="fyn-chevron" aria-hidden="true">
               ›
             </span>
-          </Link>
+          </TrackedLink>
         </div>
 
         <button
           type="button"
-          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-white transition-transform duration-150 active:scale-95 lg:hidden"
-          aria-label={menuOpen ? "Close menu" : "Open menu"}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-white transition-transform duration-150 active:scale-95 xl:hidden"
+          aria-label={menuOpen ? t.header.closeMenu : t.header.openMenu}
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((o) => !o)}
         >
@@ -89,33 +108,32 @@ export function SiteHeader({ name }: { name: string }) {
       </div>
 
       {menuOpen ? (
-        <div className="fyn-swap border-t border-white/[0.08] bg-[#0a0a0a] px-5 py-6 lg:hidden">
+        <div className="fyn-swap border-t border-white/[0.08] bg-[#0a0a0a] px-5 py-6 xl:hidden">
           <nav className="flex flex-col gap-3.5 text-[15px] text-[#8c8c8c]">
-            <Link href="/hedging" onClick={() => setMenuOpen(false)} className="hover:text-white">
-              Hedging
-            </Link>
-            <Link href="/pricing" onClick={() => setMenuOpen(false)} className="hover:text-white">
-              Pricing
-            </Link>
-            <Link href="/treasury" onClick={() => setMenuOpen(false)} className="hover:text-white">
-              Treasury
-            </Link>
-            <Link href="/legal" onClick={() => setMenuOpen(false)} className="hover:text-white">
-              Compliance
-            </Link>
+            {items.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setMenuOpen(false)}
+                className="hover:text-white"
+              >
+                {item.label}
+              </Link>
+            ))}
             <a href={LINKS.docs} className="hover:text-white">
-              API Docs
+              {t.nav.apiDocs}
             </a>
-            <Link
+            <TrackedLink
+              cta="header_get_started"
               href="/demo?kind=demo"
               onClick={() => setMenuOpen(false)}
               className="fyn-pill-light mt-2 w-full justify-center"
             >
-              <span>Get Started</span>
+              <span>{t.cta.getStarted}</span>
               <span className="fyn-chevron" aria-hidden="true">
                 ›
               </span>
-            </Link>
+            </TrackedLink>
           </nav>
         </div>
       ) : null}

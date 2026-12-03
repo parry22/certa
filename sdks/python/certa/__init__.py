@@ -1,6 +1,6 @@
 """Certa: guaranteed-rate USDC/EURC locks on Arc."""
 
-from .client import DEFAULT_BASE_URL, Certa
+from .client import DEFAULT_BASE_URL, Certa, GoogleSignIn
 from .errors import CertaError
 from .webhooks import SIGNATURE_HEADER, construct_event, verify_webhook
 
@@ -9,6 +9,7 @@ __all__ = [
     "SIGNATURE_HEADER",
     "Certa",
     "CertaError",
+    "GoogleSignIn",
     "construct_event",
     "verify_webhook",
 ]

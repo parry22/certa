@@ -21,11 +21,11 @@ const PLAIN: Record<string, { title: string; hint: string | null }> = {
   INVALID_REQUEST: { title: "Check the form", hint: "Fix the field named below and try again." },
   UNAUTHORIZED: {
     title: "Sign in again",
-    hint: "The API key is unknown, revoked or expired. Sign in with a current sk_test_ key.",
+    hint: "The API key or session is unknown, revoked or expired. Sign in again, with Google or a current sk_test_ key.",
   },
   FORBIDDEN: {
-    title: "Not allowed with this key",
-    hint: "The key is valid but lacks the scope for this, or the object belongs to another organisation.",
+    title: "Not allowed",
+    hint: "The key or your role lacks the scope for this, or the object belongs to another organisation.",
   },
   NOT_FOUND: {
     title: "Not found",
@@ -87,7 +87,7 @@ const PLAIN: Record<string, { title: string; hint: string | null }> = {
   },
   PARTNER_NOT_ACTIVE: {
     title: "Markup not activated yet",
-    hint: "A markup above 0 needs your organisation's payout address activated on FeeRouter first, in any mode. Ask Certa to activate it, or quote with a 0 bps markup. In a local sandbox, POST /v1/sandbox/partner/activate does it.",
+    hint: "A markup above 0 needs your organisation's payout address activated on FeeRouter first, in any mode. In the sandbox, POST /v1/sandbox/partner/activate does it (free); otherwise quote with a 0 bps markup.",
   },
   WALLET_SCREENING_FAILED: {
     title: "Wallet refused",

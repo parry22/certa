@@ -13,7 +13,7 @@ with Certa(os.environ["CERTA_API_KEY"], base_url=os.environ["CERTA_API_URL"]) as
     certa.customers.start_kyb(customer["id"], company="Acme GmbH", country="DE")
     certa.customers.wait_for_kyb(customer["id"])  # about 5 seconds in the sandbox
 
-    # 2. Test USDC for the wallet (25 USDC, once a day).
+    # 2. Test USDC for the wallet (15 USDC, once a day).
     certa.sandbox.faucet(customer["id"])
 
     # 3. A quote: sell 10 USDC for EURC in one hour, at a guaranteed rate.

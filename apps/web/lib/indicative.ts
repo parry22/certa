@@ -111,6 +111,16 @@ export function bpsPercent(bps: number): string {
   return bps % 100 === 0 ? `${whole}%` : `${whole}.${frac}%`;
 }
 
+/** A tenor in words: "1 hour", "72 hours", "365 days". */
+export function tenorWords(seconds: number): string {
+  if (seconds % 86400 === 0) {
+    const d = seconds / 86400;
+    return `${d} day${d === 1 ? "" : "s"}`;
+  }
+  const h = Math.round(seconds / 3600);
+  return `${h} hour${h === 1 ? "" : "s"}`;
+}
+
 /** "3 Jan 2027" (UTC). */
 export function maturityDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en-GB", {

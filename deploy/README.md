@@ -25,7 +25,10 @@ database that already mirrors another LockManager's locks.
 
 ## Steps (a person does these)
 
-1. **Contracts.** Deploy the sandbox contracts to Arc testnet once:
+1. **Contracts.** Set `SANDBOX_PARTNER_ADMIN` to the address of
+   `SANDBOX_PARTNER_ADMIN_PRIVATE_KEY`, so markups work with no manual step (for an existing
+   deployment, run `script/GrantSandboxPartnerAdmin.s.sol` with arc-forge instead). Deploy the
+   sandbox contracts to Arc testnet once:
    `pnpm --filter @certa/contracts deploy:sandbox:testnet`, then `node scripts/sync-deployments.mjs`
    and commit `packages/config`'s deployments file. Note the deploy block for
    `INDEXER_START_BLOCK`. Fund the pool, and the faucet wallet with testnet USDC and EURC from
@@ -35,22 +38,24 @@ database that already mirrors another LockManager's locks.
    `sandbox-api.<domain>` and `docs.<domain>`); Coolify adds TLS.
 3. **Environment variables** in the Coolify resource (secrets stay there, never in git):
 
-   | Variable                          | Value                                                     |
-   | --------------------------------- | --------------------------------------------------------- |
-   | `POSTGRES_PASSWORD`               | `openssl rand -hex 24` (database owner, migrations only)  |
-   | `APP_DB_USER`, `APP_DB_PASSWORD`  | the services' login (step 4)                              |
-   | `CERTA_RPC_URL`                   | Arc testnet RPC                                           |
-   | `CERTA_API_URL`, `CERTA_DOCS_URL` | the public URLs from step 2                               |
-   | `CERTA_ENCRYPTION_KEY`            | `openssl rand -hex 32` (managed wallets, webhook secrets) |
-   | `PRICER_PRIVATE_KEY`              | the quote signer (PRICER role on the sandbox LockManager) |
-   | `KEEPER_PRIVATE_KEY`              | KEEPER role                                               |
-   | `COMPLIANCE_PRIVATE_KEY`          | COMPLIANCE role (`setKyb`)                                |
-   | `FEEDER_PRIVATE_KEY`              | FEEDER role on both stand-in price feeds                  |
-   | `SANDBOX_TIME_TRAVEL_PRIVATE_KEY` | TIME_TRAVEL role on the sandbox LockManager               |
-   | `FAUCET_PRIVATE_KEY`              | the faucet wallet                                         |
-   | `RISK_PRIVATE_KEY`                | RISK role on the sandbox RiskManager (hedger's risk loop) |
-   | `INDEXER_START_BLOCK`             | the sandbox deploy block                                  |
-   | `API_TRUST_PROXY` (optional)      | proxy IPs or CIDRs (comma list) trusted for the client IP |
+   | Variable                            | Value                                                     |
+   | ----------------------------------- | --------------------------------------------------------- |
+   | `POSTGRES_PASSWORD`                 | `openssl rand -hex 24` (database owner, migrations only)  |
+   | `APP_DB_USER`, `APP_DB_PASSWORD`    | the services' login (step 4)                              |
+   | `CERTA_RPC_URL`                     | Arc testnet RPC                                           |
+   | `CERTA_API_URL`, `CERTA_DOCS_URL`   | the public URLs from step 2                               |
+   | `CERTA_ENCRYPTION_KEY`              | `openssl rand -hex 32` (managed wallets, webhook secrets) |
+   | `PRICER_PRIVATE_KEY`                | the quote signer (PRICER role on the sandbox LockManager) |
+   | `KEEPER_PRIVATE_KEY`                | KEEPER role                                               |
+   | `COMPLIANCE_PRIVATE_KEY`            | COMPLIANCE role (`setKyb`)                                |
+   | `FEEDER_PRIVATE_KEY`                | FEEDER role on both stand-in price feeds                  |
+   | `SANDBOX_TIME_TRAVEL_PRIVATE_KEY`   | TIME_TRAVEL role on the sandbox LockManager               |
+   | `FAUCET_PRIVATE_KEY`                | the faucet wallet                                         |
+   | `SANDBOX_PARTNER_ADMIN_PRIVATE_KEY` | FeeRouter admin on the sandbox contracts only (markups)   |
+   | `SANDBOX_FAUCET_*_MINOR` (optional) | faucet amounts; defaults 15 USDC, 15 EURC, 300 USDC a day |
+   | `RISK_PRIVATE_KEY`                  | RISK role on the sandbox RiskManager (hedger's risk loop) |
+   | `INDEXER_START_BLOCK`               | the sandbox deploy block                                  |
+   | `API_TRUST_PROXY` (optional)        | proxy IPs or CIDRs (comma list) trusted for the client IP |
 
    Use testnet-only keys, each holding only what its job needs. Never reuse a key that has
    held real funds.
@@ -77,3 +82,42 @@ over an hour, the feeds go stale and new locks fail with `StalePrice` until it i
 
 DeployCerta grants FEEDER to the deployer. Grant it to a separate feeder key on both feeds
 (`grantRole(FEEDER, feeder)` as the admin) rather than putting the deployer key on the VPS.
+
+## Analytics (Umami)
+
+Decision W10: self-hosted [Umami](https://umami.is) (MIT) for the website and the docs. No
+cookies and no consent banner; the script honours Do Not Track. Without the variables below,
+neither site loads a script and every event call does nothing.
+
+1. **Coolify.** New resource, "Docker Compose", from this repository; compose file
+   `deploy/compose.analytics.yml` (Umami 3.5.1 and its own Postgres). Give `umami` a domain,
+   for example `stats.<domain>`, port 3000.
+2. **Environment variables** in that resource:
+
+   | Variable               | Value                                                      |
+   | ---------------------- | ---------------------------------------------------------- |
+   | `UMAMI_DB_PASSWORD`    | `openssl rand -hex 24`                                     |
+   | `UMAMI_APP_SECRET`     | `openssl rand -hex 32`                                     |
+   | `UMAMI_TWO_FACTOR_KEY` | `openssl rand -hex 32` (encrypts two-factor login secrets) |
+
+3. **First login.** Umami starts with the login `admin` / `umami`: change the password at
+   once and turn on two-factor login. Add one website per site (website, docs) or one for
+   both, and copy its id.
+4. **The sites.** Set, at build time (they are inlined into the pages):
+
+   | Variable                            | Value                                               |
+   | ----------------------------------- | --------------------------------------------------- |
+   | `NEXT_PUBLIC_UMAMI_SRC`             | `https://stats.<domain>/script.js`                  |
+   | `NEXT_PUBLIC_UMAMI_WEBSITE_ID`      | the website's id                                    |
+   | `NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID` | optional: the docs' own id (default: the one above) |
+
+   For the docs, set them on the sandbox resource (`compose.sandbox.yml` passes them to the
+   docs build).
+
+Events: `calculator_used` (first change to the home page calculator), `cta_clicked` with a
+`cta` property (`header_get_started`, `hero_get_started`, `hero_pricing`, `calculator_lock`,
+`faq_book_demo`, `footer_book_demo`), and on the docs `signup_started` (sandbox sign-up sent)
+and `sandbox_key_created` (key shown). No event carries an email, a company or a key.
+
+To upgrade, change the pinned tag in `compose.analytics.yml` after reading Umami's release
+notes; the database migrates on start.

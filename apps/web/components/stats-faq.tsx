@@ -1,5 +1,6 @@
-import Link from "next/link";
 import { productName } from "@certa/config";
+import { messages } from "../lib/i18n";
+import { TrackedLink } from "./tracked-link";
 
 const STATS = [
   { figure: "< 30 s", label: "Quote, sign, and lock on-chain vs. days at a bank FX desk" },
@@ -78,12 +79,12 @@ export function StatsFaq() {
               Pricing, collateral custody, and platform API integration.
             </p>
             <div className="mt-6">
-              <Link href="/demo?kind=demo" className="fyn-pill-light">
-                <span>Book a demo</span>
+              <TrackedLink cta="faq_book_demo" href="/demo?kind=demo" className="fyn-pill-light">
+                <span>{messages().cta.bookDemo}</span>
                 <span className="fyn-chevron" aria-hidden="true">
                   ›
                 </span>
-              </Link>
+              </TrackedLink>
             </div>
           </div>
 

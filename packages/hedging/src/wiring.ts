@@ -289,7 +289,10 @@ export function wireEngine(
       ? new Reconciler({
           chain: onchain,
           mirror: locks,
-          venues,
+          // Mock venues keep positions in process memory, so after a restart they would not
+          // match the recorded fills and every run would pause. Their check is skipped; the
+          // chain, mirror, exposure and pool reserves are still compared.
+          venues: mockVenues ? [] : venues,
           hedges: hedgeStore,
           events,
           runs: new PrismaReconciliationStore(db),

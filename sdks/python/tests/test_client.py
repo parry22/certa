@@ -222,3 +222,73 @@ def test_lock_reference_max_cost_and_partner_activation():
     assert activated["active"] is True
     assert str(calls[4].url) == "http://api.test/v1/sandbox/partner/activate"
     assert json.loads(calls[4].content) == {"payout": "0x02"}
+
+
+def test_sign_in_with_google_returns_the_session_from_set_cookie():
+    calls = []
+    me = {"id": "u1", "email": "a@example.com", "platformAdmin": False, "organisations": []}
+    answers = [
+        httpx.Response(
+            201,
+            json=me,
+            headers={"set-cookie": "certa_session=abc123; Path=/; HttpOnly; SameSite=Lax"},
+        ),
+        httpx.Response(201, json=me, headers={"idempotent-replayed": "true"}),
+        err(401, "UNAUTHORIZED"),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return answers.pop(0)
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    r = Certa.sign_in_with_google(
+        "http://api.test/", "h.p.s", forwarded_for="203.0.113.7", http_client=http
+    )
+    assert r == {"me": me, "session_token": "abc123"}
+    assert str(calls[0].url) == "http://api.test/v1/auth/google"
+    assert json.loads(calls[0].content) == {"idToken": "h.p.s"}
+    assert calls[0].headers["x-forwarded-for"] == "203.0.113.7"
+    assert len(calls[0].headers["idempotency-key"]) == 36
+    with pytest.raises(CertaError) as replayed:
+        Certa.sign_in_with_google("http://api.test", "h.p.s", http_client=http)
+    assert replayed.value.code == "SECRET_NOT_REPLAYED"
+    with pytest.raises(CertaError) as refused:
+        Certa.sign_in_with_google("http://api.test", "h.p.s", http_client=http)
+    assert refused.value.code == "UNAUTHORIZED"
+
+
+def test_session_client_sends_the_cookie_and_organisation():
+    calls = []
+    key = {"id": "k1", "name": "server", "prefix": "sk_test_abcd", "mode": "test"}
+    answers = [
+        httpx.Response(201, json={**key, "secret": "sk_test_secret"}),
+        httpx.Response(201, json=key, headers={"idempotent-replayed": "true"}),
+        httpx.Response(200, json={"data": [key]}),
+        httpx.Response(200, json={"signedOut": True}),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return answers.pop(0)
+
+    certa = Certa(
+        session_token="tok en",
+        organisation="org-1",
+        base_url="http://api.test",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert certa.api_keys.create("server", ["read"])["secret"] == "sk_test_secret"
+    assert calls[0].headers["cookie"] == "certa_session=tok%20en"
+    assert calls[0].headers["certa-organisation"] == "org-1"
+    assert "authorization" not in calls[0].headers
+    with pytest.raises(CertaError) as replayed:
+        certa.api_keys.create("server", ["read"])
+    assert replayed.value.code == "SECRET_NOT_REPLAYED"
+    assert certa.api_keys.list()["data"][0]["id"] == "k1"
+    assert certa.account.sign_out() == {"signedOut": True}
+    assert calls[3].method == "DELETE"
+    with pytest.raises(ValueError, match="not both"):
+        Certa("sk_test_x", session_token="t")
+    with pytest.raises(ValueError, match="api_key"):
+        Certa()

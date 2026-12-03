@@ -4,7 +4,7 @@ import { productName } from "@certa/config";
 import { parseMoney } from "@certa/money";
 import { Badge, LockSummary, Money } from "@certa/ui";
 import { PublicShell, webUrl } from "../components/app-shell";
-import { readKey } from "../lib/certa";
+import { hasSession } from "../lib/certa";
 
 const FEATURES = [
   {
@@ -26,7 +26,7 @@ const FEATURES = [
 ];
 
 export default async function Home() {
-  if (await readKey()) redirect("/locks");
+  if (await hasSession()) redirect("/locks");
   const name = productName();
   const web = webUrl();
   return (

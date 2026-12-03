@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Timeline } from "../../components/timeline";
 import { FACTS as F } from "../../lib/facts";
+import { PRODUCT } from "../../lib/site";
 
 export const metadata: Metadata = { title: "Concepts" };
 export const dynamic = "force-static";
@@ -15,6 +16,7 @@ const SECTIONS = [
   ["defaults", "Defaults"],
   ["limits", "Limits"],
   ["sandbox-vs-live", "Sandbox and live"],
+  ["keys-and-sign-in", "Keys and sign-in"],
 ] as const;
 
 export default function Concepts() {
@@ -169,6 +171,23 @@ export default function Concepts() {
           { at: 0.9, label: "sk_live_", sub: "Arc mainnet (later)", tone: "muted" },
         ]}
       />
+
+      <h2 id="keys-and-sign-in">Keys and sign-in</h2>
+      <p>
+        Your servers call the API with an API key: <code>Authorization: Bearer sk_test_…</code>. Get
+        your first one from <Link href="/signup">sandbox sign-up</Link>. A key holds scopes (
+        <code>read</code>, <code>quote</code>, <code>lock</code>, <code>admin</code>) and works only
+        in its own mode.
+      </p>
+      <p>
+        People sign in to {PRODUCT}&apos;s apps (Runway Lock and the partner dashboard) with Google.
+        The app runs Google&apos;s sign-in on its server and sends the ID token to{" "}
+        <code>POST /v1/auth/google</code>, which checks Google&apos;s signature and returns a
+        session cookie. A signed-in owner or admin can create, list and revoke the
+        organisation&apos;s keys (<code>/v1/api-keys</code>), choosing the organisation with the{" "}
+        <code>Certa-Organisation</code> header. A key can never create or list keys, so a leaked key
+        cannot mint more. Revoke it in the partner dashboard and it stops working at once.
+      </p>
     </article>
   );
 }

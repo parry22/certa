@@ -15,9 +15,10 @@
     "load:quotes": "tsx scripts/load-quotes.ts"
   },
   "devDependencies": {
+    "@certa/sdk": "workspace:*",
     "@certa/tsconfig": "workspace:*",
     "dotenv": "^18.0.10",
-    "@certa/sdk": "workspace:*"
+    "jose": "6.2.18"
   },
   "dependencies": {
     "@certa/adapters": "workspace:*",

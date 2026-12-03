@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { productName } from "@certa/config";
+import { ContractList } from "../../components/contract-list";
+import { DraftMarker } from "../../components/draft-marker";
 import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
-import { CONTRACTS, addressUrl, short } from "../../lib/contracts";
 
 export const metadata: Metadata = {
   title: "Legal & Compliance",
@@ -32,18 +33,6 @@ const sections = (name: string) => [
     body: "We collect only the entity verification and operational telemetry required to satisfy KYB/AML obligations, maintain API uptime, and deliver lifecycle webhooks. Business records are encrypted at rest and never sold to third parties.",
   },
 ];
-
-const CONTRACT_LIST = Object.entries(CONTRACTS);
-
-const DRAFT = "Draft — for counsel to complete";
-
-function DraftMarker() {
-  return (
-    <p className="font-mono-ui inline-flex rounded-full border border-white/[0.16] px-3 py-1 text-[11px] tracking-[0.12em] text-white uppercase">
-      {DRAFT}
-    </p>
-  );
-}
 
 export default function LegalPage() {
   const name = productName();
@@ -76,25 +65,7 @@ export default function LegalPage() {
 
           <section className="mt-12">
             <h2 className="text-xl font-medium text-white">Verified Contracts on Arc</h2>
-            <div className="mt-4 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#131313]">
-              <dl className="divide-y divide-white/[0.06] text-[14px]">
-                {CONTRACT_LIST.map(([label, addr]) => (
-                  <div key={label} className="flex items-center justify-between px-6 py-3.5">
-                    <dt className="text-[#8c8c8c]">{label}</dt>
-                    <dd>
-                      <a
-                        href={addressUrl(addr)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-mono-ui text-white underline decoration-white/30 underline-offset-4 hover:decoration-white"
-                      >
-                        {short(addr, 10, 8)} ↗
-                      </a>
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
+            <ContractList />
           </section>
         </div>
       </main>

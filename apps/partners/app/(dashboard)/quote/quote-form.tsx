@@ -106,8 +106,8 @@ function LockForm({
 }
 
 /**
- * Shown when a quote with a markup is refused with PARTNER_NOT_ACTIVE. A local sandbox run can
- * activate the payout address itself; the hosted sandbox cannot yet.
+ * Shown when a quote with a markup is refused with PARTNER_NOT_ACTIVE. The sandbox (hosted or
+ * a local run) activates the payout address itself; the main deployment cannot.
  */
 function ActivateMarkup() {
   const [state, action] = useActionState<ActivateState, FormData>(activateMarkup, {
@@ -121,9 +121,7 @@ function ActivateMarkup() {
         (FeeRouter) first.
       </p>
       <p className="text-ink-muted">
-        If the API runs on your machine as a local sandbox (CERTA_DEPLOYMENT=sandbox), you can
-        activate it here; markups then pay test USDC with no value. The hosted sandbox cannot
-        activate it yet: ask Certa to, or quote with a 0 bps markup for now.
+        In the sandbox you can activate it here, free; markups then pay test USDC with no value.
       </p>
       {state.payout ? (
         <p className="text-positive" role="status">
@@ -134,7 +132,7 @@ function ActivateMarkup() {
       ) : (
         <form action={action}>
           <SubmitButton variant="secondary" pending="Activating…">
-            Activate markup (local sandbox)
+            Activate markup
           </SubmitButton>
         </form>
       )}
@@ -143,8 +141,8 @@ function ActivateMarkup() {
           <ErrorNote error={state.error} />
           {state.error.code === "NOT_AVAILABLE_IN_MODE" ? (
             <p className="text-ink-muted">
-              This API is not a local sandbox run, so it cannot activate markups. Ask Certa to
-              activate your payout address, or quote with a 0 bps markup.
+              This API cannot activate markups (it is not the sandbox, or its partner key is not
+              set). Quote with a 0 bps markup meanwhile.
             </p>
           ) : null}
         </>

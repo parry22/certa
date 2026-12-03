@@ -6,7 +6,7 @@ import { PageHead } from "../../../components/app-shell";
 import { ErrorNote } from "../../../components/error-note";
 import { KybBadge } from "../../../components/status";
 import { walletBalances } from "../../../lib/chain";
-import { keyHint, requireCerta } from "../../../lib/certa";
+import { requireCerta, signedInAs } from "../../../lib/certa";
 import { COUNTRIES, findCompany } from "../../../lib/company";
 import { appConfig } from "../../../lib/config";
 import { toUserError } from "../../../lib/errors";
@@ -17,7 +17,7 @@ export const metadata: Metadata = { title: "Account" };
 
 export default async function AccountPage() {
   const certa = await requireCerta("/account");
-  const hint = await keyHint();
+  const who = await signedInAs();
   let company: Awaited<ReturnType<typeof findCompany>> = null;
   let error = null;
   try {
@@ -42,8 +42,8 @@ export default async function AccountPage() {
         <section className="fyn-card mt-10 max-w-2xl rounded-card p-6 sm:p-8">
           <span className="eyebrow">Set up your company</span>
           <p className="mt-3 text-[14px] text-ink-muted">
-            We create your company as a customer under this key, with a sandbox wallet that the app
-            signs with, and start its business checks.
+            We create your company as a customer in your organisation, with a sandbox wallet that
+            the app signs with, and start its business checks.
           </p>
           <CompanySetup countries={COUNTRIES} />
         </section>
@@ -138,7 +138,16 @@ export default async function AccountPage() {
       ) : null}
 
       <section className="mt-6 max-w-2xl text-[13px] text-ink-dim">
-        Signed in with a sandbox key ending in <span className="font-mono-ui">…{hint}</span>.
+        {who?.kind === "google" ? (
+          <>
+            Signed in as {who.email}, in {who.organisation}.
+          </>
+        ) : (
+          <>
+            Signed in with a sandbox key ending in{" "}
+            <span className="font-mono-ui">…{who?.kind === "key" ? who.hint : ""}</span>.
+          </>
+        )}
       </section>
     </>
   );

@@ -262,4 +262,67 @@ describe("Certa client", () => {
     expect(e.id).toBe("e2");
     expect(calls[0]!.url).toContain("type=lock.settled");
   });
+
+  it("signs in with a Google ID token and returns the session from Set-Cookie", async () => {
+    const me = { id: "u1", email: "a@example.com", platformAdmin: false, organisations: [] };
+    const { f, calls } = fakeFetch([
+      json(201, me, {
+        "set-cookie": "certa_session=abc123; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800",
+      }),
+      json(201, me, { "idempotent-replayed": "true" }),
+      apiError(401, "UNAUTHORIZED"),
+    ]);
+    const r = await Certa.signInWithGoogle(
+      "http://api.test/",
+      { idToken: "h.p.s" },
+      { fetch: f, forwardedFor: "203.0.113.7" },
+    );
+    expect(r).toEqual({ me, sessionToken: "abc123" });
+    expect(calls[0]!.url).toBe("http://api.test/v1/auth/google");
+    expect(calls[0]!.headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(calls[0]!.headers["x-forwarded-for"]).toBe("203.0.113.7");
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ idToken: "h.p.s" });
+    // A replay carries no cookie: never treated as signed in.
+    await expect(
+      Certa.signInWithGoogle("http://api.test", { idToken: "h.p.s" }, { fetch: f }),
+    ).rejects.toMatchObject({ code: "SECRET_NOT_REPLAYED" });
+    await expect(
+      Certa.signInWithGoogle("http://api.test", { idToken: "h.p.s" }, { fetch: f }),
+    ).rejects.toMatchObject({ status: 401, code: "UNAUTHORIZED" });
+  });
+
+  it("calls with a session cookie and organisation instead of a key", async () => {
+    const key = {
+      id: "k1",
+      name: "server",
+      prefix: "sk_test_abcd",
+      mode: "test",
+      scopes: ["read"],
+    };
+    const { f, calls } = fakeFetch([
+      json(201, { ...key, secret: "sk_test_secret" }),
+      json(201, key, { "idempotent-replayed": "true" }),
+      json(200, { data: [key] }),
+      json(200, { signedOut: true }),
+    ]);
+    const certa = new Certa({
+      session: { token: "tok en", organisation: "org-1" },
+      baseUrl: "http://api.test",
+      fetch: f,
+    });
+    expect((await certa.apiKeys.create({ name: "server", scopes: ["read"] })).secret).toBe(
+      "sk_test_secret",
+    );
+    expect(calls[0]!.headers.cookie).toBe("certa_session=tok%20en");
+    expect(calls[0]!.headers["certa-organisation"]).toBe("org-1");
+    expect(calls[0]!.headers.authorization).toBeUndefined();
+    await expect(certa.apiKeys.create({ name: "server", scopes: ["read"] })).rejects.toMatchObject({
+      code: "SECRET_NOT_REPLAYED",
+    });
+    expect((await certa.apiKeys.list()).data).toHaveLength(1);
+    expect(await certa.account.signOut()).toEqual({ signedOut: true });
+    expect(calls[3]!.method).toBe("DELETE");
+    expect(() => new Certa({ apiKey: "k", session: { token: "t" } })).toThrow(/not both/);
+    expect(() => new Certa({})).toThrow(/apiKey/);
+  });
 });

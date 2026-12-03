@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { applyBps, formatMoney, formatRate, fromMinorString, type Rate } from "@certa/money";
+import { track } from "../lib/analytics";
 import { CONTRACTS, LOCK_ONE as L, short, txUrl, utc } from "../lib/contracts";
 import {
   bpsPercent,
@@ -54,8 +55,23 @@ export function ProductSections({
     () => [10n, 4n, 2n, 1n].map((d) => (maxLock.minor / d).toString()),
     [maxLock],
   );
-  const [notionalStr, setNotionalStr] = useState("25000");
-  const [tenorIdx, setTenorIdx] = useState(0);
+  const [notionalStr, setNotionalStrRaw] = useState("25000");
+  const [tenorIdx, setTenorIdxRaw] = useState(0);
+  // `calculator_used` once per page view, on the visitor's first change (W10).
+  const used = useRef(false);
+  function markUsed() {
+    if (used.current) return;
+    used.current = true;
+    track("calculator_used");
+  }
+  function setNotionalStr(v: string) {
+    markUsed();
+    setNotionalStrRaw(v);
+  }
+  function setTenorIdx(i: number) {
+    markUsed();
+    setTenorIdxRaw(i);
+  }
   const tenor = QUICK_TENORS[tenorIdx]!;
 
   const parsedMoney = useMemo(() => parseUsdc(notionalStr), [notionalStr]);
@@ -356,6 +372,7 @@ export function ProductSections({
               <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <a
                   href={lockHref}
+                  onClick={() => track("cta_clicked", { cta: "calculator_lock" })}
                   className="fyn-pill-light h-11 w-full justify-center sm:w-auto sm:px-6"
                 >
                   <span>Lock this rate</span>

@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
 import { AppFooter, AppHeader, Badge } from "@certa/ui";
 import { DashNav } from "../../components/dash-nav";
-import { requireSession } from "../../lib/certa";
+import { requireSession, sessionMode, signedInAs } from "../../lib/certa";
 import { FACTS } from "../../lib/facts";
 import { docs, WEB_URL } from "../../lib/links";
 import { signOut } from "../session-actions";
 
-// Every page here reads the key cookie and calls the API: never prerendered.
+// Every page here reads the session cookies and calls the API: never prerendered.
 export const dynamic = "force-dynamic";
 
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
-  const { key } = await requireSession();
+  const s = await requireSession();
   const name = FACTS.name;
   return (
     <>
@@ -21,8 +21,8 @@ export default async function DashboardLayout({ children }: { children: ReactNod
         actions={
           <>
             <span className="hidden items-center gap-2 sm:flex">
-              <Badge tone="caution">{key.mode === "test" ? "Sandbox" : "Live"}</Badge>
-              <code className="font-mono-ui text-[12px] text-ink-muted">{key.prefix}…</code>
+              <Badge tone="caution">{sessionMode(s) === "test" ? "Sandbox" : "Live"}</Badge>
+              <code className="font-mono-ui text-[12px] text-ink-muted">{signedInAs(s)}</code>
             </span>
             <form action={signOut}>
               <button

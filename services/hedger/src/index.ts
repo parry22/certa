@@ -2,12 +2,13 @@
  * hedger worker. Keeps each pair's venue hedge at −(net exposure): a run on every lock event
  * from the indexer's queue, a sweep every 10 seconds, margin kept in band, and position and
  * funding snapshots every minute. While venues are mocks it also runs the risk loop, since a
- * mock venue's state lives in this process.
+ * mock venue's state lives in this process, and the daily reconciliation (chain, mirror,
+ * exposure and pool reserves; the venue check is skipped for mocks).
  */
 import { systemClock } from "@certa/adapters";
 import { loadConfig } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
-import { wireEngine } from "@certa/hedging";
+import { dailyReconciliation, wireEngine } from "@certa/hedging";
 import { createLogger, createRedis, startWorker } from "@certa/runtime";
 import type { Pair } from "@certa/types";
 import { RedisPairLock } from "./pair-lock.js";
@@ -41,6 +42,11 @@ if (inProcessRisk) {
   risk.loop.start();
   log.info("risk loop running in the hedger process (mock venues)");
   onClose(() => risk.loop.stop());
+  if (risk.reconciler) {
+    const daily = dailyReconciliation(risk.reconciler, log);
+    onClose(() => daily.stop());
+    log.info("daily reconciliation scheduled (venue check off: mock venues)");
+  }
 }
 
 onClose(async () => {

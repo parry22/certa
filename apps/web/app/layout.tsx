@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import type { ReactNode } from "react";
 import { productName } from "@certa/config";
+import { Umami } from "../components/umami";
+import { DEFAULT_LOCALE } from "../lib/i18n";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -38,12 +40,15 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
-      lang="en"
+      lang={DEFAULT_LOCALE}
       data-theme="site"
       className={`${geistSans.variable} ${geistMono.variable}`}
       suppressHydrationWarning
     >
-      <body className="min-h-dvh bg-[#0a0a0a] text-white antialiased">{children}</body>
+      <body className="min-h-dvh bg-[#0a0a0a] text-white antialiased">
+        {children}
+        <Umami />
+      </body>
     </html>
   );
 }

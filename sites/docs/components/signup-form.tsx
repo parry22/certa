@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import { track } from "../lib/analytics";
 
 type State =
   | { kind: "idle" }
@@ -19,6 +20,7 @@ export function SignupForm({ apiUrl }: { apiUrl: string }) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     setState({ kind: "busy" });
+    track("signup_started");
     try {
       const res = await fetch(`${apiUrl}/v1/sandbox/signup`, {
         method: "POST",
@@ -40,6 +42,7 @@ export function SignupForm({ apiUrl }: { apiUrl: string }) {
         return;
       }
       setState({ kind: "done", key: body.apiKey.secret, organisationId: body.organisationId! });
+      track("sandbox_key_created");
     } catch {
       setState({ kind: "error", message: "Could not reach the sandbox API. Try again shortly." });
     }

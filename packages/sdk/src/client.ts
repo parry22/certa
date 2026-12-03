@@ -1,6 +1,7 @@
 /**
- * The Certa API client. One instance per API key; no runtime dependencies (fetch and Web
- * Crypto), so it runs in Node 20+, Deno, Bun, edge runtimes and browsers.
+ * The Certa API client. One instance per API key (or, for Certa's own apps on their servers,
+ * per signed-in session); no runtime dependencies (fetch and Web Crypto), so it runs in Node
+ * 20+, Deno, Bun, edge runtimes and browsers.
  *
  * - Every POST gets an Idempotency-Key (a fresh UUID unless you pass one), kept across
  *   retries, so a retried request never does the work twice.
@@ -44,6 +45,11 @@ export type QuoteEvent = S["QuoteEvent"];
 export type LockEvent = S["LockEvent"];
 export type CustomerEvent = S["CustomerEvent"];
 export type Execution = S["Execution"];
+export type Me = S["Me"];
+export type Organisation = S["Organisation"];
+export type ApiKey = S["ApiKey"];
+export type ApiKeyWithSecret = S["ApiKeyWithSecret"];
+export type Scope = S["Scope"];
 
 /** One page of a list. Pass `nextCursor` as `startingAfter` for the next. */
 export interface Page<T> {
@@ -60,9 +66,37 @@ export interface PageParams {
 /** Retry-After values above this are thrown to the caller instead of slept through. */
 const MAX_RETRY_AFTER_S = 60;
 
+/**
+ * A signed-in user's session, for Certa's own apps calling from their server: sent as the
+ * `certa_session` cookie, which a browser never lets a page set. API keys cannot reach the
+ * account routes (`account`, `apiKeys`); a session can reach those and everything else.
+ */
+export interface SessionAuth {
+  /** The session token from `Certa.signInWithGoogle`. */
+  token: string;
+  /** Which of the user's organisations to act in (`Certa-Organisation`); account routes need none. */
+  organisation?: string;
+}
+
+/** The session cookie the API sets on sign-in. */
+const SESSION_COOKIE = "certa_session";
+
+/** The session token in a sign-in response's Set-Cookie, or null (none, or cleared). */
+function sessionFromHeaders(h: Headers): string | null {
+  // getSetCookie keeps each cookie apart; older runtimes join them into one header.
+  const all = typeof h.getSetCookie === "function" ? h.getSetCookie() : [h.get("set-cookie") ?? ""];
+  for (const c of all) {
+    const m = new RegExp(`(?:^|[,;]\\s*)${SESSION_COOKIE}=([^;,]*)`).exec(c);
+    if (m && m[1]) return decodeURIComponent(m[1]);
+  }
+  return null;
+}
+
 export interface CertaOptions {
   /** An `sk_test_…` or `sk_live_…` key, or a customer token (`ct_…`) in a browser. */
-  apiKey: string;
+  apiKey?: string;
+  /** Instead of `apiKey`: a signed-in session (server only). */
+  session?: SessionAuth;
   /** Default `https://api.certa.xyz` is not live yet; set your sandbox URL. */
   baseUrl?: string;
   /**
@@ -119,14 +153,19 @@ function requireSecret<T, K extends string>(
 
 export class Certa {
   readonly baseUrl: string;
-  readonly #key: string;
+  readonly #key: string | null;
+  readonly #session: SessionAuth | null;
   readonly #maxRetries: number;
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
 
   constructor(opts: CertaOptions) {
-    if (!opts.apiKey) throw new Error("Certa: pass apiKey (sk_test_… from the sandbox).");
-    this.#key = opts.apiKey;
+    if (opts.apiKey && opts.session) throw new Error("Certa: pass apiKey or session, not both.");
+    if (!opts.apiKey && !opts.session?.token) {
+      throw new Error("Certa: pass apiKey (sk_test_… from the sandbox).");
+    }
+    this.#key = opts.apiKey ?? null;
+    this.#session = opts.session ?? null;
     this.baseUrl = (opts.baseUrl ?? "https://api.certa.xyz").replace(/\/+$/, "");
     this.#maxRetries = opts.maxRetries ?? 2;
     this.#timeoutMs = opts.timeoutMs ?? 30_000;
@@ -155,10 +194,13 @@ export class Certa {
     // Not qs.size: it is undefined in Node < 18.16 and Safari < 17.
     const search = qs.toString();
     const url = `${this.baseUrl}${path}${search ? `?${search}` : ""}`;
-    const headers: Record<string, string> = {
-      authorization: `Bearer ${this.#key}`,
-      accept: "application/json",
-    };
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (this.#session) {
+      headers.cookie = `${SESSION_COOKIE}=${encodeURIComponent(this.#session.token)}`;
+      if (this.#session.organisation) headers["certa-organisation"] = this.#session.organisation;
+    } else {
+      headers.authorization = `Bearer ${this.#key!}`;
+    }
     if (method === "POST") {
       headers["content-type"] = "application/json";
       headers["idempotency-key"] = o.idempotencyKey ?? uuid();
@@ -380,9 +422,13 @@ export class Certa {
     },
   };
 
-  /** Testing tools; they exist only in the sandbox (Arc testnet). */
+  /**
+   * Testing tools; they work only in the sandbox (Arc testnet). Anywhere else they throw a
+   * CertaError with status 422 and code NOT_AVAILABLE_IN_MODE.
+   */
   readonly sandbox = {
-    faucet: (body: { customerId: string; wallet?: string }, o?: RequestOptions) =>
+    /** 15 test USDC once a day; `eurc: true` adds 15 test EURC (only `buy_base` needs it). */
+    faucet: (body: { customerId: string; wallet?: string; eurc?: boolean }, o?: RequestOptions) =>
       this.request<FaucetGrant>("POST", "/v1/sandbox/faucet", { body, ...o }),
     /** Move a lock's maturity to now, or past its default grace. */
     advance: (lockId: string, to: "maturity" | "grace_end", o?: RequestOptions) =>
@@ -397,10 +443,70 @@ export class Certa {
       }),
     expireQuote: (quoteId: string, o?: RequestOptions) =>
       this.request<Quote>("POST", `/v1/sandbox/quotes/${quoteId}/expire`, { ...o }),
-    /** Activate your payout address for markups (a local sandbox run; markups pay test USDC). */
+    /** Activate your payout address for markups (sandbox only, free; markups pay test USDC). */
     activatePartner: (body: { payout?: string } = {}, o?: RequestOptions) =>
       this.request<SandboxPartner>("POST", "/v1/sandbox/partner/activate", { body, ...o }),
   };
+
+  /** The signed-in user and their organisations, and signing out. Session only. */
+  readonly account = {
+    me: () => this.request<Me>("GET", "/v1/me"),
+    /** A new organisation (test mode in the sandbox), with the user as owner. */
+    createOrganisation: (body: { name: string }, o?: RequestOptions) =>
+      this.request<Organisation>("POST", "/v1/organisations", { body, ...o }),
+    /** End the session: the token stops working. */
+    signOut: () => this.request<{ signedOut: true }>("DELETE", "/v1/auth/session"),
+  };
+
+  /**
+   * The organisation's API keys. Session only, with `session.organisation` set: an API key can
+   * never list or mint keys. Creating and revoking need the owner or admin role.
+   */
+  readonly apiKeys = {
+    /** The secret is in this response only. */
+    create: async (body: { name: string; scopes: Scope[] }, o?: RequestOptions) => {
+      const r = await this.#send<ApiKeyWithSecret>("POST", "/v1/api-keys", { body, ...o });
+      return requireSecret(r, "secret", `Revoke key ${r.body.id} and create another.`);
+    },
+    list: () => this.request<{ data: ApiKey[] }>("GET", "/v1/api-keys"),
+    revoke: (id: string) => this.request<ApiKey>("DELETE", `/v1/api-keys/${id}`),
+  };
+
+  /**
+   * Sign in with the ID token Google returned to your server's OAuth callback (Certa's own
+   * apps). Server only: the session comes back as a cookie, which browsers hide from scripts.
+   * Pass `sessionToken` as `session.token`. `forwardedFor` is the visitor's IP, for the API's
+   * per-address rate limit.
+   */
+  static async signInWithGoogle(
+    baseUrl: string,
+    body: { idToken: string },
+    opts: { fetch?: typeof fetch; forwardedFor?: string | null; timeoutMs?: number } = {},
+  ): Promise<{ me: Me; sessionToken: string }> {
+    const f = opts.fetch ?? globalThis.fetch.bind(globalThis);
+    const res = await f(`${baseUrl.replace(/\/+$/, "")}/v1/auth/google`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        "idempotency-key": uuid(),
+        ...(opts.forwardedFor ? { "x-forwarded-for": opts.forwardedFor } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+    });
+    if (!res.ok) throw await CertaError.from(res);
+    const me = (await res.json()) as Me;
+    const sessionToken = sessionFromHeaders(res.headers);
+    if (!sessionToken) {
+      throw new CertaError({
+        status: 0,
+        code: "SECRET_NOT_REPLAYED",
+        message: "The sign-in answer has no session cookie. Sign in with Google again.",
+      });
+    }
+    return { me, sessionToken };
+  }
 
   /** Get a sandbox key without signing in (sandbox only, 5 an hour per address). */
   static async signup(

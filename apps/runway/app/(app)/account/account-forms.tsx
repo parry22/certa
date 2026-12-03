@@ -90,17 +90,23 @@ export function FaucetButton() {
           })
         }
       >
-        {pending ? "Sending test tokens…" : "Get test USDC and EURC"}
+        {pending ? "Sending test USDC…" : "Get test USDC"}
       </Button>
       <p className="mt-2 text-[12px] text-ink-dim">
-        The sandbox faucet sends 25 test USDC and 25 test EURC, once per organisation every 24
-        hours. Enough for deposits and fees on locks of a few hundred USDC.
+        The sandbox faucet sends 15 test USDC, once per organisation every 24 hours: enough for
+        deposits and fees on locks of a couple of hundred USDC. Please take only what you need.
       </p>
       {grant ? (
         <div className="mt-4 rounded-control border border-positive/30 bg-positive/10 px-4 py-3 text-[14px]">
           <p className="text-ink">
-            Sent <Money value={usdc(grant.usdc)} display="code" /> and{" "}
-            <Money value={eurc(grant.eurc)} display="code" />.
+            Sent <Money value={usdc(grant.usdc)} display="code" />
+            {grant.eurc !== "0" ? (
+              <>
+                {" "}
+                and <Money value={eurc(grant.eurc)} display="code" />
+              </>
+            ) : null}
+            .
           </p>
           <p className="mt-1 text-ink-muted">
             Next grant from <LocalTime iso={grant.nextAvailableAt} />.

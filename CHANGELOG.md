@@ -8,6 +8,12 @@ file: each release is a `## <version> (<YYYY-MM-DD>)` heading followed by `- ` i
 - `POST /v1/site/interest`: public (no API key), for waitlist and demo requests from Certa's website and apps. Rate limited to 10 an hour per IP address.
 - The largest single lock is now $100,000 (was $50,000). `GET /v1/limits` returns it as `perLock`.
 - New guides: "Weekend and intraday locks" (1 hour to 365 days), "Lock a payment schedule" (one lock per date, idempotent retries, partial failure) and "Exit a lock early" (preview, then cancel at a signed price).
+- Locks take an optional `reference` (your own label, up to 100 characters); `GET /v1/locks?reference=` filters on it.
+- `POST /v1/locks/{id}/cancel` takes `maxCost`: above it the call is refused with `422 PRICE_MOVED` and `detail.cost` holds the new cost.
+- `POST /v1/sandbox/partner/activate` activates your payout address on the sandbox's FeeRouter, free, so markups work in the sandbox (hosted or local).
+- The faucet sends 15 test USDC per grant (was 25 USDC and 25 EURC); send `eurc: true` to also get 15 test EURC. At most 300 test USDC a day across all organisations; past that `503 FAUCET_EMPTY` with `Retry-After`.
+- Every `/v1/sandbox` route answers `422 NOT_AVAILABLE_IN_MODE` outside the sandbox (never 404).
+- The OpenAPI spec describes every webhook event under `webhooks:`, with the `Certa-Signature` header.
 
 ## 0.1.0 (2026-12-03)
 

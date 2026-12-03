@@ -68,6 +68,12 @@ services:
       PRICER_PRIVATE_KEY: ${PRICER_PRIVATE_KEY:?}
       FAUCET_PRIVATE_KEY: ${FAUCET_PRIVATE_KEY:?}
       SANDBOX_TIME_TRAVEL_PRIVATE_KEY: ${SANDBOX_TIME_TRAVEL_PRIVATE_KEY:?}
+      # FeeRouter admin on the sandbox contracts only: partner markups with no manual step.
+      SANDBOX_PARTNER_ADMIN_PRIVATE_KEY: ${SANDBOX_PARTNER_ADMIN_PRIVATE_KEY:?}
+      # Faucet amounts in minor units (6 decimals); empty means the defaults.
+      SANDBOX_FAUCET_USDC_MINOR: ${SANDBOX_FAUCET_USDC_MINOR:-}
+      SANDBOX_FAUCET_EURC_MINOR: ${SANDBOX_FAUCET_EURC_MINOR:-}
+      SANDBOX_FAUCET_DAILY_USDC_MINOR: ${SANDBOX_FAUCET_DAILY_USDC_MINOR:-}
       CERTA_MOCK_KYB_DELAY_SECONDS: "5"
       # Proxy addresses or hop count to trust for the client IP (Coolify's proxy). Optional.
       API_TRUST_PROXY: ${API_TRUST_PROXY:-}
@@ -126,6 +132,10 @@ services:
       args:
         NEXT_PUBLIC_CERTA_SANDBOX_API_URL: ${CERTA_API_URL:?public sandbox API URL}
         CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+        # Umami (deploy/compose.analytics.yml). Unset: the docs load no analytics script.
+        NEXT_PUBLIC_UMAMI_SRC: ${NEXT_PUBLIC_UMAMI_SRC:-}
+        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}
+        NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID:-}
     restart: unless-stopped
 
 volumes:

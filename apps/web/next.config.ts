@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
+import createMDX from "@next/mdx";
 import type { NextConfig } from "next";
 
 const repoRoot = path.join(import.meta.dirname, "../..");
@@ -22,6 +23,16 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   turbopack: { root: repoRoot },
+  // W6: the first redesign's pages moved; old links keep working (308).
+  async redirects() {
+    return [
+      { source: "/hedging", destination: "/crypto-companies", permanent: true },
+      { source: "/treasury", destination: "/platforms", permanent: true },
+    ];
+  },
 };
 
-export default nextConfig;
+// Blog posts are MDX files imported by app/blog (W12); no MDX pages.
+const withMDX = createMDX({ extension: /\.mdx$/ });
+
+export default withMDX(nextConfig);

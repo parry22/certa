@@ -125,9 +125,9 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
   "sandbox-testing": () => (
     <>
       <p>
-        The sandbox tools let you reach every outcome in minutes. They work only with{" "}
-        <code>sk_test_</code> keys; live keys get{" "}
-        <Link href="/errors#not_available_in_mode">NOT_AVAILABLE_IN_MODE</Link>.
+        The sandbox tools let you reach every outcome in minutes. They work only in the sandbox,
+        with <code>sk_test_</code> keys; anywhere else every sandbox route answers <code>422</code>{" "}
+        <Link href="/errors#not_available_in_mode">NOT_AVAILABLE_IN_MODE</Link> (never 404).
       </p>
       <h2>Test funds</h2>
       <Code>{guideSample("sandbox-testing.ts", "faucet")}</Code>

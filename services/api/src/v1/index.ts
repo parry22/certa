@@ -6,7 +6,7 @@ import type { FastifyError, FastifyInstance } from "fastify";
 import type { PrismaClient } from "@certa/db";
 import type { CertaConfig } from "@certa/config";
 import type { EmailSender, WalletScreening } from "@certa/adapters";
-import type { KybChecks, RequestLimiter, SecretBox } from "@certa/platform";
+import type { GoogleIdTokens, KybChecks, RequestLimiter, SecretBox } from "@certa/platform";
 import { registerAccount } from "./account.js";
 import { registerCustomers } from "./customers.js";
 import { registerCancel, registerLimits, registerLocks, type LockChain } from "./locks.js";
@@ -34,6 +34,8 @@ export interface V1Deps {
   docsBase: string;
   /** Base of the sign-in link in emails (CERTA_APP_URL). */
   appUrl: string;
+  /** Checks Google ID tokens for sign-in (GOOGLE_CLIENT_IDS). Unset: that route answers 503. */
+  google?: GoogleIdTokens | null;
   now?: () => Date;
   /** The quote engine. Null: quote and rate routes answer 503 (no signer or LockManager). */
   quoting: QuotingDeps | null;
@@ -117,6 +119,7 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     email: d.email,
     appUrl: d.appUrl,
     secureCookies,
+    google: d.google ?? null,
   });
 
   registerQuotes(router, d.quoting);

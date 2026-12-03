@@ -1,0 +1,40 @@
+{/* Draft (W12): every statement is taken from docs/decisions.md. Not published until the owner approves the text. */}
+
+A business that holds USDC and pays in euros carries the EUR/USD rate between today and the
+day it pays. The payment is known; the number of euros it costs is not. Over a year of
+EUR/USD moves, that gap is a real figure on a real invoice.
+
+## What a lock fixes
+
+A {props.name} lock fixes how much EURC you receive for your USDC on a chosen date. You
+choose the amount and the maturity, from 1 hour to 365 days, by a number of seconds or an
+exact date. At maturity you receive the locked amount exactly. Our first lock on Arc testnet
+sold 5 USDC at 0.918 and paid out exactly 4.59 EURC: 4,590,000 minor units, checked by the
+script that ran it.
+
+Short locks are there too. Locks from 1 hour to 72 hours cover weekends and intraday gaps for
+OTC desks, ramps and liquidity providers.
+
+## How the price is built
+
+The rate starts from the fair forward by covered interest parity:
+F = S × (1 + r_EUR·t) / (1 + r_USD·t), with reference rates for the euro (€STR) and the
+dollar (SOFR). To that we add the cost of hedging the lock, a risk buffer and the fee. The
+fee is 0.30% of the USDC notional. Every rounding goes against the customer by at most one
+minor unit, and the amounts are integers end to end: no floating point.
+
+Each quote is signed (EIP-712) and expires after 30 seconds. You see the rate, the fee, the
+deposit and the maturity before you sign.
+
+## What you put down
+
+You pay the fee and a deposit in USDC when the lock is created. The deposit is a share of
+the notional set by the quote (5% today) and bounded on-chain between 5% and 10%. It is held
+in escrow for that lock. If you have not delivered your side 48 hours after maturity, the
+lock defaults and the deposit goes to the pool.
+
+## What you keep
+
+Your bank, exchange and wallets stay as they are.
+
+{props.name} runs on Arc testnet today, with test tokens only.

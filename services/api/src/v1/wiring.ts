@@ -29,7 +29,7 @@ import {
 import { systemClock } from "@certa/adapters";
 import type { QuotingDeps } from "./quotes.js";
 import type { LockChain } from "./locks.js";
-import type { SandboxChain } from "./sandbox.js";
+import { faucetAmountsFromEnv, type SandboxChain } from "./sandbox.js";
 
 /** Anvil's well-known account 0: a public test key, only ever used on the local chain. */
 const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -134,10 +134,11 @@ const SANDBOX_ABI = parseAbi([
  * SANDBOX_TIME_TRAVEL_PRIVATE_KEY, and the faucet wallet FAUCET_PRIVATE_KEY. Both fall back to
  * anvil's public key 0 on the local chain. Null outside local and sandbox.
  *
- * Partner activation (FeeRouter.setPartner) needs FeeRouter's admin role, which only the
- * deployer holds. Only a local run of the sandbox deployment has it: anvil's key 0 deployed
- * the contracts and is the time-travel key there. The hosted sandbox's keys each hold one
- * role, so activation stays off there (and on every main deployment).
+ * Partner activation (FeeRouter.setPartner) needs FeeRouter's admin role on the sandbox
+ * deployment. The hosted sandbox holds it in SANDBOX_PARTNER_ADMIN_PRIVATE_KEY (granted by
+ * DeploySandbox with SANDBOX_PARTNER_ADMIN, or GrantSandboxPartnerAdmin for an existing
+ * deployment); a local run falls back to anvil's key 0, which deployed the contracts. Never on
+ * a main deployment: its FeeRouter admin is a person.
  */
 export function sandboxChainFromConfig(
   config: CertaConfig,
@@ -169,7 +170,10 @@ export function sandboxChainFromConfig(
   const faucet = signer(faucetKey);
   const feeRouter = c.FeeRouter as Address | undefined;
   const adminKey =
-    config.env === "local" && config.deployment === "sandbox" && feeRouter ? timeKey : undefined;
+    config.deployment === "sandbox" && feeRouter
+      ? (((env.SANDBOX_PARTNER_ADMIN_PRIVATE_KEY || undefined) as Hex | undefined) ??
+        (config.env === "local" ? timeKey : undefined))
+      : undefined;
   const token = (t: "USDC" | "EURC") => config.tokens[t].address as Address;
   const balance = (t: "USDC" | "EURC") =>
     client.readContract({
@@ -208,6 +212,7 @@ export function sandboxChainFromConfig(
       return { usdc, eurc };
     },
     faucetAddress: faucet.account.address,
+    faucetAmounts: faucetAmountsFromEnv(env),
     activatePartner:
       adminKey && feeRouter
         ? (partnerId, payout) =>

@@ -392,6 +392,31 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/auth/google": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Exchange a Google ID token for a session cookie (Certa's own apps)
+     * @description The app runs Google's OAuth code flow on its server and sends the `id_token` Google
+     *     returned. The API checks Google's RS256 signature, the issuer, that the audience is one
+     *     of its configured OAuth clients, the expiry and age, and that Google verified the email
+     *     address. The user is created on first sign-in. Answers like `POST /v1/auth/session`.
+     *     `503 UNAVAILABLE` when Google sign-in is not configured (`GOOGLE_CLIENT_IDS`) or Google's
+     *     keys cannot be fetched.
+     */
+    post: operations["createGoogleSession"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/me": {
     parameters: {
       query?: never;
@@ -519,10 +544,12 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Send test USDC and EURC to a wallet
-     * @description Sandbox only. Sends 25 test USDC and 25 test EURC on Arc testnet to one of your
-     *     customers' wallets (their Certa-held sandbox wallet by default), once per organisation
-     *     every 24 hours. The tokens have no value.
+     * Send test USDC (and EURC if asked) to a wallet
+     * @description Sandbox only. Sends 15 test USDC on Arc testnet to one of your customers' wallets (their
+     *     Certa-held sandbox wallet by default), and 15 test EURC too when `eurc` is true (only
+     *     `buy_base` locks need EURC). Once per organisation every 24 hours, and at most 300 test
+     *     USDC a day across all organisations: past that it answers `503 FAUCET_EMPTY` with
+     *     `Retry-After`. The tokens have no value; please take only what you need.
      */
     post: operations["sandboxFaucet"];
     delete?: never;
@@ -548,9 +575,9 @@ export interface paths {
      *     USDC with no value; by default they go back to the sandbox faucet. A sandbox sign-up is
      *     activated this way automatically. Needs the `admin` scope.
      *
-     *     Only where the API holds FeeRouter's admin key for the sandbox contracts (a local run
-     *     with `CERTA_DEPLOYMENT=sandbox`); elsewhere it answers `422 NOT_AVAILABLE_IN_MODE` and
-     *     Certa activates partners by hand. Never on the main deployment.
+     *     Works in the hosted sandbox and in a local run with `CERTA_DEPLOYMENT=sandbox`: the API
+     *     holds FeeRouter's admin role on the sandbox contracts only. Free (test gas only). Never
+     *     on the main deployment, where it answers `422 NOT_AVAILABLE_IN_MODE`.
      */
     post: operations["activateSandboxPartner"];
     delete?: never;
@@ -2145,6 +2172,42 @@ export interface operations {
       429: components["responses"]["RateLimited"];
     };
   };
+  createGoogleSession: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @description The ID token (a JWT) from Google's token endpoint. */
+          idToken: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Signed in. The session is in the `certa_session` cookie. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Me"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
   getMe: {
     parameters: {
       query?: never;
@@ -2391,6 +2454,11 @@ export interface operations {
           customerId: components["schemas"]["Uuid"];
           /** @description One of the customer's wallets. Default the Certa-held sandbox wallet. */
           wallet?: components["schemas"]["Address"];
+          /**
+           * @description Also send test EURC, for `buy_base` locks. Default false.
+           * @default false
+           */
+          eurc?: boolean;
         };
       };
     };

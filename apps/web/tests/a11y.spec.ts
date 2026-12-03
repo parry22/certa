@@ -4,10 +4,23 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { POSTS } from "../content/blog/posts";
 
 const axeSource = readFileSync(fileURLToPath(import.meta.resolve("axe-core/axe.min.js")), "utf8");
 
-const PAGES = ["/", "/hedging", "/pricing", "/treasury", "/demo", "/demo?kind=pool", "/legal"];
+const PAGES = [
+  "/",
+  "/crypto-companies",
+  "/agencies",
+  "/platforms",
+  "/pool",
+  "/pricing",
+  "/security",
+  "/legal",
+  "/blog",
+  "/demo",
+  "/demo?kind=pool",
+];
 
 async function axeViolations(page: Page): Promise<string[]> {
   await page.addScriptTag({ content: axeSource });
@@ -56,6 +69,30 @@ test("internal links and anchors resolve", async ({ page, request }) => {
     }
   }
   expect(seen.size).toBeGreaterThan(5);
+});
+
+test("old paths redirect permanently to the moved pages", async ({ request }) => {
+  for (const [from, to] of [
+    ["/hedging", "/crypto-companies"],
+    ["/treasury", "/platforms"],
+  ] as const) {
+    const res = await request.get(from, { maxRedirects: 0 });
+    expect(res.status(), from).toBe(308);
+    expect(new URL(res.headers()["location"]!, "http://x").pathname, from).toBe(to);
+  }
+});
+
+test("draft blog posts are hidden in the production build", async ({ page, request }) => {
+  const sitemap = await (await request.get("/sitemap.xml")).text();
+  for (const post of POSTS) {
+    const status = (await request.get(`/blog/${post.slug}`)).status();
+    expect(status, post.slug).toBe(post.published ? 200 : 404);
+    expect(sitemap.includes(`/blog/${post.slug}`), post.slug).toBe(post.published);
+  }
+  if (!POSTS.some((p) => p.published)) {
+    await page.goto("/blog");
+    await expect(page.locator("main")).toContainText("No posts yet");
+  }
 });
 
 test("calculators show fee, deposit, maturity date and counterparty, labelled when the API is down", async ({

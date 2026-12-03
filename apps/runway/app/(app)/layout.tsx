@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { AppShell } from "../../components/app-shell";
-import { readKey } from "../../lib/certa";
+import { hasSession } from "../../lib/certa";
 
 export default async function SignedInLayout({ children }: { children: ReactNode }) {
-  if (!(await readKey())) redirect("/sign-in");
+  if (!(await hasSession())) redirect("/sign-in");
   return <AppShell>{children}</AppShell>;
 }

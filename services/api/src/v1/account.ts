@@ -1,21 +1,23 @@
 /**
- * Account routes for Certa's own apps (decision P4): magic-link sign-in, the session, the
- * signed-in user, organisations and API keys. API keys cannot reach these: a leaked key can
- * never mint another key.
+ * Account routes for Certa's own apps (decision P4): Google sign-in (magic links are kept but
+ * have no email sender), the session, the signed-in user, organisations and API keys. API keys
+ * cannot reach these: a leaked key can never mint another key.
  */
 import { randomBytes } from "node:crypto";
 import type { EmailSender } from "@certa/adapters";
 import {
   Auth,
+  GoogleUnavailableError,
   audit,
   modeOf,
   newApiKey,
   type Db,
+  type GoogleIdTokens,
   type Role,
   type Scope,
   type SessionUser,
 } from "@certa/platform";
-import { notFound } from "./errors.js";
+import { ApiError, notFound } from "./errors.js";
 import { sessionCookie, type V1Router } from "./router.js";
 
 export interface AccountDeps {
@@ -24,6 +26,8 @@ export interface AccountDeps {
   /** Where the sign-in link points: `${appUrl}/sign-in?token=…`. */
   appUrl: string;
   secureCookies: boolean;
+  /** Checks Google ID tokens. Null: GOOGLE_CLIENT_IDS is unset and Google sign-in answers 503. */
+  google: GoogleIdTokens | null;
 }
 
 type OrgRow = { id: string; name: string; mode: string; createdAt: Date };
@@ -96,6 +100,44 @@ export function registerAccount(r: V1Router, d: AccountDeps): void {
     const auth = new Auth({ db: c.db, env: d.env, now: () => c.now });
     const { sessionToken, user } = await auth.signIn(c.body.token);
     await audit(c.db, { actor: `user:${user.email}` }, "session.created", `user:${user.id}`);
+    return {
+      status: 201,
+      body: await me(c.db, user, d.env),
+      headers: { "Set-Cookie": sessionCookie(sessionToken, d.secureCookies) },
+    };
+  });
+
+  // Public, so the router limits it per address, like the magic link. Google's keys are cached,
+  // so the check inside the transaction rarely waits on the network (jose gives up after 5 s).
+  // A replay returns the user without the cookie (headers are never stored), so a replayed
+  // request never hands out the session again.
+  r.op<{ idToken: string }>("createGoogleSession", { kind: "public" }, async (c) => {
+    if (!d.google) {
+      throw new ApiError(
+        503,
+        "UNAVAILABLE",
+        "Google sign-in is not configured here: set GOOGLE_CLIENT_IDS on the API.",
+      );
+    }
+    let email: string;
+    try {
+      ({ email } = await d.google.verify(c.body.idToken, c.now));
+    } catch (e) {
+      if (e instanceof GoogleUnavailableError) {
+        c.req.log.warn({ error: e.message }, "Google keys unavailable");
+        throw new ApiError(
+          503,
+          "UNAVAILABLE",
+          "Could not reach Google to check the sign-in. Retry shortly.",
+        );
+      }
+      throw e;
+    }
+    const auth = new Auth({ db: c.db, env: d.env, now: () => c.now });
+    const { sessionToken, user } = await auth.signInVerified(email);
+    await audit(c.db, { actor: `user:${user.email}` }, "session.created", `user:${user.id}`, {
+      after: { method: "google" },
+    });
     return {
       status: 201,
       body: await me(c.db, user, d.env),

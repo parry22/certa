@@ -2,6 +2,7 @@
 
 import { useActionState, useRef, useState } from "react";
 import { requestInterest } from "../app/demo/actions";
+import { messages } from "../lib/i18n";
 import type { InterestState } from "../lib/interest";
 import { LINKS, type InterestKind } from "../lib/links";
 
@@ -33,6 +34,7 @@ function newIdempotencyKey(): string {
 }
 
 export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
+  const t = messages().form;
   const [state, action, pending] = useActionState(requestInterest, INITIAL);
   const [product, setProduct] = useState<Product>(PRODUCT_FOR_KIND[kind]);
   // Controlled, so a failed send keeps what the visitor typed (React resets forms after actions).
@@ -54,12 +56,10 @@ export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
   }
 
   return (
-    <form action={submit} className="fyn-card rounded-2xl p-7 sm:p-9" aria-label="Book a demo">
-      <h2 className="text-xl font-medium text-white">Request institutional onboarding</h2>
+    <form action={submit} className="fyn-card rounded-2xl p-7 sm:p-9" aria-label={t.submit}>
+      <h2 className="text-xl font-medium text-white">{t.title}</h2>
       <p className="mt-1.5 text-[14px] text-[#8c8c8c]" role="status" aria-live="polite">
-        {sent
-          ? "Request received—our desk will reply within one business day."
-          : "Share your currency flows and target volume to receive dashboard and API access."}
+        {sent ? t.sent : t.intro}
       </p>
       {state.status === "error" ? (
         <p
@@ -81,7 +81,7 @@ export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
               htmlFor="d-email"
               className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#808080] uppercase"
             >
-              Work email
+              {t.email}
             </label>
             <input
               id="d-email"
@@ -100,7 +100,7 @@ export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
               htmlFor="d-company"
               className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#808080] uppercase"
             >
-              Company
+              {t.company}
             </label>
             <input
               id="d-company"
@@ -121,7 +121,7 @@ export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
             id="d-product-label"
             className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#808080] uppercase"
           >
-            Primary use case
+            {t.useCase}
           </span>
           <div className="mt-2 grid grid-cols-2 gap-2">
             {PRODUCTS.map((p) => (
@@ -147,7 +147,7 @@ export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
             htmlFor="d-volume"
             className="font-mono-ui block text-[11px] tracking-[0.12em] text-[#808080] uppercase"
           >
-            Estimated monthly volume
+            {t.volume}
           </label>
           <select
             id="d-volume"
@@ -163,7 +163,7 @@ export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
         </div>
 
         <button type="submit" className="fyn-pill-light h-11 w-full justify-center">
-          <span>{pending ? "Sending…" : "Book a demo"}</span>
+          <span>{pending ? t.sending : t.submit}</span>
           <span aria-hidden="true">›</span>
         </button>
       </fieldset>
@@ -176,7 +176,7 @@ export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
             rel="noreferrer"
             className="fyn-link-underline justify-center"
           >
-            <span>Pick a time</span>
+            <span>{t.pickTime}</span>
             <span className="fyn-arrow" aria-hidden="true">
               ↗
             </span>

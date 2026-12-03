@@ -21,7 +21,7 @@ const quote = await certa.quotes.create({
 // prettier-ignore
 {
 // #region faucet
-await certa.sandbox.faucet({ customerId });  // 25 USDC (and 25 EURC if available), once a day
+await certa.sandbox.faucet({ customerId });  // 15 USDC, once a day; { eurc: true } adds 15 EURC
 // #endregion
 }
 

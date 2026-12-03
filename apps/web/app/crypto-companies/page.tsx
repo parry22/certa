@@ -56,7 +56,7 @@ const COMPARISON = [
   { dim: "Collateral", certa: "5–10% segregated per-lock escrow", bank: "Credit lines and margin" },
 ];
 
-export default function HedgingPage() {
+export default function CryptoCompaniesPage() {
   const name = productName();
 
   return (

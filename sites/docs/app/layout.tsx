@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { BrandMark } from "@certa/ui";
+import { Umami } from "../components/umami";
 import { NAV, PRODUCT } from "../lib/site";
 import "./globals.css";
 
@@ -74,6 +75,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <span>Sandbox runs on Arc testnet with test tokens only.</span>
           </div>
         </footer>
+        <Umami />
       </body>
     </html>
   );

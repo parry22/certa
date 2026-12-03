@@ -1,0 +1,84 @@
+name: Release
+
+# Publishes @certa/sdk and @certa/widget to npm and `certa` to PyPI (Phase 5, decision X13;
+# approved 2026-12-03). Runs only on a version tag pushed by a person, e.g. `v0.1.0`, and only
+# when the tag matches every package's version. Nothing publishes from a pull request.
+#
+# Before the first tag, the owner sets up:
+#   - npm: the `@certa` scope (an npm org you own) and an automation token as the repository
+#     secret NPM_TOKEN.
+#   - PyPI: a "trusted publisher" for the `certa` project pointing at this repository, this
+#     workflow file (release.yml) and the environment `pypi`. No PyPI token is stored.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag matches every package version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          sdk=$(node -p "require('./packages/sdk/package.json').version")
+          widget=$(node -p "require('./packages/widget/package.json').version")
+          py=$(sed -n 's/^version = "\(.*\)"/\1/p' sdks/python/pyproject.toml)
+          echo "tag=$tag sdk=$sdk widget=$widget python=$py"
+          test "$tag" = "$sdk" && test "$tag" = "$widget" && test "$tag" = "$py"
+
+  npm:
+    needs: versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build test --filter=@certa/sdk --filter=@certa/widget
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
+        run: |
+          test -n "$NODE_AUTH_TOKEN" || { echo "NPM_TOKEN is not set"; exit 1; }
+          pnpm --filter @certa/sdk publish --access public --no-git-checks
+          pnpm --filter @certa/widget publish --access public --no-git-checks
+
+  pypi:
+    needs: versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # PyPI trusted publishing
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Test
+        run: uv run --python 3.12 --with pytest --with httpx --no-project pytest -q
+      - name: Build
+        run: uv build
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdks/python/dist

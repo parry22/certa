@@ -11,7 +11,7 @@ const FOOTER_NOTE = "Arc testnet only. Test USDC and EURC; no real funds.";
 function footerLinks(web: string) {
   return [
     { label: "Website", href: web },
-    { label: "Hedging", href: `${web}/hedging` },
+    { label: "Hedging", href: `${web}/crypto-companies` },
     { label: "Pricing", href: `${web}/pricing` },
     { label: "Legal", href: `${web}/legal` },
   ];

@@ -7,6 +7,8 @@
  *   pool reserves:     CertaPool.reservedAssets vs the reserves of the active locks, on-chain
  *                      and in the mirror
  *   venue vs fills:    each venue's position vs the signed sum of our recorded fills
+ *                      (skipped while venues are mocks: their positions live in the hedger's
+ *                      memory and start again from zero on a restart; `checked.venues` is 0)
  *
  * Any mismatch is saved with the run, opens a hard risk event and pauses new locks. The event
  * stays open until a person reviews it (the risk monitor does not close it).
@@ -15,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import type { Clock, FxVenue } from "@certa/adapters";
 import type { Pair } from "@certa/types";
 import { netExposure, type LockSide, type LockStatus, type LockView } from "./exposure.js";
+import type { LoopLog } from "./loops.js";
 import { RECONCILIATION_RULE, type RiskActions } from "./risk-monitor.js";
 import type {
   HedgeStore,
@@ -256,4 +259,42 @@ export class Reconciler {
     await this.d.runs.save(rec);
     return rec;
   }
+}
+
+/** One reconciliation run as the workers log and return it. */
+export interface ReconcileSummary {
+  id: string;
+  ok: boolean;
+  mismatches: number;
+}
+
+/**
+ * Run reconciliation once per UTC day (D8): the first run after each UTC midnight, checked
+ * every `checkEveryMs`. `run` also serves an on-demand run (the risk queue's "reconcile" job).
+ * A failed run is logged; the next day's run is tried as usual.
+ */
+export function dailyReconciliation(
+  reconciler: Pick<Reconciler, "run">,
+  log: LoopLog,
+  opts: { now?: () => Date; checkEveryMs?: number } = {},
+): { run: () => Promise<ReconcileSummary>; stop: () => void } {
+  const now = opts.now ?? (() => new Date());
+  const day = () => now().toISOString().slice(0, 10);
+  const run = async (): Promise<ReconcileSummary> => {
+    const r = await reconciler.run();
+    log[r.ok ? "info" : "error"](
+      { run: r.id, mismatches: r.mismatches.length, checked: r.checked },
+      "reconciliation",
+    );
+    return { id: r.id, ok: r.ok, mismatches: r.mismatches.length };
+  };
+  let lastDay = day();
+  const timer = setInterval(() => {
+    const today = day();
+    if (today === lastDay) return;
+    lastDay = today;
+    run().catch((err: unknown) => log.error({ err }, "reconciliation failed"));
+  }, opts.checkEveryMs ?? 60_000);
+  timer.unref?.();
+  return { run, stop: () => clearInterval(timer) };
 }

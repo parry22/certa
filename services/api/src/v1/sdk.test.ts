@@ -53,7 +53,7 @@ describe.skipIf(!url)("@certa/sdk against /v1", { timeout: 60_000 }, () => {
       "approved",
     );
     const grant = await certa.sandbox.faucet({ customerId: customer.id });
-    expect(grant.usdc).toBe("25000000");
+    expect(grant.usdc).toBe("15000000");
 
     const quote = await certa.quotes.create({
       pair: "USDC/EURC",
@@ -96,5 +96,36 @@ describe.skipIf(!url)("@certa/sdk against /v1", { timeout: 60_000 }, () => {
     const err = await certa.quotes.get("00000000-0000-4000-8000-000000000000").catch((e) => e);
     expect(err).toBeInstanceOf(CertaError);
     expect(err).toMatchObject({ status: 404, code: "NOT_FOUND" });
+  });
+
+  it("signs in with Google, makes an organisation and manages its keys with the session", async () => {
+    const fetch = injectFetch(h);
+    const idToken = await h.googleIdToken();
+    const { me, sessionToken } = await Certa.signInWithGoogle(
+      "http://api.test",
+      { idToken },
+      { fetch },
+    );
+    expect(me.organisations).toEqual([]);
+    const user = new Certa({ session: { token: sessionToken }, baseUrl: "http://api.test", fetch });
+    const org = await user.account.createOrganisation({ name: "Google partner" });
+    expect((await user.account.me()).organisations.map((o) => o.id)).toEqual([org.id]);
+
+    const inOrg = new Certa({
+      session: { token: sessionToken, organisation: org.id },
+      baseUrl: "http://api.test",
+      fetch,
+    });
+    const key = await inOrg.apiKeys.create({ name: "server", scopes: ["read", "quote"] });
+    expect(key.secret).toMatch(/^sk_test_/);
+    // The new key works (and, being a key, could never reach apiKeys: account.test.ts).
+    const byKey = new Certa({ apiKey: key.secret, baseUrl: "http://api.test", fetch });
+    await byKey.limits.get();
+    expect((await inOrg.apiKeys.list()).data.map((k) => k.id)).toEqual([key.id]);
+    expect((await inOrg.apiKeys.revoke(key.id)).revokedAt).not.toBeNull();
+    await expect(byKey.limits.get()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    await inOrg.account.signOut();
+    await expect(user.account.me()).rejects.toMatchObject({ status: 401 });
   });
 });

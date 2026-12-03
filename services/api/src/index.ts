@@ -2,7 +2,12 @@ import { loadConfig } from "@certa/config";
 import { createAdapters } from "@certa/adapters";
 import { createDb, pingDb, requireAppRole } from "@certa/db";
 import { PrismaReconciliationStore } from "@certa/hedging";
-import { RedisRequestLimiter, secretBoxFor } from "@certa/platform";
+import {
+  GoogleIdTokens,
+  RedisRequestLimiter,
+  googleClientIds,
+  secretBoxFor,
+} from "@certa/platform";
 import { createHealthRedis, createRedis, onShutdown, pingRedis } from "@certa/runtime";
 import { buildApi, trustProxyFrom } from "./app.js";
 import { lockChainFromConfig, quotingFromEnv, sandboxChainFromConfig } from "./v1/wiring.js";
@@ -23,6 +28,8 @@ const adapters = createAdapters(
   mockKybDelay ? { mockKybApproveAfterMs: Number(mockKybDelay) * 1000 } : {},
 );
 const quoting = quotingFromEnv(config, adapters, db, limits);
+// Google sign-in for the apps: the OAuth client ids whose ID tokens are accepted.
+const googleIds = googleClientIds(process.env.GOOGLE_CLIENT_IDS);
 const app = buildApi({
   config,
   adapters,
@@ -37,6 +44,7 @@ const app = buildApi({
     limiter: new RedisRequestLimiter(limits),
     docsBase: process.env.CERTA_DOCS_URL || "https://docs.certa.example",
     appUrl: process.env.CERTA_APP_URL || "http://localhost:3000",
+    google: googleIds.length > 0 ? new GoogleIdTokens({ clientIds: googleIds }) : null,
     quoting,
     chain: lockChainFromConfig(config),
     sandbox: sandboxChainFromConfig(config),
@@ -46,6 +54,9 @@ const app = buildApi({
     secretBox: secretBoxFor(config.env, process.env.CERTA_ENCRYPTION_KEY ?? ""),
   },
 });
+if (googleIds.length === 0) {
+  app.log.warn("Google sign-in disabled: set GOOGLE_CLIENT_IDS to the apps' OAuth client ids.");
+}
 if (!quoting) {
   app.log.warn(
     "Quotes disabled: set PRICER_PRIVATE_KEY and deploy LockManager (contracts/deployments) to enable them.",

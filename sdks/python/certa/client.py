@@ -1,4 +1,5 @@
-"""The Certa API client (sync, on httpx).
+"""The Certa API client (sync, on httpx). One client per API key, or (Certa's own apps, on
+their servers) per signed-in session.
 
 - Every POST gets an Idempotency-Key (a fresh UUID unless you pass one), kept across
   retries, so a retried request never does the work twice.
@@ -13,11 +14,13 @@ from __future__ import annotations
 
 import builtins
 import random
+import re
 import sys
 import time
 import uuid
 from collections.abc import Iterator, Mapping
-from typing import Any, Callable, TypeVar, cast
+from typing import Any, Callable, TypedDict, TypeVar, cast
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -28,6 +31,8 @@ else:
 
 from .errors import CertaError
 from .models import (
+    ApiKey,
+    ApiKeyWithSecret,
     Cancellation,
     Customer,
     CustomerToken,
@@ -37,6 +42,8 @@ from .models import (
     Limits,
     Lock,
     LockWithTransactions,
+    Me,
+    Organisation,
     Quote,
     Rates,
     SandboxAccount,
@@ -50,7 +57,7 @@ from .models import (
     EventType as CertaEventType,
 )
 
-__all__ = ["DEFAULT_BASE_URL", "Certa"]
+__all__ = ["DEFAULT_BASE_URL", "Certa", "GoogleSignIn"]
 
 DEFAULT_BASE_URL = "https://api.certa.xyz"
 T = TypeVar("T")
@@ -59,6 +66,16 @@ Page = dict[str, Any]
 
 # Retry-After values above this are raised to the caller instead of slept through.
 _MAX_RETRY_AFTER_S = 60
+# The session cookie the API sets on sign-in.
+_SESSION_COOKIE = "certa_session"
+_SESSION_RE = re.compile(rf"^{_SESSION_COOKIE}=([^;]*)")
+
+
+class GoogleSignIn(TypedDict):
+    """What Certa.sign_in_with_google returns: the user and the session token."""
+
+    me: Me
+    session_token: str
 
 
 def _backoff(attempt: int) -> float:
@@ -324,16 +341,21 @@ class Events(_Resource):
 
 
 class Sandbox(_Resource):
-    """Testing tools; they exist only in the sandbox (Arc testnet)."""
+    """Testing tools; they work only in the sandbox (Arc testnet).
+
+    Anywhere else they raise CertaError with status 422 and code NOT_AVAILABLE_IN_MODE.
+    """
 
     def faucet(
         self,
         customer_id: str,
         *,
         wallet: str | None = None,
+        eurc: bool = False,
         idempotency_key: str | None = None,
     ) -> FaucetGrant:
-        body = _clean({"customerId": customer_id, "wallet": wallet})
+        """15 test USDC once a day; eurc=True adds 15 test EURC (only buy_base needs it)."""
+        body = _clean({"customerId": customer_id, "wallet": wallet, "eurc": eurc or None})
         return self._c.request(
             "POST", "/v1/sandbox/faucet", body=body, idempotency_key=idempotency_key
         )
@@ -369,7 +391,7 @@ class Sandbox(_Resource):
     def activate_partner(
         self, *, payout: str | None = None, idempotency_key: str | None = None
     ) -> SandboxPartner:
-        """Activate your payout address for markups (a local sandbox run; test USDC only)."""
+        """Activate your payout address for markups (sandbox only, free; test USDC only)."""
         return self._c.request(
             "POST",
             "/v1/sandbox/partner/activate",
@@ -378,22 +400,74 @@ class Sandbox(_Resource):
         )
 
 
+class Account(_Resource):
+    """The signed-in user and their organisations, and signing out. Session only."""
+
+    def me(self) -> Me:
+        return self._c.request("GET", "/v1/me")
+
+    def create_organisation(self, name: str, *, idempotency_key: str | None = None) -> Organisation:
+        """A new organisation (test mode in the sandbox), with the user as owner."""
+        return self._c.request(
+            "POST", "/v1/organisations", body={"name": name}, idempotency_key=idempotency_key
+        )
+
+    def sign_out(self) -> Any:
+        """End the session: the token stops working."""
+        return self._c.request("DELETE", "/v1/auth/session")
+
+
+class ApiKeys(_Resource):
+    """The organisation's API keys. Session only, with organisation set: an API key can never
+    list or mint keys. Creating and revoking need the owner or admin role."""
+
+    def create(
+        self, name: str, scopes: builtins.list[str], *, idempotency_key: str | None = None
+    ) -> ApiKeyWithSecret:
+        """The secret is in this response only."""
+        res, replayed = self._c._send(
+            "POST",
+            "/v1/api-keys",
+            body={"name": name, "scopes": scopes},
+            idempotency_key=idempotency_key,
+        )
+        key = res.get("id") if isinstance(res, dict) else None
+        return _require_secret(res, replayed, "secret", f"Revoke key {key} and create another.")
+
+    def list(self) -> dict[str, builtins.list[ApiKey]]:
+        return self._c.request("GET", "/v1/api-keys")
+
+    def revoke(self, key_id: str) -> ApiKey:
+        return self._c.request("DELETE", f"/v1/api-keys/{key_id}")
+
+
 class Certa:
-    """One client per API key. Use as a context manager, or call close()."""
+    """One client per API key (or session). Use as a context manager, or call close().
+
+    session_token (instead of api_key) is a signed-in session from sign_in_with_google, for
+    Certa's own apps on their servers; organisation says which of the user's organisations to
+    act in (account routes need none).
+    """
 
     def __init__(
         self,
-        api_key: str,
+        api_key: str | None = None,
         *,
+        session_token: str | None = None,
+        organisation: str | None = None,
         base_url: str = DEFAULT_BASE_URL,
         max_retries: int = 2,
         timeout: float = 30.0,
         http_client: httpx.Client | None = None,
     ) -> None:
-        if not api_key:
+        if api_key and session_token:
+            raise ValueError("Certa: pass api_key or session_token, not both.")
+        if not api_key and not session_token:
             raise ValueError("Certa: pass api_key (sk_test_... from the sandbox).")
         self.base_url = base_url.rstrip("/")
         self._key = api_key
+        self._session = session_token
+        self._organisation = organisation
         self._max_retries = max_retries
         self._http = http_client or httpx.Client(timeout=timeout)
         self.quotes = Quotes(self)
@@ -405,6 +479,8 @@ class Certa:
         self.webhooks = Webhooks(self)
         self.events = Events(self)
         self.sandbox = Sandbox(self)
+        self.account = Account(self)
+        self.api_keys = ApiKeys(self)
 
     def __enter__(self) -> Self:
         return self
@@ -437,7 +513,13 @@ class Certa:
         idempotency_key: str | None = None,
     ) -> tuple[Any, bool]:
         """request(), plus whether the API replayed a stored response (Idempotent-Replayed)."""
-        headers = {"authorization": f"Bearer {self._key}", "accept": "application/json"}
+        headers = {"accept": "application/json"}
+        if self._session:
+            headers["cookie"] = f"{_SESSION_COOKIE}={quote(self._session, safe='')}"
+            if self._organisation:
+                headers["certa-organisation"] = self._organisation
+        else:
+            headers["authorization"] = f"Bearer {self._key}"
         if method == "POST":
             headers["idempotency-key"] = idempotency_key or str(uuid.uuid4())
         params = {k: str(v) for k, v in (query or {}).items() if v is not None}
@@ -481,6 +563,37 @@ class Certa:
             if not page.get("hasMore") or not page.get("nextCursor"):
                 return
             params["startingAfter"] = page["nextCursor"]
+
+    @staticmethod
+    def sign_in_with_google(
+        base_url: str,
+        id_token: str,
+        *,
+        forwarded_for: str | None = None,
+        http_client: httpx.Client | None = None,
+    ) -> GoogleSignIn:
+        """Sign in with the ID token Google returned to your server's OAuth callback (Certa's
+        own apps). Pass session_token to Certa(session_token=...). forwarded_for is the
+        visitor's IP, for the API's per-address rate limit."""
+        http = http_client or httpx.Client(timeout=30.0)
+        headers = {"idempotency-key": str(uuid.uuid4()), "accept": "application/json"}
+        if forwarded_for:
+            headers["x-forwarded-for"] = forwarded_for
+        res = http.post(
+            f"{base_url.rstrip('/')}/v1/auth/google", headers=headers, json={"idToken": id_token}
+        )
+        if not res.is_success:
+            raise CertaError.from_response(res)
+        # A replay never carries the cookie (the API does not store it): not signed in.
+        for c in res.headers.get_list("set-cookie"):
+            m = _SESSION_RE.match(c.strip())
+            if m and m.group(1):
+                return {"me": cast(Me, res.json()), "session_token": unquote(m.group(1))}
+        raise CertaError(
+            0,
+            "SECRET_NOT_REPLAYED",
+            "The sign-in answer has no session cookie. Sign in with Google again.",
+        )
 
     @staticmethod
     def signup(
