@@ -10,6 +10,9 @@
  * what is claimable and what Settlement holds, and claims from the wallet once the float covers
  * it. The money only moves from Settlement to the wallet it is owed to.
  *
+ * WindowSettlement (window locks) owes payouts the same way, from a float of its own: the keeper
+ * runs this pass once per settlement contract.
+ *
  * Sandbox and local only (managed wallets exist nowhere else). Safe on two keepers: a second
  * claim of the same payout finds nothing claimable (or reverts NothingToClaim) and is logged.
  */
@@ -20,6 +23,11 @@ import type { Log } from "./jobs.js";
 
 export interface PayoutChain {
   chainId: number;
+  /**
+   * The settlement contract the payouts are owed by, as the indexer names its events:
+   * Settlement (default), or WindowSettlement for window locks (2026-12-04), which owes its own.
+   */
+  contract?: "Settlement" | "WindowSettlement";
   /** Settlement.claimable(token, account): what is owed and not yet claimed. */
   claimable(token: Address, account: Address): Promise<bigint>;
   /** token.balanceOf(Settlement): a claim needs the whole amount there. */
@@ -76,7 +84,7 @@ export async function claimOwedPayouts(
   const events = await db.chainEvent.findMany({
     where: {
       chainId: chain.chainId,
-      contract: "Settlement",
+      contract: chain.contract ?? "Settlement",
       name: { in: ["PaymentDeferred", "Claimed"] },
     },
     select: { name: true, args: true },

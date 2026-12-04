@@ -14,6 +14,8 @@
     "kill-switch": "tsx kill-switch.ts",
     "speed": "tsx speed.ts",
     "sdks": "tsx sdk-quickstarts.ts",
+    "window-locks": "tsx window-locks.ts",
+    "hedge-rules": "tsx hedge-rules.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run"

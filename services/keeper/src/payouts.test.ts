@@ -161,4 +161,29 @@ describe.skipIf(!url)("claimOwedPayouts", { timeout: 30_000 }, () => {
     expect((await claimOwedPayouts(db, chain, open, log)).claimed).toBe(0);
     expect(reads).toBe(0);
   });
+
+  it("claims what WindowSettlement owes from its own events, apart from Settlement's", async () => {
+    await db.chainEvent.create({
+      data: {
+        chainId,
+        blockNumber: 4n,
+        txHash: `0x${randomBytes(32).toString("hex")}`,
+        logIndex: 0,
+        contract: "WindowSettlement",
+        name: "PaymentDeferred",
+        args: { token: USDC, to: managed, amount: "2500000" },
+      },
+    });
+    // Settlement's payout is claimed already (above): nothing for the Settlement pass.
+    const settlement = fakeChain({ claimable: 2_500_000n, held: 10_000_000n });
+    expect((await claimOwedPayouts(db, settlement.chain, open, log)).claimed).toBe(0);
+    const window = fakeChain({ claimable: 2_500_000n, held: 10_000_000n });
+    window.chain.contract = "WindowSettlement";
+    expect(await claimOwedPayouts(db, window.chain, open, log)).toEqual({
+      claimed: 1,
+      waiting: 0,
+      failed: 0,
+    });
+    expect(window.claims).toEqual([{ key, token: USDC }]);
+  });
 });

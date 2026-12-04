@@ -18,10 +18,13 @@
  * settled, nothing is left in escrow or reserved, and the API shows both drawdowns, their
  * lock.drawdown events and the settled lock.
  *
+ * It records one metric result, `window-locks`, like the other scripts of @certa/metrics
+ * (run-all runs it as `window-locks`): FAIL lists every check that failed.
+ *
  * Settings come from the environment only (never the command line, so a key stays out of the
  * shell history and the process list):
- *   CERTA_API_URL                the API (local: http://127.0.0.1:4300)
- *   CERTA_API_KEY                an sk_test_ key with the lock scope
+ *   CERTA_API_URL                the API (default the hosted sandbox; local: http://127.0.0.1:4300)
+ *   CERTA_API_KEY                an sk_test_ key with the lock scope (unset: SKIP)
  *   WINDOW_PROOF_RPC_URL         the chain to check against (default CERTA_RPC_URL, else Arc
  *                                testnet's public RPC); read only, unless a wallet key is set
  *   WINDOW_PROOF_WALLET_KEY      optional: a funded wallet that signs its own transactions
@@ -35,25 +38,22 @@
  *                                contracts/deployments/31337-sandbox.json on the local chain,
  *                                else packages/config/src/deployments.json's "<chainId>-sandbox"
  *
- * Local stack: scripts/metrics/window-locks-local.sh. Hosted sandbox: set CERTA_API_URL,
- * CERTA_API_KEY (and WINDOW_PROOF_WALLET_KEY for your own wallet), then run
- * `pnpm exec tsx scripts/metrics/window-locks.ts` from the repository root. The hosted
- * WindowSettlement needs a float of the receive token for the payouts to be paid, not owed.
+ * Local stack: scripts/metrics/window-locks-local.sh. Hosted sandbox: set CERTA_API_KEY (and
+ * WINDOW_PROOF_WALLET_KEY for your own wallet), then `pnpm --filter @certa/metrics window-locks`.
+ * The hosted WindowSettlement needs a float of the receive token for the payouts to be paid,
+ * not owed.
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-
-// viem from the API's dependencies (this script has no package of its own).
-const require = createRequire(new URL("../../services/api/package.json", import.meta.url));
-const viem = require("viem") as typeof import("viem");
-const viemAccounts = require("viem/accounts") as typeof import("viem/accounts");
-type Address = `0x${string}`;
-type Hex = `0x${string}`;
+import * as viem from "viem";
+import type { Address, Hex } from "viem";
+import * as viemAccounts from "viem/accounts";
+import { apiKey, apiUrl, runId } from "./lib/env.js";
+import { REPO_ROOT, Recorder } from "./lib/report.js";
+import { guard } from "./lib/run.js";
 
 const env = process.env;
-const API = (env.CERTA_API_URL ?? "").replace(/\/+$/, "");
-const KEY = env.CERTA_API_KEY ?? "";
+const API = apiUrl();
 const RPC = env.WINDOW_PROOF_RPC_URL || env.CERTA_RPC_URL || "https://rpc.testnet.arc.io";
 const WALLET_KEY = (env.WINDOW_PROOF_WALLET_KEY || undefined) as Hex | undefined;
 const SIDE = (env.WINDOW_PROOF_SIDE || "sell_base") as "sell_base" | "buy_base";
@@ -70,20 +70,24 @@ const WAD = 10n ** 18n;
 const NATIVE_PER_USDC_MINOR = 10n ** 12n;
 const WINDOW_LOCK_ID_OFFSET = 1_000_000_000_000n;
 
-if (!API || !KEY) throw new Error("Set CERTA_API_URL and CERTA_API_KEY");
 if (SIDE !== "sell_base" && SIDE !== "buy_base") {
   throw new Error("WINDOW_PROOF_SIDE is sell_base or buy_base");
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (msg: string) => console.log(`${new Date().toISOString().slice(11, 19)}  ${msg}`);
-const failures: string[] = [];
+const rec = new Recorder(
+  "window-locks",
+  "Flexible (window) locks",
+  runId(),
+  "a window lock drawn early, mid-window and at expiry: every part correct against the chain",
+);
+const failures = rec.failures;
 let checks = 0;
 function check(what: string, ok: boolean, detail = "") {
   checks++;
   if (ok) return;
-  failures.push(`${what}${detail ? `: ${detail}` : ""}`);
-  console.log(`  FAIL  ${what}${detail ? `: ${detail}` : ""}`);
+  rec.fail(`${what}${detail ? `: ${detail}` : ""}`);
 }
 function same(what: string, got: bigint | string | number, want: bigint | string | number) {
   check(what, String(got) === String(want), `got ${got}, want ${want}`);
@@ -106,7 +110,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
     const res = await fetch(`${API}${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${KEY}`,
+        authorization: `Bearer ${apiKey()}`,
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
         ...(method === "POST" ? { "idempotency-key": `window-proof-${randomUUID()}` } : {}),
       },
@@ -212,12 +216,11 @@ interface Contracts {
 }
 
 function contractsFor(chainId: number): Contracts {
-  const root = new URL("../../", import.meta.url);
   const file = env.WINDOW_PROOF_DEPLOYMENTS
     ? env.WINDOW_PROOF_DEPLOYMENTS
     : chainId === 31337
-      ? new URL("contracts/deployments/31337-sandbox.json", root).pathname
-      : new URL("packages/config/src/deployments.json", root).pathname;
+      ? `${REPO_ROOT}/contracts/deployments/31337-sandbox.json`
+      : `${REPO_ROOT}/packages/config/src/deployments.json`;
   const json = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
   const c = (
     env.WINDOW_PROOF_DEPLOYMENTS || chainId === 31337 ? json : json[`${chainId}-sandbox`]
@@ -519,6 +522,7 @@ async function customer(): Promise<{ id: string; wallet: Address }> {
       // Once a day per organisation: a new managed wallet then has nothing to lock with.
       throw new Error(
         `The faucet refused (${e instanceof Error ? e.message : String(e)}): use a new sandbox key, or a funded wallet in WINDOW_PROOF_WALLET_KEY`,
+        { cause: e },
       );
     }
   }
@@ -561,6 +565,7 @@ async function refused(what: string, fn: () => Promise<unknown>, status: number)
 }
 
 async function main() {
+  apiKey(); // Unset: SKIP, before anything is created.
   const chainId = await client.getChainId();
   const c = contractsFor(chainId);
   log(
@@ -677,7 +682,7 @@ async function main() {
   await advance(lockId, "window_start");
   s = await snapshot(c, id, EURC);
   same("early: the window keeps its length", s.lock.maturity - s.window.windowStart, L);
-  s = await draw("early", (NOTIONAL * 25n) / 100n);
+  await draw("early", (NOTIONAL * 25n) / 100n);
 
   // 2. Mid-window: now halfway through it.
   await advance(lockId, "mid_window");
@@ -685,7 +690,7 @@ async function main() {
   same("mid: the window keeps its length", s.lock.maturity - s.window.windowStart, L);
   const now = (await client.getBlock()).timestamp;
   check("mid: now is inside the window", s.window.windowStart <= now && now < s.lock.maturity);
-  s = await draw("mid", (NOTIONAL * 40n) / 100n);
+  await draw("mid", (NOTIONAL * 40n) / 100n);
 
   // 3. Expiry: maturity now. No more drawdowns; the remainder settles at the locked rate.
   await advance(lockId, "maturity");
@@ -783,14 +788,25 @@ async function main() {
     );
   }
   console.log(`  checks: ${checks - failures.length}/${checks} passed`);
-  if (failures.length) {
-    console.log(`FAIL  ${failures.length} check(s) failed`);
-    process.exit(1);
-  }
-  console.log("PASS  flexible (window) locks: early, mid-window and expiry all correct");
+  Object.assign(rec.figures, {
+    lock: lockId,
+    "on-chain lock id": String(id),
+    side: SIDE,
+    "USDC leg (minor)": NOTIONAL.toString(),
+    rate: quote.rate,
+    execution: account ? "unsigned" : "managed",
+    checks,
+    "checks passed": checks - failures.length,
+    ...Object.fromEntries(
+      parts.map((p, i) => [
+        `${["early", "mid", "expiry"][i]!}: usdc / deliver / receive / deposit back`,
+        `${p.usdcAmount} / ${p.deliverAmount} / ${p.receiveAmount} / ${p.depositReleased}`,
+      ]),
+    ),
+  });
+  rec.save(
+    `window lock ${lockId}: early, mid-window and expiry parts, ${checks - failures.length}/${checks} checks passed`,
+  );
 }
 
-main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exit(1);
-});
+await guard([rec], main);

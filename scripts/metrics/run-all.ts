@@ -34,6 +34,8 @@ export const SCRIPTS = [
   { name: "convert-pay", file: "convert-pay.ts", ids: ["convert-pay"] },
   { name: "cancel-default", file: "cancel-default.ts", ids: ["cancel", "default"] },
   { name: "kill-switch", file: "kill-switch.ts", ids: ["kill-switch"] },
+  { name: "window-locks", file: "window-locks.ts", ids: ["window-locks"] },
+  { name: "hedge-rules", file: "hedge-rules.ts", ids: ["hedge-rules"] },
   { name: "soak", file: "soak-locks.ts", ids: ["lifecycle", "lock-confirmation", "webhooks"] },
   { name: "sdks", file: "sdk-quickstarts.ts", ids: ["sdk-quickstart-ts", "sdk-quickstart-py"] },
 ] as const;

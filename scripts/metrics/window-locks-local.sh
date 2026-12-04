@@ -118,8 +118,10 @@ for run in ${WINDOW_PROOF_RUNS:-sell_base buy_base own_wallet}; do
   echo "== Proof: $run"
   side=$run wallet=""
   [ "$run" = own_wallet ] && side=sell_base wallet="$OWN_KEY"
+  # The metric's result file goes with the logs (one folder per run), not into docs/metrics.
   if CERTA_API_URL="$API" CERTA_API_KEY="$(key "$run")" WINDOW_PROOF_RPC_URL="$RPC" \
-    WINDOW_PROOF_SIDE="$side" WINDOW_PROOF_WALLET_KEY="$wallet" npx tsx scripts/metrics/window-locks.ts; then
+    METRICS_OUT_DIR="$LOGS/results-$run" WINDOW_PROOF_SIDE="$side" WINDOW_PROOF_WALLET_KEY="$wallet" \
+    npx tsx scripts/metrics/window-locks.ts; then
     echo "ok    window locks ($run)"
   else
     echo "FAIL  window locks ($run)"; failed=1

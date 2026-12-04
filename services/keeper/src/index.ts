@@ -152,11 +152,22 @@ onClose(() => hedgeRedis.disconnect());
 
 // Payouts owed to Certa-held sandbox wallets (Settlement's float was short at settlement):
 // claimed into the wallet once the float covers them. Managed wallets exist only here.
-const payouts = config.env === "local" || config.env === "sandbox" ? payoutChain(config) : null;
-if (payouts) {
-  every("payouts", seconds("KEEPER_CLAIM_INTERVAL_S", 120), () =>
-    claimOwedPayouts(db, payouts, (cipher) => secretBox.open(cipher) as Hex, log),
-  );
+// WindowSettlement (window locks) owes from its own float: claimed the same way.
+const payouts =
+  config.env === "local" || config.env === "sandbox"
+    ? (["Settlement", "WindowSettlement"] as const).flatMap((c) => payoutChain(config, c) ?? [])
+    : [];
+if (payouts.length) {
+  every("payouts", seconds("KEEPER_CLAIM_INTERVAL_S", 120), async () => {
+    const total = { claimed: 0, waiting: 0, failed: 0 };
+    for (const p of payouts) {
+      const r = await claimOwedPayouts(db, p, (cipher) => secretBox.open(cipher) as Hex, log);
+      total.claimed += r.claimed;
+      total.waiting += r.waiting;
+      total.failed += r.failed;
+    }
+    return total;
+  });
 }
 
 // Mock prices on chain: only where the API may quote on them (local runs and the sandbox

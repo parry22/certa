@@ -241,12 +241,16 @@ const PULL_PAYER_ABI = [
  * Settlement's owed payouts, claimed from the receiver's own (managed) wallet. Null until
  * Settlement is deployed.
  */
-export function payoutChain(config: CertaConfig): PayoutChain | null {
-  const settlement = config.contracts.Settlement as Address | undefined;
+export function payoutChain(
+  config: CertaConfig,
+  contract: "Settlement" | "WindowSettlement" = "Settlement",
+): PayoutChain | null {
+  const settlement = config.contracts[contract] as Address | undefined;
   if (!settlement) return null;
   const client = publicClient(config.chain.rpcUrl);
   return {
     chainId: config.chain.id,
+    contract,
     claimable: (token, account) =>
       client.readContract({
         address: settlement,

@@ -9,10 +9,13 @@
  * payment slots, each with its own lock for 70% of the payment, maturing on the payment date,
  * and active on-chain. It then archives the rule.
  *
+ * It records one metric result, `hedge-rules`, like the other scripts of @certa/metrics
+ * (run-all runs it as `hedge-rules`): FAIL lists every problem found.
+ *
  * Settings come from the environment only (never the command line, so a key stays out of the
  * shell history and the process list):
- *   CERTA_API_URL               the API (local: http://127.0.0.1:4000)
- *   CERTA_API_KEY               an sk_test_ key with the lock scope
+ *   CERTA_API_URL               the API (default the hosted sandbox; local: http://127.0.0.1:4000)
+ *   CERTA_API_KEY               an sk_test_ key with the lock scope (unset: SKIP)
  *   HEDGE_PROOF_CUSTOMER_ID     optional: reuse this customer (managed wallet, checks approved)
  *   HEDGE_PROOF_AMOUNT_MINOR    the payment, EURC minor units (default 4000000: 4 EURC)
  *   HEDGE_PROOF_BPS             the share (default 7000: 70%)
@@ -22,14 +25,22 @@
  *                               shortest the API takes with the default config)
  *   HEDGE_PROOF_TIMEOUT_S       give up after this long (default: 4 minutes plus the runs)
  *
- * Local stack: scripts/metrics/hedge-rules-local.sh. Hosted sandbox: set the two CERTA_ values
- * and run `pnpm exec tsx scripts/metrics/hedge-rules.ts` from the repository root.
+ * Local stack: scripts/metrics/hedge-rules-local.sh. Hosted sandbox: set CERTA_API_KEY and run
+ * `pnpm --filter @certa/metrics hedge-rules`.
  */
 import { randomUUID } from "node:crypto";
+import { SetupError, apiKey, apiUrl, runId } from "./lib/env.js";
+import { Recorder } from "./lib/report.js";
+import { guard } from "./lib/run.js";
 
 const env = process.env;
-const API = (env.CERTA_API_URL ?? "").replace(/\/+$/, "");
-const KEY = env.CERTA_API_KEY ?? "";
+const API = apiUrl();
+const rec = new Recorder(
+  "hedge-rules",
+  "Auto-hedging (hedge rules)",
+  runId(),
+  "a rule hedging 70% of a recurring EURC payment fires on schedule 3 times in a row",
+);
 const int = (name: string, fallback: number) => {
   const raw = env[name]?.trim();
   const n = raw ? Number(raw) : fallback;
@@ -73,7 +84,7 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
     const res = await fetch(`${API}${path}`, {
       method,
       headers: {
-        authorization: `Bearer ${KEY}`,
+        authorization: `Bearer ${apiKey()}`,
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
         ...(method === "POST" || method === "DELETE" ? { "idempotency-key": randomUUID() } : {}),
       },
@@ -128,13 +139,10 @@ async function customer(): Promise<string> {
   return c.id;
 }
 
-const fail = (msg: string): never => {
-  throw new Error(msg);
-};
-
 async function main() {
-  if (!API || !KEY) fail("Set CERTA_API_URL and CERTA_API_KEY in the environment.");
-  if (!KEY.startsWith("sk_test_")) fail("CERTA_API_KEY must be a sandbox key (sk_test_…).");
+  if (!apiKey().startsWith("sk_test_")) {
+    throw new SetupError("CERTA_API_KEY must be a sandbox key (sk_test_…).");
+  }
   log(`API ${API}`);
   const customerId = await customer();
   const target = (AMOUNT * BigInt(BPS)) / 10_000n;
@@ -252,11 +260,24 @@ async function main() {
     problems,
   };
   console.log(JSON.stringify(result, null, 2));
-  if (!result.pass) process.exitCode = 1;
-  else log(`PASS: ${RUNS} scheduled runs in a row, each locked ${BPS / 100}% of the payment`);
+  for (const p of problems) rec.fail(p);
+  Object.assign(rec.figures, {
+    rule: rule.id,
+    "runs in a row": result.runsInARow,
+    "target EURC (minor)": result.targetEurcMinor,
+    ...Object.fromEntries(
+      locks.map((l, i) => [
+        `lock ${i + 1}`,
+        `${l.id}: ${l.status}, matures ${l.maturity}, ${l.usdcNotional} USDC for ${l.receiveAmount} EURC`,
+      ]),
+    ),
+  });
+  rec.save(
+    `${result.runsInARow} of ${RUNS} scheduled runs in a row locked ${BPS / 100}% of the payment`,
+  );
+  if (result.pass) {
+    log(`PASS: ${RUNS} scheduled runs in a row, each locked ${BPS / 100}% of the payment`);
+  }
 }
 
-main().catch((e: unknown) => {
-  console.error(e instanceof Error ? e.message : e);
-  process.exitCode = 1;
-});
+await guard([rec], main);

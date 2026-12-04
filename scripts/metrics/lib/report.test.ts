@@ -86,6 +86,13 @@ describe("run-all selection", () => {
     expect(() => selected("nope", undefined)).toThrow(/Unknown script/);
   });
 
+  it("runs the window-lock and hedge-rule proofs by their own names", () => {
+    expect(selected("window-locks,hedge-rules", undefined)).toEqual([
+      { name: "window-locks", file: "window-locks.ts", ids: ["window-locks"] },
+      { name: "hedge-rules", file: "hedge-rules.ts", ids: ["hedge-rules"] },
+    ]);
+  });
+
   it("names a result id for every script once", () => {
     const ids = SCRIPTS.flatMap((s) => [...s.ids]);
     expect(new Set(ids).size).toBe(ids.length);
