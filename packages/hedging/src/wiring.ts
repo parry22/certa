@@ -7,9 +7,13 @@
  */
 import {
   MockVenue,
+  SimPriceFeed,
+  adapterKind,
   createAdapters,
+  simOptionsFromEnv,
   type Clock,
   type FxVenue,
+  type MarketState,
   type PriceFeed,
 } from "@certa/adapters";
 import type { CertaConfig } from "@certa/config";
@@ -71,17 +75,34 @@ export interface EngineEnv {
 
 const isMock = (v: object) => Symbol.for("certa.adapter.mock") in v;
 
+export interface EngineOptions {
+  /**
+   * Where the simulated market's overlay and live price are shared (Redis in the hedger), so
+   * the hedger fills at the price the API quotes and the keeper pushes. Sim adapters only.
+   */
+  market?: MarketState;
+}
+
 export function wireEngine(
   config: CertaConfig,
   db: PrismaClient,
   clock: Clock,
-  env: EngineEnv = process.env,
+  env: EngineEnv & Record<string, string | undefined> = process.env,
+  opts: EngineOptions = {},
 ) {
-  const adapters = createAdapters(config, { clock });
+  const sim = config.adapters.fxVenue === "sim";
+  const adapters = createAdapters(config, {
+    clock,
+    ...(sim
+      ? { sim: { ...simOptionsFromEnv(env), ...(opts.market ? { state: opts.market } : {}) } }
+      : {}),
+  });
   const feeds: PriceFeed[] = adapters.priceFeeds;
   const venues: FxVenue[] = [adapters.fxVenue];
+  // Mock and sim venues both keep their book in this process's memory.
   const mockVenues = isMock(adapters.fxVenue);
-  if (mockVenues) {
+  const simVenue = adapterKind(adapters.fxVenue) === "sim";
+  if (mockVenues && !simVenue) {
     // D1: two mock venues, so routing and failover are exercised.
     venues.push(
       new MockVenue(adapters.scenario, feeds[0]!, {
@@ -264,7 +285,12 @@ export function wireEngine(
         hedger,
         margin,
         venues,
-        feeds,
+        // A stale drill on the simulated market pauses quotes (STALE_PRICE), but the risk monitor
+        // watches the live price: a hard feed breach would pause new locks on-chain, which on
+        // the shared sandbox only the owner's ADMIN key can lift (decision 2026-12-04).
+        feeds: adapters.market
+          ? feeds.map((f) => new SimPriceFeed(f.source, adapters.market!, { ignoreStale: true }))
+          : feeds,
         feedLimits: {
           maxStalenessSeconds: config.pricing.maxFeedStalenessSeconds,
           maxDeviationBps: config.pricing.maxFeedDeviationBps,

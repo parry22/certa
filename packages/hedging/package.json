@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@certa/contracts": "workspace:*",
+    "@certa/quoting": "workspace:*",
     "@certa/tsconfig": "workspace:*"
   }
 }

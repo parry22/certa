@@ -167,6 +167,8 @@ export class Hedger {
       target: state.target.toString(),
       position: state.position.toString(),
       gap: state.gap.toString(),
+      // The venue's mid when the order went out: per-lock attribution marks locks at it.
+      mid: mid.toString(),
     };
     const at = this.d.clock.now();
     let record: OrderRecord;

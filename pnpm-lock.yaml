@@ -640,6 +640,9 @@ importers:
       '@certa/contracts':
         specifier: workspace:*
         version: link:../../contracts
+      '@certa/quoting':
+        specifier: workspace:*
+        version: link:../quoting
       '@certa/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
