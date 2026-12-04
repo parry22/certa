@@ -1,0 +1,26 @@
+{
+  "name": "@certa/stock-locks",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SDK for Certa Stock Locks on Base: products, pricing, market hours, and on-chain calls.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@certa/tsconfig": "workspace:*"
+  }
+}

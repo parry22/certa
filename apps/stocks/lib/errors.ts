@@ -1,9 +1,11 @@
 /**
  * Turn a wallet or contract error into one plain sentence. Custom errors are decoded by viem
- * from the ABIs in ./abi; anything unknown falls back to viem's short message.
+ * from the Stock Locks ABIs; anything unknown falls back to viem's short message.
  */
+import { erc20Abi, stockLockManagerAbi } from "@certa/stock-locks";
 import {
   BaseError,
+  decodeErrorResult,
   ContractFunctionRevertedError,
   InsufficientFundsError,
   UserRejectedRequestError,
@@ -25,7 +27,7 @@ export function explainRevert(name: string, args: readonly unknown[] = []): stri
     case "QuoteExpired":
       return "The quote expired (they last two minutes). Get a new one.";
     case "NotKybApproved":
-      return "This wallet is not approved yet. Get a quote first: it approves the wallet.";
+      return "That wallet is not approved for Stock Locks yet: it gets approved with its first quote. Locks only move between approved wallets.";
     case "NonceUsed":
       return "This quote was already used. Get a new one.";
     case "InvalidSignature":
@@ -34,20 +36,28 @@ export function explainRevert(name: string, args: readonly unknown[] = []): stri
       return "The date is outside 1–365 days. Pick another.";
     case "DepositOutOfBounds":
     case "FeeTooHigh":
-    case "AmountsDoNotMatchRate":
+    case "MarkupTooHigh":
+    case "InvalidStrikes":
+    case "InvalidEventTime":
       return "The quote's terms are outside the contract's bounds. Get a new quote.";
-    case "RateOffOracle":
+    case "StrikeOffOracle":
       return "The price moved since the quote. Get a new one.";
     case "StalePrice":
-      return "Pyth's price for this stock is out of date on-chain. Get a new quote to refresh it.";
-    case "PricesDisagree":
-      return "Pyth's spot and average prices disagree by more than 3% (a fast market). Try again shortly.";
-    case "ConfidenceTooWide":
-      return "Pyth is unsure of this stock's price right now (confidence over 1%). Try again shortly.";
-    case "NonPositivePrice":
+      return "The stock's NAV feed is too old (the market has been closed a long time). Locks are paused.";
+    case "OraclePaused":
+      return "This stock's oracle is paused for a corporate action. Try again once it resumes.";
+    case "NotFirstRoundAtMaturity":
+      return "That is not the first price published at maturity. Refresh and settle again.";
     case "InvalidPrice":
-    case "PriceFeedNotFound":
-      return "No usable Pyth price for this stock on-chain yet.";
+    case "UnknownStock":
+    case "StockDisabled":
+      return "No usable price for this stock on-chain yet.";
+    case "NotHolderOrKeeper":
+      return "Only the lock's current holder can settle it.";
+    case "DepositCoversLoss":
+      return "The deposit covers this loss: settle the lock instead.";
+    case "GraceNotElapsed":
+      return `The holder has until ${when(args[0])} to settle.`;
     case "NewLocksPaused":
     case "PairIsPaused":
       return "New locks are paused.";
@@ -59,9 +69,10 @@ export function explainRevert(name: string, args: readonly unknown[] = []): stri
       return `The lock matures ${when(args[0])}. Use Time travel first.`;
     case "LockNotActive":
       return "This lock is already settled or closed.";
-    case "NotCustomerOrKeeper":
     case "NotCustomer":
-      return "Only the wallet that made the lock can do this.";
+      return "The quote was made for another wallet. Get a new one.";
+    case "ClaimNotYetFunded":
+      return "The settlement float is being refilled. Claim again shortly.";
     case "FaucetCoolingDown":
       return `You have had today's test tokens. More from ${when(args[0])}.`;
     case "ERC20InsufficientBalance":
@@ -75,19 +86,37 @@ export function explainRevert(name: string, args: readonly unknown[] = []): stri
   }
 }
 
+const REVERT_ABI = [...stockLockManagerAbi, ...erc20Abi];
+
+/** Decode raw revert data (from eth_call or eth_estimateGas) into a plain sentence. */
+export function decodeRevert(err: unknown): string | null {
+  if (!(err instanceof BaseError)) return null;
+  const withData = err.walk((e) => {
+    const data = (e as { data?: unknown }).data;
+    return typeof data === "string" && data.startsWith("0x") && data.length >= 10;
+  }) as { data?: Hex } | null;
+  if (!withData?.data) return null;
+  try {
+    const d = decodeErrorResult({ abi: REVERT_ABI, data: withData.data });
+    return explainRevert(d.errorName, d.args ?? []);
+  } catch {
+    return null;
+  }
+}
+
 export function explainError(err: unknown): string {
   if (err instanceof BaseError) {
     if (err.walk((e) => e instanceof UserRejectedRequestError)) {
       return "You cancelled in your wallet.";
     }
     if (err.walk((e) => e instanceof InsufficientFundsError)) {
-      return "Your wallet needs a little Base Sepolia ETH for gas.";
+      return "Your wallet needs a little Base Sepolia ETH for gas (or sign in with Base Account for sponsored gas).";
     }
     const reverted = err.walk((e) => e instanceof ContractFunctionRevertedError);
     if (reverted instanceof ContractFunctionRevertedError && reverted.data?.errorName) {
       return explainRevert(reverted.data.errorName, reverted.data.args ?? []);
     }
-    return err.shortMessage;
+    return decodeRevert(err) ?? err.shortMessage;
   }
   return err instanceof Error ? err.message : "Something went wrong.";
 }

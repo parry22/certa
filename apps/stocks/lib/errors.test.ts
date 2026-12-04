@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { stringToHex } from "viem";
-import { explainRevert } from "./errors";
+import { stockLockManagerAbi } from "@certa/stock-locks";
+import { BaseError, encodeErrorResult } from "viem";
+import { decodeRevert, explainRevert } from "./errors";
 
 describe("explainRevert", () => {
   it("names the risk limit hit", () => {
@@ -10,11 +12,23 @@ describe("explainRevert", () => {
   });
 
   it("explains oracle refusals in market terms", () => {
-    expect(explainRevert("StalePrice")).toMatch(/out of date/);
-    expect(explainRevert("PricesDisagree")).toMatch(/disagree by more than 3%/);
+    expect(explainRevert("StalePrice")).toMatch(/too old/);
+    expect(explainRevert("OraclePaused")).toMatch(/corporate action/);
   });
 
   it("falls back to the error's name", () => {
     expect(explainRevert("Mystery")).toBe("The contract refused: Mystery.");
+  });
+});
+
+describe("decodeRevert", () => {
+  it("decodes raw revert data from a failed call", () => {
+    const data = encodeErrorResult({
+      abi: stockLockManagerAbi,
+      errorName: "NotKybApproved",
+      args: ["0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"],
+    });
+    const err = new BaseError("call reverted", { cause: Object.assign(new Error("x"), { data }) });
+    expect(decodeRevert(err)).toMatch(/not approved for Stock Locks/);
   });
 });

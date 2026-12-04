@@ -1,8 +1,9 @@
 import { headers } from "next/headers";
 import { AppFooter, AppHeader, Badge } from "@certa/ui";
+import { STOCKS } from "@certa/stock-locks";
 import { addressUrl, type StocksNetwork } from "../lib/network";
-import { readLastPrices, type LastPrice } from "../lib/read-prices";
 import { loadNetwork, operatorAccount, visitorCountry } from "../lib/server";
+import { AGENT_QUOTE_PRICE } from "../lib/x402";
 import { StockLock } from "./stock-lock";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,6 @@ export default async function Home() {
   const loaded = loadNetwork();
   const network = loaded.ok ? loaded.network : null;
   const country = visitorCountry(await headers());
-  const prices: LastPrice[] = network ? await readLastPrices(network) : [];
   const live = Boolean(operatorAccount()) && Boolean(network);
 
   return (
@@ -24,14 +24,12 @@ export default async function Home() {
       <main className="fyn-wrap py-12 sm:py-16">
         <section className="fyn-enter-1 max-w-3xl">
           <span className="eyebrow">Programmable stock markets</span>
-          <h1 className="fyn-h1 mt-5 text-ink">
-            Lock today&apos;s price of a stock you will buy later.
-          </h1>
+          <h1 className="fyn-h1 mt-5 text-ink">Lock a stock&apos;s price for a date you choose.</h1>
           <p className="mt-5 max-w-2xl text-[16px] leading-relaxed text-ink-muted">
-            Pick a tokenized stock and a date up to a year out. Put down a deposit of 10–30%, and
-            the price is yours at maturity, whatever the market does. The pool is your counterparty;
-            settlement is on-chain and never reads the market price again. Priced from Pyth&apos;s
-            equity feeds.
+            Forwards, earnings locks and zero-cost collars on US stocks, cash-settled in USDC on
+            Base. Prices come from Chainlink&apos;s Base Tokenized Equities (Coinbase B20) NAV
+            feeds, and corporate actions are in the price. Every lock is an NFT: transfer it and the
+            settlement goes with it.
           </p>
         </section>
 
@@ -42,15 +40,17 @@ export default async function Home() {
             {loaded.ok ? null : loaded.reason} The page goes live as soon as they are.
           </div>
         ) : country === "US" ? null : (
-          <StockLock network={network} lastPrices={prices} live={live} />
+          <StockLock network={network} live={live} />
         )}
 
+        <Products />
         <HowItWorks />
-        {network ? <Contracts explorer={network.explorerUrl} contracts={network} /> : null}
+        <Agents />
+        {network ? <Contracts network={network} /> : null}
       </main>
       <AppFooter
         name="Certa"
-        note="Testnet demo for the Base Builder Quest. Test tokens only: no real stock, no shareholder rights, not investment advice."
+        note="Testnet demo for the Base Builder Quest. Test USDC only: no real stock, no shareholder rights, not investment advice, not available to US persons."
       />
     </>
   );
@@ -70,10 +70,43 @@ function NonUsNotice({ blocked }: { blocked: boolean }) {
       {blocked
         ? "You appear to be in the United States, so quotes are switched off here."
         : "Stock Locks is not offered in the United States or to US persons. To get a quote you confirm you are neither."}{" "}
-      This is a Base Sepolia testnet demo: every token is a worthless test token and the stock
-      tokens (tAAPL, tTSLA, tNVDA) stand in for tokenized stocks, because none exist on Base
-      Sepolia. They carry no shareholder rights.
+      This is a Base Sepolia testnet demo settled in worthless test USDC. A lock is a cash-settled
+      contract on a stock&apos;s price: it carries no shareholder rights and no claim on any share.
     </div>
+  );
+}
+
+function Products() {
+  const items = [
+    [
+      "Forward",
+      "Lock one price for a date up to a year out: the NAV plus the cost of carry. Buy side gains if the stock ends higher, sell side if lower.",
+    ],
+    [
+      "Earnings lock",
+      "A forward (or band) across an earnings release, maturing at the first close after it. Priced for the release's typical move.",
+    ],
+    [
+      "Zero-cost collar",
+      "Lock a band instead of a point: choose your cap (or floor), and the other side is solved with Black's model so it costs nothing up front.",
+    ],
+  ] as const;
+  return (
+    <section className="mt-20">
+      <span className="eyebrow">One primitive, three products</span>
+      <ul className="mt-6 grid gap-4 md:grid-cols-3">
+        {items.map(([title, body]) => (
+          <li key={title} className="fyn-card rounded-card p-5">
+            <h3 className="text-[15px] font-medium text-ink">{title}</h3>
+            <p className="mt-2 text-[14px] leading-relaxed text-ink-muted">{body}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-4 max-w-3xl text-[13px] text-ink-dim">
+        Every product settles the same way: per token, long receives S − clamp(S, floor, cap) and
+        short the opposite, where S is the settlement NAV. A forward is a band of width zero.
+      </p>
+    </section>
   );
 }
 
@@ -81,19 +114,19 @@ function HowItWorks() {
   const steps = [
     [
       "Quote",
-      "The server refreshes Pyth's price on-chain, prices the forward (spot plus cost of carry) and signs the quote.",
+      "The server mirrors the stock's Base mainnet NAV feed and multiplier, prices the product for the market session (wider spreads after hours, paused during corporate actions) and signs it.",
     ],
     [
       "Lock",
-      "Your wallet sends the signed quote. The deposit goes to escrow, the fee to the pool, and pool capital is reserved.",
+      "One batched call: approve and createLock. The deposit goes to escrow, the fee to the pool, pool capital is reserved, and the lock NFT is minted to you.",
     ],
     [
       "Mature",
-      "On the date, you pay the locked amount and receive exactly the locked shares (or the reverse when selling).",
+      "The lock settles at the first NAV the feed publishes at or after maturity, so no one picks the price by picking the time. Never against a paused oracle.",
     ],
     [
       "Settle",
-      "Settlement pays from its float and returns your deposit. It never reads the oracle, so a stale or wild price cannot touch an existing lock.",
+      "The holder is paid any gain in USDC from the float, with the deposit back; a loss comes out of the deposit first. The demo's time travel brings maturity forward.",
     ],
   ] as const;
   return (
@@ -112,28 +145,49 @@ function HowItWorks() {
   );
 }
 
-function Contracts({
-  explorer,
-  contracts: n,
-}: {
-  explorer: string | null;
-  contracts: StocksNetwork;
-}) {
+function Agents() {
+  return (
+    <section className="mt-20 max-w-3xl">
+      <span className="eyebrow">For agents</span>
+      <p className="mt-4 text-[15px] leading-relaxed text-ink-muted">
+        An MCP server exposes <code className="font-mono-ui text-ink">quote</code>,{" "}
+        <code className="font-mono-ui text-ink">lock</code>,{" "}
+        <code className="font-mono-ui text-ink">settle</code> and{" "}
+        <code className="font-mono-ui text-ink">positions</code> over the Stock Locks SDK. Quotes
+        for agents are pay-per-call with x402: {AGENT_QUOTE_PRICE} in USDC on Base Sepolia to{" "}
+        <code className="font-mono-ui text-ink">POST /api/agent/quote</code>.
+      </p>
+      <pre className="mt-4 overflow-x-auto rounded-card border border-line bg-surface-2 p-4 text-[12px] text-ink">
+        {`claude mcp add certa-stocks -- npx tsx apps/stocks/mcp/server.ts`}
+      </pre>
+    </section>
+  );
+}
+
+function Contracts({ network: n }: { network: StocksNetwork }) {
+  const d = n.deployment;
   const rows: Array<[string, string]> = [
-    ["LockManager (sandbox, time travel)", n.contracts.lockManager],
-    ["Settlement", n.contracts.settlement],
-    ["OracleAdapter", n.contracts.oracle],
-    ["CertaPool", n.contracts.pool],
-    ["Pyth", n.contracts.pyth],
-    ["Test USDC (tUSDC)", n.contracts.usdc],
-    ...n.markets.map((m): [string, string] => [`${m.token} (test stand-in)`, m.tokenAddress]),
+    ["StockLockManager (ERC-721, sandbox time travel)", d.stockLockManager],
+    ["B20NavOracle", d.oracle],
+    ["B20 registry (stand-in)", d.registry],
+    ["Test USDC (tUSDC)", d.usdc],
+    ...STOCKS.flatMap((s): Array<[string, string]> => [
+      ...(d.feeds[s.symbol]
+        ? [[`Coinbase ${s.symbol} NAV feed (mirror)`, d.feeds[s.symbol]!] as [string, string]]
+        : []),
+    ]),
   ];
   return (
     <section className="mt-16">
       <span className="eyebrow">Contracts on {n.chainName}</span>
+      <p className="mt-3 max-w-3xl text-[13px] text-ink-dim">
+        Base Sepolia has no B20 tokens, registry or NAV feeds, so the demo deploys stand-ins with
+        the mainnet interfaces and mirrors each Base mainnet feed&apos;s answer and update time into
+        them. On Base mainnet the oracle reads the real feeds unchanged.
+      </p>
       <ul className="mt-5 divide-y divide-line rounded-card border border-line">
         {rows.map(([label, addr]) => {
-          const href = explorer ? addressUrl({ explorerUrl: explorer }, addr) : null;
+          const href = addressUrl(n, addr);
           return (
             <li
               key={label}

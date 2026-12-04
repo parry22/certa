@@ -34,7 +34,8 @@ import {StandInB20Token} from "../src/stocks/standins/StandInB20Token.sol";
 ///      settlement float can be seeded without a CAPTCHA faucet.
 ///      Env: DEPLOYER_PRIVATE_KEY (required on Base Sepolia), OPERATOR (optional address: the
 ///      demo's server key; gets PRICER, COMPLIANCE, KEEPER, FEEDER and, in the sandbox,
-///      TIME_TRAVEL; default: the deployer), OPERATOR_GAS_WEI (optional, ETH sent to it).
+///      TIME_TRAVEL; default: the deployer), OPERATOR_GAS_WEI (optional, ETH sent to it),
+///      LOCK_BASE_URI (optional ERC-721 metadata base; default: the demo app's /api/locks/).
 contract DeployStockLocks is Script {
     uint256 internal constant BASE_SEPOLIA = 84_532;
     uint256 internal constant LOCAL = 31_337;
@@ -51,8 +52,6 @@ contract DeployStockLocks is Script {
         ///      (api.coinbase.com/v1/tokenized-stocks/nav-feeds).
         address mainnetToken;
         address mainnetFeed;
-        /// @dev Indicative NAV for the local chain only (8 decimals).
-        int256 localNav;
     }
 
     struct Deployed {
@@ -73,44 +72,37 @@ contract DeployStockLocks is Script {
         s[0] = Stock(
             "AAPL",
             0xb200000000000000000000C2e324d24d7eEcd1fb,
-            0x787f13dEa48Db0897CbCDD985de77809D837F988,
-            346e8
+            0x787f13dEa48Db0897CbCDD985de77809D837F988
         );
         s[1] = Stock(
             "TSLA",
             0xb2000000000000000000001e800a7f5189430cD0,
-            0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4,
-            430e8
+            0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4
         );
         s[2] = Stock(
             "NVDA",
             0xb20000000000000000000078ee7ce2fE4908108C,
-            0x04689a41629776563E6822F76f2e57D148d28513,
-            210e8
+            0x04689a41629776563E6822F76f2e57D148d28513
         );
         s[3] = Stock(
             "GOOGL",
             0xb2000000000000000000002D0BA3164cc74f58B7,
-            0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2,
-            300e8
+            0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2
         );
         s[4] = Stock(
             "META",
             0xb2000000000000000000008bC8786B856E61707C,
-            0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D,
-            650e8
+            0x6526aE6797A76123638b863AeE4dD27Ba4E4b27D
         );
         s[5] = Stock(
             "AMZN",
             0xb200000000000000000000d9192b6B456483C2E8,
-            0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295,
-            230e8
+            0x06A8E4b3aBB3B7543d8396FB2B763d22820cB295
         );
         s[6] = Stock(
             "MSFT",
             0xB200000000000000000000Ab99cFa739E253872B,
-            0xeB10A6c9aa7E537aEd766C08c35Dae35B321b18c,
-            480e8
+            0xeB10A6c9aa7E537aEd766C08c35Dae35B321b18c
         );
     }
 
@@ -235,6 +227,11 @@ contract DeployStockLocks is Script {
         d.risk.grantRole(Roles.PAUSER, admin);
         d.risk.grantRole(Roles.RISK, admin);
         d.slm.grantRole(Roles.TREASURY, admin);
+        // ERC-721 metadata for each lock, served by the demo app.
+        d.slm
+            .setBaseURI(
+                vm.envOr("LOCK_BASE_URI", string("https://certa-stocks.vercel.app/api/locks/"))
+            );
 
         address[2] memory ops = [admin, operator];
         Stock[] memory s = stocks();
@@ -256,8 +253,9 @@ contract DeployStockLocks is Script {
                     IAggregatorV3Rounds(address(d.feeds[i])),
                     MAX_STALENESS
                 );
+            // No NAV is seeded: the demo's operator mirrors the mainnet feed before the first
+            // quote, with mainnet's own update time.
             d.slm.setStock(id, true);
-            if (block.chainid == LOCAL) d.feeds[i].mirror(s[i].localNav, uint64(block.timestamp));
         }
     }
 

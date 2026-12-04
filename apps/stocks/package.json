@@ -9,16 +9,27 @@
     "start": "next start --port 3005",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "mcp": "tsx mcp/server.ts"
   },
   "dependencies": {
+    "@base-org/account": "2.6.0",
     "@certa/config": "workspace:*",
     "@certa/money": "workspace:*",
+    "@certa/stock-locks": "workspace:*",
     "@certa/ui": "workspace:*",
+    "@farcaster/miniapp-sdk": "0.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@x402/core": "2.33.0",
+    "@x402/evm": "2.33.0",
+    "@x402/fetch": "2.33.0",
+    "@x402/next": "2.33.0",
     "next": "16.4.6",
+    "ox": "0.14.67",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "viem": "2.58.8"
+    "viem": "2.58.8",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@certa/eslint-config": "workspace:*",
@@ -27,6 +38,7 @@
     "@tailwindcss/postcss": "4.3.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "^19.3.0",
-    "tailwindcss": "4.3.5"
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.15"
   }
 }
