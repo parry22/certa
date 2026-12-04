@@ -1,0 +1,125 @@
+{
+  "id": "lock-speed",
+  "name": "Lock confirmation (submit to receipt)",
+  "status": "PASS",
+  "summary": "receipt p50 853 ms, p95 1301 ms over 20 locks",
+  "runId": "2026-12-04T21-21-45-545Z",
+  "target": "createLock submitted to receipt on Arc, p95 under 2 s",
+  "startedAt": "2026-12-04T21:21:46.428Z",
+  "durationMs": 405834,
+  "figures": {
+    "unsigned locks": 20,
+    "submit to receipt p50 (ms)": 853,
+    "submit to receipt p95 (ms)": 1301,
+    "submit to receipt max (ms)": 1586,
+    "unsigned: submit to API active p50 (ms)": 13183,
+    "unsigned: submit to API active p95 (ms)": 13588
+  },
+  "failures": [],
+  "notes": [
+    "An unsigned lock is active in the API once the indexer reads it (every 15 s in the hosted sandbox); a managed lock is active when POST /v1/locks answers.",
+    "no METRICS_SPEED_MANAGED_CUSTOMER_ID: the managed fast path was not timed"
+  ],
+  "txs": [
+    {
+      "label": "lock 1 createLock",
+      "hash": "0xc50f79f09f8d02a4c126ef864a5520878f77dd05e6af9a39440cb819b2c96564",
+      "url": "https://explorer.testnet.arc.io/tx/0xc50f79f09f8d02a4c126ef864a5520878f77dd05e6af9a39440cb819b2c96564"
+    },
+    {
+      "label": "lock 2 createLock",
+      "hash": "0x6577adeebb94624fd8e91a91dafb1afbdd2a88f24473c6ebaf58869dd83a8319",
+      "url": "https://explorer.testnet.arc.io/tx/0x6577adeebb94624fd8e91a91dafb1afbdd2a88f24473c6ebaf58869dd83a8319"
+    },
+    {
+      "label": "lock 3 createLock",
+      "hash": "0x10163ed11b20e8e89fc7683771ece7a28b9418ed693c5ae04a0861b94331be50",
+      "url": "https://explorer.testnet.arc.io/tx/0x10163ed11b20e8e89fc7683771ece7a28b9418ed693c5ae04a0861b94331be50"
+    },
+    {
+      "label": "lock 4 createLock",
+      "hash": "0xfc777a2c2f1763fc8d6b8e7f54d2a31aba2b8c832516f9a34fa4cdfdaaf73018",
+      "url": "https://explorer.testnet.arc.io/tx/0xfc777a2c2f1763fc8d6b8e7f54d2a31aba2b8c832516f9a34fa4cdfdaaf73018"
+    },
+    {
+      "label": "lock 5 createLock",
+      "hash": "0xa151b7c58bb75349166436ae0e16e767a19231c3bf7fb44278eebb75cbbeacc3",
+      "url": "https://explorer.testnet.arc.io/tx/0xa151b7c58bb75349166436ae0e16e767a19231c3bf7fb44278eebb75cbbeacc3"
+    },
+    {
+      "label": "lock 6 createLock",
+      "hash": "0xf7ff96906b02b075cd1e66b37766f4db5c2cfc236a8755cbe597c05bb657ee65",
+      "url": "https://explorer.testnet.arc.io/tx/0xf7ff96906b02b075cd1e66b37766f4db5c2cfc236a8755cbe597c05bb657ee65"
+    },
+    {
+      "label": "lock 7 createLock",
+      "hash": "0x943d3647d3e89f0bfd932366ecc3d62c9af49f22d5ed69ca32b5b8d22dfd6418",
+      "url": "https://explorer.testnet.arc.io/tx/0x943d3647d3e89f0bfd932366ecc3d62c9af49f22d5ed69ca32b5b8d22dfd6418"
+    },
+    {
+      "label": "lock 8 createLock",
+      "hash": "0xaf9fee9d25a934395c7661e3c3ae082131aefaeff55ef8fea4ad599e2de9e5dd",
+      "url": "https://explorer.testnet.arc.io/tx/0xaf9fee9d25a934395c7661e3c3ae082131aefaeff55ef8fea4ad599e2de9e5dd"
+    },
+    {
+      "label": "lock 9 createLock",
+      "hash": "0xe2f8ee648cd284ad64507f2a3bc3856f87e61ad2396bbb740291eeadafe9a686",
+      "url": "https://explorer.testnet.arc.io/tx/0xe2f8ee648cd284ad64507f2a3bc3856f87e61ad2396bbb740291eeadafe9a686"
+    },
+    {
+      "label": "lock 10 createLock",
+      "hash": "0x891924f553b18a4ab3557a5aa50cc6d1e4e83cf2f053b6e3b7dbd43af38d070d",
+      "url": "https://explorer.testnet.arc.io/tx/0x891924f553b18a4ab3557a5aa50cc6d1e4e83cf2f053b6e3b7dbd43af38d070d"
+    },
+    {
+      "label": "lock 11 createLock",
+      "hash": "0x198d1d0c65987979bb2d36969ea5695ade8e579dbdbc3c337752a1aee3fca5d4",
+      "url": "https://explorer.testnet.arc.io/tx/0x198d1d0c65987979bb2d36969ea5695ade8e579dbdbc3c337752a1aee3fca5d4"
+    },
+    {
+      "label": "lock 12 createLock",
+      "hash": "0xabeb477142f29d1c4f7695bf11d7456fa40be564c50f80621c014f8c15fc6904",
+      "url": "https://explorer.testnet.arc.io/tx/0xabeb477142f29d1c4f7695bf11d7456fa40be564c50f80621c014f8c15fc6904"
+    },
+    {
+      "label": "lock 13 createLock",
+      "hash": "0x2f3b02be9617c6818e20b86f4e503a25f0213053d31c14a15d7e805ffaa808ec",
+      "url": "https://explorer.testnet.arc.io/tx/0x2f3b02be9617c6818e20b86f4e503a25f0213053d31c14a15d7e805ffaa808ec"
+    },
+    {
+      "label": "lock 14 createLock",
+      "hash": "0x7c7b7de0c50611a58ad4f2529b7ed13672615461fd8fb69e9346ba92afd990c3",
+      "url": "https://explorer.testnet.arc.io/tx/0x7c7b7de0c50611a58ad4f2529b7ed13672615461fd8fb69e9346ba92afd990c3"
+    },
+    {
+      "label": "lock 15 createLock",
+      "hash": "0x8bf1005b3326e6f4d83ee858a660f95f7a2319f373c76e81a0148a24ca2e7dd9",
+      "url": "https://explorer.testnet.arc.io/tx/0x8bf1005b3326e6f4d83ee858a660f95f7a2319f373c76e81a0148a24ca2e7dd9"
+    },
+    {
+      "label": "lock 16 createLock",
+      "hash": "0xcb7f055e255297dd974fbc15ed5e841cba752730e79a08c3150a13e4ea5bd816",
+      "url": "https://explorer.testnet.arc.io/tx/0xcb7f055e255297dd974fbc15ed5e841cba752730e79a08c3150a13e4ea5bd816"
+    },
+    {
+      "label": "lock 17 createLock",
+      "hash": "0xc9b27bd67c32f2b430140f36e668151363cceb03b1bc5e187f9968298bf69c71",
+      "url": "https://explorer.testnet.arc.io/tx/0xc9b27bd67c32f2b430140f36e668151363cceb03b1bc5e187f9968298bf69c71"
+    },
+    {
+      "label": "lock 18 createLock",
+      "hash": "0x0bbacaef98b2b72103552dd7b9320a6442b21b46a841f2ef88379ab78a7135dc",
+      "url": "https://explorer.testnet.arc.io/tx/0x0bbacaef98b2b72103552dd7b9320a6442b21b46a841f2ef88379ab78a7135dc"
+    },
+    {
+      "label": "lock 19 createLock",
+      "hash": "0xfb0e0bf1374d0607418c5dd9d3f7968a9ba766723c3d8f4a8c174794fae5ca5f",
+      "url": "https://explorer.testnet.arc.io/tx/0xfb0e0bf1374d0607418c5dd9d3f7968a9ba766723c3d8f4a8c174794fae5ca5f"
+    },
+    {
+      "label": "lock 20 createLock",
+      "hash": "0xbc309ee8ff72a73b589860eddc62dbe85b8b54a4f83a01de07f5fbec05324d14",
+      "url": "https://explorer.testnet.arc.io/tx/0xbc309ee8ff72a73b589860eddc62dbe85b8b54a4f83a01de07f5fbec05324d14"
+    }
+  ]
+}

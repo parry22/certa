@@ -1,0 +1,19 @@
+{
+  "id": "sdk-quickstart-ts",
+  "name": "TypeScript SDK quickstart",
+  "status": "PASS",
+  "summary": "Settled: lock.settled for lock 4cdca876-9cf1-4c61-8273-28c00f6808b7 in 50 s",
+  "runId": "2026-12-04T20-50-16-990Z",
+  "target": "runs unchanged against the target to a settled lock",
+  "startedAt": "2026-12-04T20:50:17.060Z",
+  "durationMs": 55146,
+  "figures": {
+    "exit code": 0,
+    "took (s)": "50.4",
+    "quote": "Rate 0.922778905340654864: 2768336 EURC minor units, fee 9000",
+    "settled": "Settled: lock.settled for lock 4cdca876-9cf1-4c61-8273-28c00f6808b7"
+  },
+  "failures": [],
+  "notes": ["ran in a sandbox organisation signed up for this run"],
+  "txs": []
+}

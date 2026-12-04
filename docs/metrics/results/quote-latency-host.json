@@ -1,0 +1,26 @@
+{
+  "id": "quote-latency-host",
+  "name": "Quote latency (from the API's host)",
+  "status": "PASS",
+  "summary": "p50 119 ms, p95 484 ms over 60 quotes timed from the API's own host (server-side p50 60 ms, p95 401 ms)",
+  "runId": "host-2026-12-04",
+  "target": "POST /v1/quotes p95 under 500 ms, measured next to the API so the network to the caller is left out",
+  "startedAt": "2026-12-04T21:36:00.000Z",
+  "durationMs": 180000,
+  "figures": {
+    "quotes": 60,
+    "answered 201": 60,
+    "p50 (ms)": 119,
+    "p95 (ms)": 484,
+    "max (ms)": 740,
+    "server-side p50 (ms)": 60,
+    "server-side p95 (ms)": 401,
+    "gap between quotes (ms)": 2500
+  },
+  "failures": [],
+  "notes": [
+    "curl from the VPS to https://sandbox-api.weaveos.xyz/v1/quotes (through Caddy and TLS), alternating sell_base and buy_base, 1 USDC, 1 hour.",
+    "With CERTA_RPC_FALLBACK_URLS set: before it, Arc's public RPC rate-limited the sandbox's IP now and then, the p95 was 589 ms and 2 of 60 quotes were 500s."
+  ],
+  "txs": []
+}

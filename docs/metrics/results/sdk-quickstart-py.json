@@ -1,0 +1,19 @@
+{
+  "id": "sdk-quickstart-py",
+  "name": "Python SDK quickstart",
+  "status": "PASS",
+  "summary": "Settled: lock.settled for lock 299fef26-0405-4910-a6b6-be05a4918a59 in 56 s",
+  "runId": "2026-12-04T20-50-16-990Z",
+  "target": "runs unchanged against the target to a settled lock",
+  "startedAt": "2026-12-04T20:51:12.207Z",
+  "durationMs": 61376,
+  "figures": {
+    "exit code": 0,
+    "took (s)": "56.1",
+    "quote": "Rate 0.922774261514202371: 2768322 EURC minor units, fee 9000",
+    "settled": "Settled: lock.settled for lock 299fef26-0405-4910-a6b6-be05a4918a59"
+  },
+  "failures": [],
+  "notes": ["ran in a sandbox organisation signed up for this run"],
+  "txs": []
+}

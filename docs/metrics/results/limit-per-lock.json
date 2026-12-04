@@ -1,0 +1,22 @@
+{
+  "id": "limit-per-lock",
+  "name": "Per-lock limit ($100K)",
+  "status": "PASS",
+  "summary": "$110K → LIMIT_EXCEEDED/PER_LOCK; $100K → LIMIT_EXCEEDED/POOL_UTILISATION (not PER_LOCK)",
+  "runId": "hosted-1",
+  "target": "$110K refused LIMIT_EXCEEDED/PER_LOCK at quote; $100K not refused for PER_LOCK",
+  "startedAt": "2026-12-04T09:55:25.225Z",
+  "durationMs": 957721,
+  "figures": {
+    "GET /v1/limits perLock": "100000",
+    "RiskManager maxPerLock": "100000",
+    "$110,000": "LIMIT_EXCEEDED/PER_LOCK",
+    "$100,000": "LIMIT_EXCEEDED/POOL_UTILISATION",
+    "$110,000 message": "This lock is above the $100,000 per-lock limit."
+  },
+  "failures": [],
+  "notes": [
+    "$100K is refused for another reason, as expected in the small sandbox pool: LIMIT_EXCEEDED/POOL_UTILISATION (The pool backing locks is at its utilisation limit. Try a smaller amount.)"
+  ],
+  "txs": []
+}
