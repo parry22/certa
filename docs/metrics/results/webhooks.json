@@ -1,0 +1,23 @@
+{
+  "id": "webhooks",
+  "name": "Webhooks delivered",
+  "status": "PASS",
+  "summary": "200/200 deliveries succeeded (100.0%)",
+  "runId": "2026-12-04T19-56-34-249Z",
+  "target": "100% of lock.created and lock.settled events delivered",
+  "startedAt": "2026-12-04T19:56:34.629Z",
+  "durationMs": 3005845,
+  "figures": {
+    "deliveries": 200,
+    "succeeded": 200,
+    "pending": 0,
+    "failed": 0,
+    "HTTP attempts": 200,
+    "first-try deliveries": 200,
+    "received and verified locally": "n/a (external receiver)",
+    "bad signatures": "n/a"
+  },
+  "failures": [],
+  "notes": [],
+  "txs": []
+}

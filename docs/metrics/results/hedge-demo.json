@@ -1,0 +1,25 @@
+{
+  "id": "hedge-demo",
+  "name": "Hedge visibly works (time travel)",
+  "status": "PASS",
+  "summary": "4 of 4 scenarios (+10%, \u221210%, flat, +20% shock) net within the priced margin; worst 0.1 bps",
+  "runId": "hedge-live",
+  "target": "net of lock and hedge within \u00b10.05% of the priced margin under +10%, \u221210%, flat and a 20% shock",
+  "startedAt": "2026-12-04T19:55:50.147Z",
+  "durationMs": 0,
+  "figures": {
+    "market": "EUR/USD 1.083003 (coinbase)",
+    "lock": "1 USDC sell_base, 1 hour",
+    "tolerance": "\u00b15 bps of notional (\u00b10.05%)",
+    "EUR +10%: lock / hedge / net / priced (minor)": "-99494 / 99955 / 3061 / 3059 (0.02 bps)",
+    "EUR \u221210%: lock / hedge / net / priced (minor)": "100492 / -99963 / 3129 / 3119 (0.1 bps)",
+    "EUR flat: lock / hedge / net / priced (minor)": "497 / 15 / 3112 / 3119 (-0.07 bps)",
+    "EUR +20% shock: lock / hedge / net / priced (minor)": "-199369 / 199889 / 3120 / 3119 (0.01 bps)"
+  },
+  "failures": [],
+  "notes": [
+    "Simulated hedging market following the live EUR/USD price; edgeX/Hibachi are not on Arc testnet yet. Real sandbox locks, time-travelled through POST /v1/sandbox/market; the chart is on docs.weaveos.xyz/hedge-demo.",
+    "Run with: pnpm --filter @certa/hedging hedge:scenarios --api <sandbox> --notional 1 --tenor 3600"
+  ],
+  "txs": []
+}

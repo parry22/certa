@@ -33,6 +33,7 @@ import {
   createSigner,
   createWindowCancelSigner,
   defaultParams,
+  readTransport,
 } from "@certa/quoting";
 import { systemClock } from "@certa/adapters";
 import type { QuotingDeps } from "./quotes.js";
@@ -79,7 +80,7 @@ export function quotingFromEnv(
   const feeRouter = config.contracts.FeeRouter as Address | undefined;
   // Window locks (2026-12-04): the same PRICER key signs under WindowLockManager's domain.
   const windowLockManager = config.contracts.WindowLockManager as Address | undefined;
-  const client = createPublicClient({ transport: http(config.chain.rpcUrl) });
+  const client = createPublicClient({ transport: readTransport(config.chain) });
   return {
     ...(windowLockManager
       ? {

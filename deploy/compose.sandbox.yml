@@ -12,6 +12,7 @@ x-app-env: &app-env
   CERTA_DEPLOYMENT: sandbox
   CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-WeaveOS}
   CERTA_RPC_URL: ${CERTA_RPC_URL:?Arc testnet RPC URL}
+  CERTA_RPC_FALLBACK_URLS: ${CERTA_RPC_FALLBACK_URLS:-}
   CERTA_DOCS_URL: ${CERTA_DOCS_URL:?public docs URL, e.g. https://docs.example.com}
   CERTA_CORS_ORIGINS: ${CERTA_DOCS_URL}
   CERTA_ENCRYPTION_KEY: ${CERTA_ENCRYPTION_KEY:?32-byte hex key for managed wallets}

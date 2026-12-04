@@ -43,6 +43,7 @@ database that already mirrors another LockManager's locks.
    | `POSTGRES_PASSWORD`                                                 | `openssl rand -hex 24` (database owner, migrations only)                                                               |
    | `APP_DB_USER`, `APP_DB_PASSWORD`                                    | the services' login (step 4)                                                                                           |
    | `CERTA_RPC_URL`                                                     | Arc testnet RPC                                                                                                        |
+   | `CERTA_RPC_FALLBACK_URLS`                                           | Optional: other Arc testnet RPCs for reads, comma-separated, tried in order when the first rate-limits                 |
    | `CERTA_API_URL`, `CERTA_DOCS_URL`                                   | the public URLs from step 2                                                                                            |
    | `CERTA_ENCRYPTION_KEY`                                              | `openssl rand -hex 32` (managed wallets, webhook secrets)                                                              |
    | `PRICER_PRIVATE_KEY`                                                | the quote signer (PRICER role on the sandbox LockManager)                                                              |

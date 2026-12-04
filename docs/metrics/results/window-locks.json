@@ -1,0 +1,26 @@
+{
+  "id": "window-locks",
+  "name": "Flexible (window) locks",
+  "status": "PASS",
+  "summary": "window lock fdc49d60-0b38-419f-8c3b-e25b37d65c91: early, mid-window and expiry parts, 75/75 checks passed",
+  "runId": "hosted-4",
+  "target": "a window lock drawn early, mid-window and at expiry: every part correct against the chain",
+  "startedAt": "2026-12-04T19:43:02.522Z",
+  "durationMs": 78278,
+  "figures": {
+    "lock": "fdc49d60-0b38-419f-8c3b-e25b37d65c91",
+    "on-chain lock id": "1000000000001",
+    "side": "sell_base",
+    "USDC leg (minor)": "3000000",
+    "rate": "0.922039517955098896",
+    "execution": "unsigned",
+    "checks": 75,
+    "checks passed": 75,
+    "early: usdc / deliver / receive / deposit back": "750000 / 750000 / 691529 / 37500",
+    "mid: usdc / deliver / receive / deposit back": "1200000 / 1200000 / 1106447 / 60000",
+    "expiry: usdc / deliver / receive / deposit back": "1050000 / 1050000 / 968142 / 52500"
+  },
+  "failures": [],
+  "notes": [],
+  "txs": []
+}

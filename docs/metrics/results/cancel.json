@@ -1,0 +1,34 @@
+{
+  "id": "cancel",
+  "name": "Cancel (early exit)",
+  "status": "PASS",
+  "summary": "cost 0.000201 USDC of a 0.05 deposit: 0.000201 to the pool, 0.049799 back",
+  "runId": "hosted-2",
+  "target": "deposit split exactly as LockManager.cancelLock rules; lock cancelled; hedge closed",
+  "startedAt": "2026-12-04T19:38:49.806Z",
+  "durationMs": 28781,
+  "figures": {
+    "hedge closed": "not listed",
+    "lock": "2b247789-c55c-4e4a-b35c-a247d4b9358b",
+    "deposit": "0.05",
+    "previewed cost": "0.000201",
+    "signed cost": "0.000201",
+    "deposit → pool": "0.000201",
+    "deposit → customer": "0.049799",
+    "customer → pool beyond the deposit": "0"
+  },
+  "failures": [],
+  "notes": ["GET /v1/sandbox/hedge does not list this lock (pair-level book?)"],
+  "txs": [
+    {
+      "label": "createLock",
+      "hash": "0x834691000f2f8328dea163a866b15b16df74a47be9cc8fc29b0cdfdaf4565351",
+      "url": "https://explorer.testnet.arc.io/tx/0x834691000f2f8328dea163a866b15b16df74a47be9cc8fc29b0cdfdaf4565351"
+    },
+    {
+      "label": "cancel",
+      "hash": "0x823edb027857e40dae61097235f08958b40df6c60378a7a0012f238d3a014af2",
+      "url": "https://explorer.testnet.arc.io/tx/0x823edb027857e40dae61097235f08958b40df6c60378a7a0012f238d3a014af2"
+    }
+  ]
+}

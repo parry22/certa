@@ -1,0 +1,21 @@
+{
+  "id": "hedge-rules",
+  "name": "Auto-hedging (hedge rules)",
+  "status": "PASS",
+  "summary": "3 of 3 scheduled runs in a row locked 70% of the payment",
+  "runId": "hosted-4",
+  "target": "a rule hedging 70% of a recurring EURC payment fires on schedule 3 times in a row",
+  "startedAt": "2026-12-04T19:44:22.485Z",
+  "durationMs": 198510,
+  "figures": {
+    "rule": "bb712988-ef03-4618-89f1-9ee1f7b34fe2",
+    "runs in a row": 3,
+    "target EURC (minor)": "2800000",
+    "lock 1": "7288a895-bc1a-4a76-b9fc-351df686d746: active, matures 2026-12-04T20:51:00.000Z, 3033719 USDC for 2800000 EURC",
+    "lock 2": "b66e6fac-d667-4d95-9a26-3be54c100860: active, matures 2026-12-04T20:52:00.000Z, 3033760 USDC for 2800000 EURC",
+    "lock 3": "3406402c-f953-499d-993a-97002034f6df: active, matures 2026-12-04T20:53:00.000Z, 3033817 USDC for 2800000 EURC"
+  },
+  "failures": [],
+  "notes": [],
+  "txs": []
+}
