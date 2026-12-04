@@ -15,6 +15,7 @@ import {
   sign,
   type EventType,
 } from "@certa/platform";
+import { runView } from "../hedge-rules/views.js";
 import { conforms, harness, type Harness } from "./testing.js";
 import { urlPolicyFor } from "./webhooks.js";
 
@@ -88,9 +89,43 @@ describe("webhooks in the spec", () => {
     kybStatus: "approved",
     createdAt: T,
   };
+  /** A hedge rule's run, as the keeper's hedge-rules job records it. */
+  const run = (outcome: string) =>
+    runView(
+      {
+        id: randomUUID(),
+        ruleId: randomUUID(),
+        mode: "test",
+        slotAt: T,
+        scheduledAt: T,
+        firedAt: T,
+        finishedAt: T,
+        trigger: "schedule",
+        outcome,
+        attempts: 1,
+        targetAmount: dec("700000"),
+        usdcNotional: outcome === "ok" ? dec("762000") : null,
+        capped: false,
+        quoteId: outcome === "ok" ? quote.id : null,
+        lockId: outcome === "ok" ? randomUUID() : null,
+        errorCode: outcome === "ok" ? null : "LIMIT_EXCEEDED",
+        reason: outcome === "ok" ? null : "Over the limit.",
+        createdAt: T,
+      } as never,
+      {
+        customerId: quote.customerId,
+        pair: "USDC/EURC",
+        side: "sell_base",
+        amountCurrency: "EURC",
+      },
+    );
   /** The object each event type carries, as the keeper, indexer and KYB job build it. */
   const dataOf = (type: EventType): Record<string, unknown> =>
-    type === "quote.expired"
+    type === "hedge_rule.failed"
+      ? run("refused")
+      : type.startsWith("hedge_rule.")
+        ? run("ok")
+        : type === "quote.expired"
       ? quoteData(quote as never, "expired", A)
       : type === "customer.kyb_updated"
         ? customerView(customer)

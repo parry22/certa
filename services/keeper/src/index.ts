@@ -7,7 +7,8 @@
  * - deposit.low at 80% of the deposit, re-armed below 60% (decision P7);
  * - settlement at maturity, defaults after grace outside production (decision P8);
  * - expired idempotency keys;
- * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03).
+ * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03);
+ * - hedge rules: each due payment quoted and locked once (2026-12-04).
  */
 import type { Hex } from "viem";
 import { createAdapters, systemClock } from "@certa/adapters";
@@ -22,7 +23,8 @@ import {
   urlPolicyFor,
 } from "@certa/platform";
 import { PrismaParamsStore, defaultParams, readSpot } from "@certa/quoting";
-import { startWorker } from "@certa/runtime";
+import { createRedis, startWorker } from "@certa/runtime";
+import { hedgeRunnerFromEnv, runDueRules } from "@certa/api/hedge-rules";
 import { feedChain, keeperChain, kybApprover } from "./chain.js";
 import {
   expireQuotes,
@@ -132,6 +134,19 @@ if (chain) {
     "No LockManager/Settlement or KEEPER_PRIVATE_KEY: quote expiry and settlement are off.",
   );
 }
+
+// Hedge rules (2026-12-04): every due payment of every active rule, quoted and locked through
+// the API's own code. Safe on any number of keepers: each payment is claimed once.
+const hedgeRedis = createRedis(config.redisUrl);
+const hedgeRules = hedgeRunnerFromEnv({ config, adapters, db, redis: hedgeRedis, log });
+if (!hedgeRules.quoting || !hedgeRules.locks.chain) {
+  log.warn(
+    {},
+    "No quote signer (PRICER_PRIVATE_KEY) or LockManager: managed hedge rules will fail with UNAVAILABLE; notify rules still run.",
+  );
+}
+every("hedge-rules", seconds("KEEPER_HEDGE_RULES_INTERVAL_S", 15), () => runDueRules(hedgeRules));
+onClose(() => hedgeRedis.disconnect());
 
 // Mock prices on chain: only where the API may quote on them (local runs and the sandbox
 // deployment on Arc testnet). Elsewhere the stand-in feeds are someone else's to feed.

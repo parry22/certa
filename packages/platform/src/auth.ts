@@ -22,7 +22,9 @@ export type Actor =
   | { kind: "api_key"; id: string }
   | { kind: "user"; id: string; email: string }
   /** The Lock button widget in a customer's browser (Phase 5, X9). */
-  | { kind: "customer_token"; id: string };
+  | { kind: "customer_token"; id: string }
+  /** A hedge rule firing on schedule (the keeper), acting for its organisation. */
+  | { kind: "hedge_rule"; id: string };
 
 export interface Principal {
   organisationId: string;

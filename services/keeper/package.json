@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@certa/adapters": "workspace:*",
+    "@certa/api": "workspace:*",
     "@certa/config": "workspace:*",
     "@certa/db": "workspace:*",
     "@certa/hedging": "workspace:*",

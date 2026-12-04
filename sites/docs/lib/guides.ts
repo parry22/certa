@@ -39,5 +39,10 @@ export const GUIDES = [
     title: "Exit a lock early",
     summary: "Compare the lock with the market, price the cancellation, then cancel.",
   },
+  {
+    slug: "hedge-rules",
+    title: "Hedge a recurring payment automatically",
+    summary: "A rule locks a share of each payroll or bill ahead of its date, every time.",
+  },
 ] as const;
 export type GuideSlug = (typeof GUIDES)[number]["slug"];

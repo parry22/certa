@@ -335,7 +335,7 @@ class Limits(TypedDict):
     remaining: "Amount"
     open: NotRequired["Amount"]
 
-EventType = Literal["quote.expired", "lock.created", "lock.maturing", "lock.settled", "lock.cancelled", "lock.defaulted", "lock.drawdown", "deposit.low", "customer.kyb_updated"]
+EventType = Literal["quote.expired", "lock.created", "lock.maturing", "lock.settled", "lock.cancelled", "lock.defaulted", "lock.drawdown", "deposit.low", "customer.kyb_updated", "hedge_rule.fired", "hedge_rule.failed", "hedge_rule.due"]
 
 
 class Event(TypedDict):
@@ -525,3 +525,89 @@ class Scenario(TypedDict):
     bps: int
     expiresAt: "Timestamp"
     createdAt: "Timestamp"
+
+HedgeRuleStatus = Literal["active", "paused", "archived"]
+
+HedgeCadence = Union[Dict[str, Any], Dict[str, Any], Dict[str, Any]]
+
+HedgeRuleName = str
+
+
+class HedgeRuleRequest(TypedDict):
+    customerId: "Uuid"
+    name: "HedgeRuleName"
+    pair: "Pair"
+    side: "Side"
+    amount: "Amount"
+    amountCurrency: Literal["USDC", "EURC"]
+    hedgeBps: int
+    cadence: "HedgeCadence"
+    tenorSeconds: int
+    execution: NotRequired[Literal["managed", "notify"]]
+    maxPerRunUsdc: NotRequired["Amount"]
+
+
+class HedgeRuleUpdate(TypedDict):
+    status: NotRequired[Literal["active", "paused"]]
+    name: NotRequired["HedgeRuleName"]
+    amount: NotRequired["Amount"]
+    hedgeBps: NotRequired[int]
+    maxPerRunUsdc: NotRequired[Union["Amount", None]]
+
+
+class HedgeRule(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    customerId: "Uuid"
+    name: "HedgeRuleName"
+    pair: "Pair"
+    side: "Side"
+    amount: "Amount"
+    amountCurrency: Literal["USDC", "EURC"]
+    hedgeBps: int
+    cadence: "HedgeCadence"
+    tenorSeconds: int
+    execution: Literal["managed", "notify"]
+    maxPerRunUsdc: Union["Amount", None]
+    status: "HedgeRuleStatus"
+    nextPaymentAt: Union["Timestamp", None]
+    nextRunAt: Union["Timestamp", None]
+    createdAt: "Timestamp"
+    updatedAt: "Timestamp"
+
+
+class HedgeRuleRun(TypedDict):
+    """One payment a rule reached. `outcome`: `running` (in progress, or waiting to be tried again), `ok` (locked, or for `notify` rules the event sent), `refused` (a refusal, recorded and not retried: `errorCode` is the API error code, or `MISSED` for a payment due while the scheduler was down, or `RULE_PAUSED`) or `failed` (the chain refused, or tries ran out)."""
+
+    id: "Uuid"
+    ruleId: "Uuid"
+    mode: "Mode"
+    customerId: "Uuid"
+    pair: "Pair"
+    side: "Side"
+    paymentAt: "Timestamp"
+    scheduledAt: "Timestamp"
+    firedAt: "Timestamp"
+    finishedAt: Union["Timestamp", None]
+    trigger: Literal["schedule", "sandbox"]
+    outcome: Literal["running", "ok", "refused", "failed"]
+    attempts: int
+    targetAmount: "Amount"
+    amountCurrency: Literal["USDC", "EURC"]
+    usdcNotional: Union["Amount", None]
+    capped: bool
+    quoteId: Union["Uuid", None]
+    lockId: Union["Uuid", None]
+    errorCode: Optional[str]
+    reason: Optional[str]
+    createdAt: "Timestamp"
+
+
+class HedgeRuleRunEvent(TypedDict):
+    """An event about a hedge rule's run (`hedge_rule.*`)."""
+
+    id: "Uuid"
+    type: "EventType"
+    mode: "Mode"
+    createdAt: "Timestamp"
+    data: "HedgeRuleRun"

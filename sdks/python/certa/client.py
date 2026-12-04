@@ -39,6 +39,8 @@ from .models import (
     DrawdownResult,
     Event,
     FaucetGrant,
+    HedgeRule,
+    HedgeRuleRun,
     Kyb,
     Limits,
     Lock,
@@ -425,6 +427,49 @@ class Sandbox(_Resource):
             idempotency_key=idempotency_key,
         )
 
+    def run_hedge_rule_next(self, rule_id: str) -> HedgeRuleRun:
+        """Run a hedge rule's next payment now instead of waiting for its schedule."""
+        return self._c.request("POST", f"/v1/sandbox/hedge-rules/{rule_id}/run-next")
+
+
+class HedgeRules(_Resource):
+    """Standing rules ("hedge 70% of monthly euro payroll") the scheduler quotes and locks."""
+
+    def create(self, *, idempotency_key: str | None = None, **body: Any) -> HedgeRule:
+        """Fields as in the API (camelCase): customerId, name, pair, side, amount,
+        amountCurrency, hedgeBps, cadence, tenorSeconds, execution, maxPerRunUsdc."""
+        return self._c.request(
+            "POST", "/v1/hedge-rules", body=body, idempotency_key=idempotency_key
+        )
+
+    def get(self, rule_id: str) -> HedgeRule:
+        return self._c.request("GET", f"/v1/hedge-rules/{rule_id}")
+
+    def list(self, **query: Any) -> Page:
+        """Filters as in the API: customerId, status."""
+        return self._c.request("GET", "/v1/hedge-rules", query=query)
+
+    def update(self, rule_id: str, *, idempotency_key: str | None = None, **body: Any) -> HedgeRule:
+        """Change name, amount, hedgeBps, maxPerRunUsdc or status (active, paused)."""
+        return self._c.request(
+            "POST", f"/v1/hedge-rules/{rule_id}", body=body, idempotency_key=idempotency_key
+        )
+
+    def pause(self, rule_id: str) -> HedgeRule:
+        return self.update(rule_id, status="paused")
+
+    def resume(self, rule_id: str) -> HedgeRule:
+        """Active again from the next payment that is still far enough away to lock."""
+        return self.update(rule_id, status="active")
+
+    def archive(self, rule_id: str) -> HedgeRule:
+        """Stop the rule for good; it and its runs stay readable."""
+        return self._c.request("DELETE", f"/v1/hedge-rules/{rule_id}")
+
+    def runs(self, rule_id: str, **query: Any) -> Page:
+        """The rule's runs, newest first: one per payment it reached."""
+        return self._c.request("GET", f"/v1/hedge-rules/{rule_id}/runs", query=query)
+
 
 class Account(_Resource):
     """The signed-in user and their organisations, and signing out. Session only."""
@@ -505,6 +550,7 @@ class Certa:
         self.webhooks = Webhooks(self)
         self.events = Events(self)
         self.sandbox = Sandbox(self)
+        self.hedge_rules = HedgeRules(self)
         self.account = Account(self)
         self.api_keys = ApiKeys(self)
 

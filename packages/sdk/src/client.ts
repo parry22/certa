@@ -56,6 +56,13 @@ export type Organisation = S["Organisation"];
 export type ApiKey = S["ApiKey"];
 export type ApiKeyWithSecret = S["ApiKeyWithSecret"];
 export type Scope = S["Scope"];
+export type HedgeRule = S["HedgeRule"];
+export type HedgeRuleRequest = S["HedgeRuleRequest"];
+export type HedgeRuleUpdate = S["HedgeRuleUpdate"];
+export type HedgeRuleRun = S["HedgeRuleRun"];
+export type HedgeCadence = S["HedgeCadence"];
+/** A `hedge_rule.*` webhook delivery's body (`data` is the HedgeRuleRun). */
+export type HedgeRuleRunEvent = S["HedgeRuleRunEvent"];
 
 /** One page of a list. Pass `nextCursor` as `startingAfter` for the next. */
 export interface Page<T> {
@@ -439,10 +446,43 @@ export class Certa {
   };
 
   /**
+   * Hedge rules: "hedge 70% of the monthly euro payroll". Each payment is quoted and locked on
+   * schedule, once; a refusal is recorded on the run (and sent as `hedge_rule.failed`).
+   */
+  readonly hedgeRules = {
+    create: (body: HedgeRuleRequest, o?: RequestOptions) =>
+      this.request<HedgeRule>("POST", "/v1/hedge-rules", { body, ...o }),
+    get: (id: string) => this.request<HedgeRule>("GET", `/v1/hedge-rules/${id}`),
+    list: (q: PageParams & { customerId?: string; status?: HedgeRule["status"] } = {}) =>
+      this.request<Page<HedgeRule>>("GET", "/v1/hedge-rules", { query: q }),
+    /** Change the amount, share, name or cap; or pause (`status: "paused"`) and resume. */
+    update: (id: string, body: HedgeRuleUpdate, o?: RequestOptions) =>
+      this.request<HedgeRule>("POST", `/v1/hedge-rules/${id}`, { body, ...o }),
+    pause: (id: string, o?: RequestOptions) =>
+      this.request<HedgeRule>("POST", `/v1/hedge-rules/${id}`, {
+        body: { status: "paused" },
+        ...o,
+      }),
+    resume: (id: string, o?: RequestOptions) =>
+      this.request<HedgeRule>("POST", `/v1/hedge-rules/${id}`, {
+        body: { status: "active" },
+        ...o,
+      }),
+    /** Stop the rule for good; its runs and locks stay readable. */
+    archive: (id: string) => this.request<HedgeRule>("DELETE", `/v1/hedge-rules/${id}`),
+    /** The rule's runs, newest first: one per payment it reached. */
+    runs: (id: string, q: PageParams = {}) =>
+      this.request<Page<HedgeRuleRun>>("GET", `/v1/hedge-rules/${id}/runs`, { query: q }),
+  };
+
+  /**
    * Testing tools; they work only in the sandbox (Arc testnet). Anywhere else they throw a
    * CertaError with status 422 and code NOT_AVAILABLE_IN_MODE.
    */
   readonly sandbox = {
+    /** Run a hedge rule's next payment now instead of waiting for its schedule. */
+    runHedgeRuleNext: (ruleId: string, o?: RequestOptions) =>
+      this.request<HedgeRuleRun>("POST", `/v1/sandbox/hedge-rules/${ruleId}/run-next`, { ...o }),
     /** 15 test USDC once a day; `eurc: true` adds 15 test EURC (only `buy_base` needs it). */
     faucet: (body: { customerId: string; wallet?: string; eurc?: boolean }, o?: RequestOptions) =>
       this.request<FaucetGrant>("POST", "/v1/sandbox/faucet", { body, ...o }),

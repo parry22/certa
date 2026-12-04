@@ -29,7 +29,7 @@ export interface QuotingDeps {
   partnerActive(partnerId: string): Promise<boolean>;
 }
 
-type QuoteBody = {
+export type QuoteBody = {
   pair: (typeof PAIRS)[number];
   side: "sell_base" | "buy_base";
   usdcNotional: string;
@@ -111,99 +111,105 @@ export async function customerOf(db: Db, p: Principal, id: string) {
 /** Who made a request, as a quote stores it (hashed, in `apiKeyHash`). */
 export const callerOf = (p: Principal) => `${p.actor.kind}:${p.actor.id}`;
 
+/**
+ * POST /v1/quotes for one customer of the principal's organisation: the customer, KYB, wallet
+ * and markup checks, then the engine (its refusals as ApiErrors). Hedge rules quote through
+ * this too, so a scheduled run meets exactly the checks a partner's own request does.
+ */
+export async function quoteForCustomer(
+  d: QuotingDeps,
+  c: { db: Db; principal: Principal; body: QuoteBody },
+): Promise<{ stored: StoredQuote & { createdAt: Date }; signer: string }> {
+  const p = c.principal;
+  const b = c.body;
+  // A customer token lives in the customer's browser: the markup and where the payout goes
+  // are the partner's to choose, from its server (decision X9).
+  if (p.customerId) {
+    for (const field of ["markupBps", "receiver"] as const) {
+      if (b[field] !== undefined) {
+        throw new ApiError(
+          403,
+          "FORBIDDEN",
+          `A customer token cannot set ${field}. Leave it out: the organisation's default markup applies and the payout goes to the customer's wallet. To set it, quote from your server with an API key.`,
+          field,
+        );
+      }
+    }
+  }
+  const customer = await customerOf(c.db, p, b.customerId);
+  if (customer.kybStatus !== "approved") {
+    throw new ApiError(
+      422,
+      "KYB_REQUIRED",
+      `This customer's business checks are ${customer.kybStatus.replace("_", " ")}. Quotes and locks need them approved: POST /v1/customers/{id}/kyb.`,
+      "customerId",
+    );
+  }
+  const wallets = [
+    ...customer.wallets,
+    ...(customer.managedWallet ? [customer.managedWallet] : []),
+  ];
+  if (wallets.length === 0) {
+    throw new ApiError(400, "INVALID_REQUEST", "This customer has no wallet yet.", "customerId");
+  }
+  const wallet = b.wallet ? getAddress(b.wallet) : wallets[0]!;
+  if (!wallets.includes(wallet)) {
+    throw new ApiError(
+      400,
+      "INVALID_REQUEST",
+      "That wallet is not one of this customer's.",
+      "wallet",
+    );
+  }
+  const org = await c.db.organisation.findUniqueOrThrow({ where: { id: p.organisationId } });
+  const markupBps = b.markupBps ?? org.markupBps;
+  if (markupBps > 0 && !(await d.partnerActive(org.partnerId))) {
+    throw new ApiError(
+      422,
+      "PARTNER_NOT_ACTIVE",
+      "A markup needs your payout address set up on-chain first. In the sandbox, POST /v1/sandbox/partner/activate does it; otherwise quote with markupBps 0.",
+      "markupBps",
+    );
+  }
+  const engine: EngineDeps = { ...d.engine, quotes: new PrismaQuoteStore(c.db) };
+  const q = await createQuote(
+    engine,
+    "",
+    {
+      pair: b.pair,
+      side: b.side,
+      usdcNotional: b.usdcNotional,
+      ...(b.tenorSeconds !== undefined ? { tenorSeconds: b.tenorSeconds } : {}),
+      ...(b.maturity !== undefined ? { maturity: Math.floor(Date.parse(b.maturity) / 1000) } : {}),
+      ...(b.windowStart !== undefined
+        ? { windowStart: Math.floor(Date.parse(b.windowStart) / 1000) }
+        : {}),
+      customer: wallet,
+      ...(b.receiver ? { receiver: b.receiver } : {}),
+      tier: org.feeTier,
+      partnerId: org.partnerId,
+      ...(markupBps > 0 ? { spreadPercent: bpsToPercent(markupBps) } : {}),
+    },
+    {
+      organisationId: p.organisationId,
+      customerId: customer.id,
+      mode: p.mode,
+      caller: callerOf(p),
+    },
+  ).catch((e: unknown) => refusal(e, d.engine.clock.now()));
+  // Read back, so the answer is the stored quote (createdAt included), as GET returns it.
+  const stored = (await engine.quotes.get(q.quoteId)) as StoredQuote & { createdAt: Date };
+  return { stored, signer: q.eip712.signer };
+}
+
 export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
   r.op<QuoteBody>(
     "createQuote",
     { kind: "principal", scope: "quote", customerToken: true },
     async (c) => {
       if (!d) throw unavailable();
-      const p = c.principal;
-      const b = c.body;
-      // A customer token lives in the customer's browser: the markup and where the payout goes
-      // are the partner's to choose, from its server (decision X9).
-      if (p.customerId) {
-        for (const field of ["markupBps", "receiver"] as const) {
-          if (b[field] !== undefined) {
-            throw new ApiError(
-              403,
-              "FORBIDDEN",
-              `A customer token cannot set ${field}. Leave it out: the organisation's default markup applies and the payout goes to the customer's wallet. To set it, quote from your server with an API key.`,
-              field,
-            );
-          }
-        }
-      }
-      const customer = await customerOf(c.db, p, b.customerId);
-      if (customer.kybStatus !== "approved") {
-        throw new ApiError(
-          422,
-          "KYB_REQUIRED",
-          `This customer's business checks are ${customer.kybStatus.replace("_", " ")}. Quotes and locks need them approved: POST /v1/customers/{id}/kyb.`,
-          "customerId",
-        );
-      }
-      const wallets = [
-        ...customer.wallets,
-        ...(customer.managedWallet ? [customer.managedWallet] : []),
-      ];
-      if (wallets.length === 0) {
-        throw new ApiError(
-          400,
-          "INVALID_REQUEST",
-          "This customer has no wallet yet.",
-          "customerId",
-        );
-      }
-      const wallet = b.wallet ? getAddress(b.wallet) : wallets[0]!;
-      if (!wallets.includes(wallet)) {
-        throw new ApiError(
-          400,
-          "INVALID_REQUEST",
-          "That wallet is not one of this customer's.",
-          "wallet",
-        );
-      }
-      const org = await c.db.organisation.findUniqueOrThrow({ where: { id: p.organisationId } });
-      const markupBps = b.markupBps ?? org.markupBps;
-      if (markupBps > 0 && !(await d.partnerActive(org.partnerId))) {
-        throw new ApiError(
-          422,
-          "PARTNER_NOT_ACTIVE",
-          "A markup needs your payout address set up on-chain first. In the sandbox, POST /v1/sandbox/partner/activate does it; otherwise quote with markupBps 0.",
-          "markupBps",
-        );
-      }
-      const engine: EngineDeps = { ...d.engine, quotes: new PrismaQuoteStore(c.db) };
-      const q = await createQuote(
-        engine,
-        "",
-        {
-          pair: b.pair,
-          side: b.side,
-          usdcNotional: b.usdcNotional,
-          ...(b.tenorSeconds !== undefined ? { tenorSeconds: b.tenorSeconds } : {}),
-          ...(b.maturity !== undefined
-            ? { maturity: Math.floor(Date.parse(b.maturity) / 1000) }
-            : {}),
-          ...(b.windowStart !== undefined
-            ? { windowStart: Math.floor(Date.parse(b.windowStart) / 1000) }
-            : {}),
-          customer: wallet,
-          ...(b.receiver ? { receiver: b.receiver } : {}),
-          tier: org.feeTier,
-          partnerId: org.partnerId,
-          ...(markupBps > 0 ? { spreadPercent: bpsToPercent(markupBps) } : {}),
-        },
-        {
-          organisationId: p.organisationId,
-          customerId: customer.id,
-          mode: p.mode,
-          caller: callerOf(p),
-        },
-      ).catch((e: unknown) => refusal(e, d.engine.clock.now()));
-      // Read back, so the answer is the stored quote (createdAt included), as GET returns it.
-      const stored = (await engine.quotes.get(q.quoteId)) as StoredQuote & { createdAt: Date };
-      return { status: 201, body: quoteView(stored, "open", q.eip712.signer) };
+      const { stored, signer } = await quoteForCustomer(d, c);
+      return { status: 201, body: quoteView(stored, "open", signer) };
     },
     // The engine reads the chain, the feeds and Redis: no transaction held meanwhile. A quote
     // repeated after a crash is harmless; it is a lock that must never repeat.

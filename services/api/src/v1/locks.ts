@@ -99,6 +99,8 @@ export interface LockDeps {
 
 type Execution = "unsigned" | "managed";
 
+export type LockBody = { quoteId: string; execution?: Execution; reference?: string };
+
 type QuoteRow = {
   id: string;
   pair: string;
@@ -374,128 +376,129 @@ async function managedRetry(db: Db, a: ApiLock, reference: string | null): Promi
   return row.execution === "managed" && row.reference === reference ? row : null;
 }
 
-export function registerLocks(r: V1Router, d: LockDeps): void {
-  r.op<{ quoteId: string; execution?: Execution; reference?: string }>(
-    "createLock",
-    { kind: "principal", scope: "lock", customerToken: true },
-    async (c) => {
-      if (!d.chain) throw chainOff();
-      const chain = d.chain;
-      const p = c.principal;
-      const execution = c.body.execution ?? "unsigned";
-      const q = await c.db.quote.findFirst({
-        where: {
-          id: c.body.quoteId,
-          organisationId: p.organisationId,
-          mode: p.mode,
-          ...ownCustomer(p),
-        },
-      });
-      if (!q || !q.customerId) throw notFound("quote");
-      // Managed execution sends from Certa's key inside this transaction, so the lock row and
-      // its idempotent answer commit together (decision P4: locks run in one transaction with
-      // their idempotency record). If the database step fails after the send, both roll back
-      // and the router frees the Idempotency-Key. The chain refuses a second lock for the same
-      // nonce, but the retry must not send again, and must still record the lock that is on
-      // the chain (the indexer links it to this row by the quote's nonce). LockManager's nonce
-      // tells: when it is used, this request already sent, so it records without sending, and
-      // the quote's expiry no longer matters (the lock was created before it).
-      const alreadyOnChain = execution === "managed" && (await chain.quoteNonceUsed(big(q.nonce)));
-      if (!alreadyOnChain && (await quoteExpiry(c.db, q)) <= c.now) {
-        throw new ApiError(
-          422,
-          "QUOTE_EXPIRED",
-          "That quote has expired. Get a new one.",
-          "quoteId",
-        );
-      }
-      const customer = await customerOf(c.db, p, q.customerId);
-      if (customer.kybStatus !== "approved") {
-        throw new ApiError(
-          422,
-          "KYB_REQUIRED",
-          "This customer's business checks are not approved, so they cannot lock.",
-          "quoteId",
-        );
-      }
-      const existing = await c.db.apiLock.findUnique({ where: { quoteId: q.id } });
-      if (existing) {
-        // A managed retry whose first attempt reached the chain but not the database: the
-        // indexer may already have linked the on-chain lock to the quote, as an `unsigned`
-        // lock without the partner's reference. The caller that made the quote gets that lock
-        // back, completed with what it asked for; anyone else, or anything else, is refused.
-        const sameCaller = alreadyOnChain && q.apiKeyHash === hashKey(callerOf(p));
-        // The same checks as a first request: managed execution allowed, the managed wallet.
-        if (sameCaller) await managedKey(c.db, d, p, customer.id, q.customer);
-        const retry = sameCaller
-          ? await managedRetry(c.db, existing, c.body.reference ?? null)
-          : null;
-        if (!retry) {
-          throw new ApiError(409, "QUOTE_USED", "That quote was already accepted.", "quoteId");
-        }
-        const m = retry.lockId ? await c.db.lock.findUnique({ where: { id: retry.lockId } }) : null;
-        await audit(c.db, p, "lock.requested", `api_lock:${retry.id}`, {
-          before: { execution: existing.execution, reference: existing.reference },
-          after: {
-            quoteId: q.id,
-            execution: retry.execution,
-            reference: retry.reference,
-            submitted: [],
-            alreadyOnChain,
-            alreadyRecorded: true,
-          },
-        });
-        return {
-          status: 200,
-          body: {
-            ...lockView(retry, q, m, chain.chainId),
-            transactions: [],
-            submitted: retry.submittedTxs,
-          },
-        };
-      }
-      const key =
-        execution === "managed" ? await managedKey(c.db, d, p, customer.id, q.customer) : null;
-      const a = await c.db.apiLock.create({
-        data: {
-          organisationId: p.organisationId,
-          mode: p.mode,
-          quoteId: q.id,
-          customerId: customer.id,
-          // The partner's own label: stored and returned, never put in a transaction.
-          reference: c.body.reference ?? null,
-          usdcNotional: q.usdcNotional,
-          maturity: q.maturity,
-          execution,
-          status: "pending",
-          createdAt: c.now,
-        },
-      });
-      const calls = createLockCalls(chain, q);
-      let submitted: Hex[] = [];
-      if (key && !alreadyOnChain) {
-        submitted = await sendManaged(chain, key, calls);
-        await c.db.apiLock.update({ where: { id: a.id }, data: { submittedTxs: submitted } });
-      }
-      await audit(c.db, p, "lock.requested", `api_lock:${a.id}`, {
-        after: {
-          quoteId: q.id,
-          execution,
-          reference: a.reference,
-          submitted,
-          // A retry after the first attempt's database step failed: nothing sent this time.
-          ...(alreadyOnChain ? { alreadyOnChain } : {}),
-        },
-      });
-      return {
-        status: 201,
-        body: {
-          ...lockView(a, q, null, chain.chainId),
-          transactions: key ? [] : txView(chain.chainId, calls),
-          submitted,
-        },
-      };
+/**
+ * POST /v1/locks: accept a quote of the principal's organisation. Managed execution sends
+ * inside the caller's transaction (the router's, or a hedge rule run's), so the lock row and
+ * whatever records it commit together. Hedge rules lock through this too.
+ */
+export async function acceptQuote(
+  d: LockDeps,
+  c: { db: Db; principal: Principal; body: LockBody; now: Date },
+): Promise<{ status: 200 | 201; body: ReturnType<typeof lockView> & Record<string, unknown> }> {
+  if (!d.chain) throw chainOff();
+  const chain = d.chain;
+  const p = c.principal;
+  const execution = c.body.execution ?? "unsigned";
+  const q = await c.db.quote.findFirst({
+    where: {
+      id: c.body.quoteId,
+      organisationId: p.organisationId,
+      mode: p.mode,
+      ...ownCustomer(p),
     },
+  });
+  if (!q || !q.customerId) throw notFound("quote");
+  // Managed execution sends from Certa's key inside this transaction, so the lock row and
+  // its idempotent answer commit together (decision P4: locks run in one transaction with
+  // their idempotency record). If the database step fails after the send, both roll back
+  // and the router frees the Idempotency-Key. The chain refuses a second lock for the same
+  // nonce, but the retry must not send again, and must still record the lock that is on
+  // the chain (the indexer links it to this row by the quote's nonce). LockManager's nonce
+  // tells: when it is used, this request already sent, so it records without sending, and
+  // the quote's expiry no longer matters (the lock was created before it).
+  const alreadyOnChain = execution === "managed" && (await chain.quoteNonceUsed(big(q.nonce)));
+  if (!alreadyOnChain && (await quoteExpiry(c.db, q)) <= c.now) {
+    throw new ApiError(422, "QUOTE_EXPIRED", "That quote has expired. Get a new one.", "quoteId");
+  }
+  const customer = await customerOf(c.db, p, q.customerId);
+  if (customer.kybStatus !== "approved") {
+    throw new ApiError(
+      422,
+      "KYB_REQUIRED",
+      "This customer's business checks are not approved, so they cannot lock.",
+      "quoteId",
+    );
+  }
+  const existing = await c.db.apiLock.findUnique({ where: { quoteId: q.id } });
+  if (existing) {
+    // A managed retry whose first attempt reached the chain but not the database: the
+    // indexer may already have linked the on-chain lock to the quote, as an `unsigned`
+    // lock without the partner's reference. The caller that made the quote gets that lock
+    // back, completed with what it asked for; anyone else, or anything else, is refused.
+    const sameCaller = alreadyOnChain && q.apiKeyHash === hashKey(callerOf(p));
+    // The same checks as a first request: managed execution allowed, the managed wallet.
+    if (sameCaller) await managedKey(c.db, d, p, customer.id, q.customer);
+    const retry = sameCaller ? await managedRetry(c.db, existing, c.body.reference ?? null) : null;
+    if (!retry) {
+      throw new ApiError(409, "QUOTE_USED", "That quote was already accepted.", "quoteId");
+    }
+    const m = retry.lockId ? await c.db.lock.findUnique({ where: { id: retry.lockId } }) : null;
+    await audit(c.db, p, "lock.requested", `api_lock:${retry.id}`, {
+      before: { execution: existing.execution, reference: existing.reference },
+      after: {
+        quoteId: q.id,
+        execution: retry.execution,
+        reference: retry.reference,
+        submitted: [],
+        alreadyOnChain,
+        alreadyRecorded: true,
+      },
+    });
+    return {
+      status: 200,
+      body: {
+        ...lockView(retry, q, m, chain.chainId),
+        transactions: [],
+        submitted: retry.submittedTxs,
+      },
+    };
+  }
+  const key =
+    execution === "managed" ? await managedKey(c.db, d, p, customer.id, q.customer) : null;
+  const a = await c.db.apiLock.create({
+    data: {
+      organisationId: p.organisationId,
+      mode: p.mode,
+      quoteId: q.id,
+      customerId: customer.id,
+      // The partner's own label: stored and returned, never put in a transaction.
+      reference: c.body.reference ?? null,
+      usdcNotional: q.usdcNotional,
+      maturity: q.maturity,
+      execution,
+      status: "pending",
+      createdAt: c.now,
+    },
+  });
+  const calls = createLockCalls(chain, q);
+  let submitted: Hex[] = [];
+  if (key && !alreadyOnChain) {
+    submitted = await sendManaged(chain, key, calls);
+    await c.db.apiLock.update({ where: { id: a.id }, data: { submittedTxs: submitted } });
+  }
+  await audit(c.db, p, "lock.requested", `api_lock:${a.id}`, {
+    after: {
+      quoteId: q.id,
+      execution,
+      reference: a.reference,
+      submitted,
+      // A retry after the first attempt's database step failed: nothing sent this time.
+      ...(alreadyOnChain ? { alreadyOnChain } : {}),
+    },
+  });
+  return {
+    status: 201,
+    body: {
+      ...lockView(a, q, null, chain.chainId),
+      transactions: key ? [] : txView(chain.chainId, calls),
+      submitted,
+    },
+  };
+}
+
+export function registerLocks(r: V1Router, d: LockDeps): void {
+  r.op<LockBody>("createLock", { kind: "principal", scope: "lock", customerToken: true }, (c) =>
+    acceptQuote(d, c),
   );
 
   r.op<

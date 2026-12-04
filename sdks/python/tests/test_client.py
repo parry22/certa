@@ -224,6 +224,46 @@ def test_lock_reference_max_cost_and_partner_activation():
     assert json.loads(calls[4].content) == {"payout": "0x02"}
 
 
+def test_hedge_rules_create_run_next_pause_and_archive():
+    calls = []
+    rule = {"id": "r1", "status": "active"}
+    certa = make(
+        [
+            httpx.Response(201, json=rule),
+            httpx.Response(200, json={"id": "run1", "outcome": "ok", "lockId": "l1"}),
+            httpx.Response(200, json={"data": [], "hasMore": False, "nextCursor": None}),
+            httpx.Response(200, json={**rule, "status": "paused"}),
+            httpx.Response(200, json={**rule, "status": "archived"}),
+        ],
+        calls,
+    )
+    created = certa.hedge_rules.create(
+        customerId="c1",
+        name="Payroll",
+        pair="USDC/EURC",
+        side="sell_base",
+        amount="10000000",
+        amountCurrency="EURC",
+        hedgeBps=7000,
+        cadence={"type": "monthly", "dayOfMonth": 25},
+        tenorSeconds=2592000,
+    )
+    assert created["id"] == "r1"
+    assert str(calls[0].url) == "http://api.test/v1/hedge-rules"
+    assert json.loads(calls[0].content)["hedgeBps"] == 7000
+    assert calls[0].headers["Idempotency-Key"]
+    run = certa.sandbox.run_hedge_rule_next("r1")
+    assert run["outcome"] == "ok"
+    assert str(calls[1].url) == "http://api.test/v1/sandbox/hedge-rules/r1/run-next"
+    certa.hedge_rules.runs("r1", limit=5)
+    assert calls[2].url.path == "/v1/hedge-rules/r1/runs"
+    assert calls[2].url.params["limit"] == "5"
+    assert certa.hedge_rules.pause("r1")["status"] == "paused"
+    assert json.loads(calls[3].content) == {"status": "paused"}
+    assert certa.hedge_rules.archive("r1")["status"] == "archived"
+    assert calls[4].method == "DELETE"
+
+
 def test_sign_in_with_google_returns_the_session_from_set_cookie():
     calls = []
     me = {"id": "u1", "email": "a@example.com", "platformAdmin": False, "organisations": []}
