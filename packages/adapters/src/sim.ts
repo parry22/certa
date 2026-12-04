@@ -533,16 +533,22 @@ export class SimPriceFeed implements PriceFeed {
 
 export interface SimVenueOptions extends MockVenueOptions {
   feeBps?: bigint;
-  fundingBps?: number;
+  /** Annual funding, bps (positive: longs pay). Default it with `simVenueFundingBps`. */
+  fundingBps: number;
 }
 
 /** Taker fee per fill at the simulated venue (bps): the pricing model's venue fee. */
 export const SIM_VENUE_FEE_BPS = 2n;
 /**
- * Funding at the simulated venue (annual bps): none. The forward points in a quote already
- * carry the interest difference; see the decision for what funding would change.
+ * Funding at the simulated venue by default (annual bps): the configured rate gap, as a perp's
+ * funding tracks it with no arbitrage. Shorts (long EUR) pay longs the USD rate less the EUR
+ * rate, so a hedge locks about the fair forward that the forward points describe (decision
+ * 2026-12-04). `rateBase` and `rateQuote` are config.pricing.model's SOFR and €STR.
  */
-export const SIM_VENUE_FUNDING_BPS = 0;
+export function simVenueFundingBps(rates: { rateBase: string; rateQuote: string }): number {
+  // To 0.01 bp: the decimal strings' difference without float noise.
+  return Math.round((Number(rates.rateQuote) - Number(rates.rateBase)) * 1_000_000) / 100;
+}
 
 /**
  * The simulated venue: the mock perp venue's book and accounting (fills at mid ± impact, fee
@@ -551,18 +557,23 @@ export const SIM_VENUE_FUNDING_BPS = 0;
  */
 export class SimVenue extends MockVenue {
   readonly [SIM] = true;
-  constructor(scenario: Scenario, feed: PriceFeed, opts: SimVenueOptions = {}) {
+  constructor(scenario: Scenario, feed: PriceFeed, opts: SimVenueOptions) {
     super(scenario, feed, {
       name: "sim-venue",
       feeBps: SIM_VENUE_FEE_BPS,
-      fundingBps: SIM_VENUE_FUNDING_BPS,
       ...opts,
     });
   }
 }
 
-/** The simulated market's settings from the environment (sandbox services). */
-export function simOptionsFromEnv(env: Record<string, string | undefined> = process.env): {
+/**
+ * The simulated market's settings from the environment (sandbox services). `rates` are the
+ * configured reference rates (config.pricing.model): the venue's funding defaults to their gap.
+ */
+export function simOptionsFromEnv(
+  env: Record<string, string | undefined>,
+  rates: { rateBase: string; rateQuote: string },
+): {
   reference: ReferenceConfig;
   venue: { feeBps: bigint; fundingBps: number };
 } {
@@ -583,7 +594,7 @@ export function simOptionsFromEnv(env: Record<string, string | undefined> = proc
       : { kind: "live", pollMs: pollS * 1000 },
     venue: {
       feeBps: BigInt(int("CERTA_SIM_VENUE_FEE_BPS", Number(SIM_VENUE_FEE_BPS), 0, 100)),
-      fundingBps: int("CERTA_SIM_VENUE_FUNDING_BPS", SIM_VENUE_FUNDING_BPS, -2_000, 2_000),
+      fundingBps: int("CERTA_SIM_VENUE_FUNDING_BPS", simVenueFundingBps(rates), -2_000, 2_000),
     },
   };
 }

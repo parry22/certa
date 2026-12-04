@@ -50,7 +50,12 @@ const redis = config.adapters.priceFeed === "sim" ? createRedis(config.redisUrl)
 const adapters = createAdapters(
   config,
   redis
-    ? { sim: { ...simOptionsFromEnv(env), state: new RedisMarketState(redis, systemClock) } }
+    ? {
+        sim: {
+          ...simOptionsFromEnv(env, config.pricing.model),
+          state: new RedisMarketState(redis, systemClock),
+        },
+      }
     : {},
 );
 const secretBox = secretBoxFor(config.env, env.CERTA_ENCRYPTION_KEY);

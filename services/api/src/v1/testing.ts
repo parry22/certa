@@ -15,6 +15,7 @@ import {
   SimMarket,
   SimPriceFeed,
   SimVenue,
+  simVenueFundingBps,
   createAdapters,
   decimalToWad,
   type EmailMessage,
@@ -256,7 +257,9 @@ export function harness(
       clock,
       priceFeeds: opts.simQuotes ? simFeeds : adapters.priceFeeds,
       venue: opts.simQuotes
-        ? new SimVenue(adapters.scenario, simFeeds[0]!)
+        ? new SimVenue(adapters.scenario, simFeeds[0]!, {
+            fundingBps: simVenueFundingBps(config.pricing.model),
+          })
         : new MockVenue(adapters.scenario, adapters.priceFeeds[0]!, {
             depth: parseMoney("2000000", "USDC"),
           }),
@@ -290,7 +293,11 @@ export function harness(
       corsOrigins: ["https://docs.test"],
       sandboxMarket: {
         market,
-        venue: { name: "sim-venue", feeBps: 2, fundingBps: 0 },
+        venue: {
+          name: "sim-venue",
+          feeBps: 2,
+          fundingBps: simVenueFundingBps(config.pricing.model),
+        },
         tokens: { admin: ADMIN_TOKEN, ops: OPS_TOKEN },
       },
       signups: { take: () => signupsLeft-- > 0 },

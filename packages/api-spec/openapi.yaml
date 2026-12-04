@@ -3188,8 +3188,8 @@ components:
               description: Fee per fill, basis points of its size.
               type: integer
             fundingBps:
-              description: Annual funding, basis points (positive means longs pay).
-              type: integer
+              description: Annual funding, basis points to 0.01 (positive means longs pay).
+              type: number
         history:
           description: The newest changes first (at most 10).
           type: array

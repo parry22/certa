@@ -94,7 +94,12 @@ export function wireEngine(
   const adapters = createAdapters(config, {
     clock,
     ...(sim
-      ? { sim: { ...simOptionsFromEnv(env), ...(opts.market ? { state: opts.market } : {}) } }
+      ? {
+          sim: {
+            ...simOptionsFromEnv(env, config.pricing.model),
+            ...(opts.market ? { state: opts.market } : {}),
+          },
+        }
       : {}),
   });
   const feeds: PriceFeed[] = adapters.priceFeeds;

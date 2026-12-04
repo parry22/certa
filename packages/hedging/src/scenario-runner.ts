@@ -14,6 +14,7 @@ import {
   SIM_MARKET_LABEL,
   SimClock,
   createAdapters,
+  simVenueFundingBps,
   type FxVenue,
   type PriceFeed,
 } from "@certa/adapters";
@@ -327,7 +328,7 @@ export async function runMemoryScenarios(o: MemoryRunOptions): Promise<DemoRepor
     side: o.side ?? "sell_base",
     tenorSeconds: o.tenorSeconds,
     venueFeeBps: o.venue?.feeBps ?? 2n,
-    venueFundingBps: o.venue?.fundingBps ?? 0,
+    venueFundingBps: o.venue?.fundingBps ?? simVenueFundingBps(memoryConfig().pricing.model),
     now: o.now ?? (() => new Date()),
   });
 }

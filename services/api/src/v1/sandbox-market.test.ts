@@ -87,7 +87,7 @@ describe.skipIf(!url)("/v1/sandbox/market and hedge report", { timeout: 60_000 }
     expect(body.label).toBe(SIM_MARKET_LABEL);
     expect(body.liveEurUsd).toBe("1.08");
     expect(body.source).toBe("fixed");
-    expect(body.venue).toEqual({ name: "sim-venue", feeBps: 2, fundingBps: 0 });
+    expect(body.venue).toEqual({ name: "sim-venue", feeBps: 2, fundingBps: -158.5 });
   });
 
   it("lets only operator tokens move it, and says who did", async () => {

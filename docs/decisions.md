@@ -1324,8 +1324,8 @@ testnet yet".
 
 - **Adapters `sim`** (`CERTA_ADAPTER_PRICE_FEED=sim` and `CERTA_ADAPTER_FX_VENUE=sim`, both or
   neither; refused wherever mock prices are refused, so local and the sandbox deployment only).
-  Two price feeds and a venue (`SimVenue`, a `MockVenue` with a fee per fill and funding,
-  defaults 2 bps and 0) read one `SimMarket`: the live EUR/USD price (Coinbase's spot, the ECB
+  Two price feeds and a venue (`SimVenue`, a `MockVenue` with a fee per fill and funding;
+  defaults 2 bps and the configured rate gap, see below) read one `SimMarket`: the live EUR/USD price (Coinbase's spot, the ECB
   rate through Frankfurter when Coinbase fails; sane band 0.5–2), polled at most once per
   `CERTA_SIM_POLL_SECONDS` (30–3600, default 60) across every process (a Redis `SET NX PX`
   claim), with an operator overlay on top. When the source is down the last price is kept and
@@ -1425,15 +1425,24 @@ SOFR 4.03%, €STR 2.445%, venue fee 2 bps a fill; the buffer and slippage are u
 | -------------------------------------- | --------- | ----- | ------- | -------- |
 | Mock venue (funding −150 bps, default) | sell_base | −1.6  | +11.0   | +75.8    |
 | Mock venue (funding −150 bps, default) | buy_base  | −2.0  | −2.7    | −5.2     |
-| Simulated venue (funding 0)            | sell_base | −1.6  | +11.0   | +75.2    |
-| Simulated venue (funding 0)            | buy_base  | −2.4  | −15.0   | −79.2    |
+| Simulated venue (funding 0, override)  | sell_base | −1.6  | +11.0   | +75.2    |
+| Simulated venue (funding 0, override)  | buy_base  | −2.4  | −15.0   | −79.2    |
+| Simulated venue (default: −158.5 bps)  | sell_base | −2.0  | −2.0    | −2.9     |
+| Simulated venue (default: −158.5 bps)  | buy_base  | −2.0  | −2.0    | −1.1     |
 
 Every quote pays 2 bps more for the second venue fill. With the mock venue's −150 bps, sell_base
 was charged 150 bps a year of funding on top of forward points worth 158.5: it now pays only
 the difference, so long sell_base locks improve. buy_base locks no longer get the forward points
-for free (the long hedge earns 150, not 158.5). With funding 0, the sim's default, the hedge
-locks spot: sell_base keeps the carry, buy_base pays it. The fee (30 bps) and deposit do not
-change. The backtest (`docs/backtest.md`) now assumes a venue whose funding tracks the rate gap,
+for free (the long hedge earns 150, not 158.5). With funding 0 the hedge locks spot:
+sell_base keeps the carry, buy_base pays it, so quotes drift from the fair forward with the
+tenor. The simulated venue's funding therefore defaults to the configured rate gap,
+`simVenueFundingBps(config.pricing.model)` = €STR − SOFR = −158.5 bps a year (shorts pay
+longs), as a perp's funding tracks it with no arbitrage. Its hedge then locks about the fair
+forward, and sandbox quotes match the forward-points explanation and the backtest: the last two
+rows compare them with the previous sim quotes (funding 0, priced at the forward), so −2 bps
+is the second fill and the rest, under 1 bp at 180 days, is linear funding against compounded
+forward points. `CERTA_SIM_VENUE_FUNDING_BPS` still overrides it (whole bps); the mock venue
+now accrues funding to 0.001 bp. The fee (30 bps) and deposit do not change. The backtest (`docs/backtest.md`) now assumes a venue whose funding tracks the rate gap,
 so its hedge locks the fair forward: hedge cost doubles to the two fees (for example $1,032
 on 255 one-day locks, was $523), hedged P&L is unchanged at $79,483 (fee plus buffer), and the
 unhedged book makes $3,797 more because every rate is 2 bps wider.
@@ -1442,30 +1451,32 @@ unhedged book makes $3,797 more because every rate is 2 bps wider.
 
 `pnpm --filter @certa/hedging hedge:scenarios`, in memory: the real quote engine and hedger on
 the simulated market and venue; sell_base locks; EUR/USD 1.08 fixed; venue fee 2 bps a fill,
-funding 0. Net − priced margin, bps of the notional (the target is ±5):
+funding the default −158.5 bps a year. Net − priced margin, bps of the notional (the target
+is ±5):
 
 | Tenor    | Notional (USDC) | EUR +10% | EUR −10% | EUR flat | EUR +20% shock | Result   |
 | -------- | --------------- | -------- | -------- | -------- | -------------- | -------- |
-| 1 day    | 3               | 0        | 0        | 0        | 0              | All pass |
+| 1 day    | 3               | −0.01    | −0.01    | −0.01    | −0.01          | All pass |
 | 1 day    | 50,000          | −0.01    | +0.02    | 0        | −0.02          | All pass |
-| 30 days  | 3               | 0        | 0        | 0        | 0              | All pass |
-| 30 days  | 50,000          | 0        | +0.02    | +0.01    | −0.02          | All pass |
-| 180 days | 3               | +0.01    | +0.01    | +0.01    | +0.01          | All pass |
-| 180 days | 50,000          | +0.01    | +0.03    | +0.02    | −0.01          | All pass |
+| 30 days  | 3               | 0        | +0.01    | 0        | +0.01          | All pass |
+| 30 days  | 50,000          | 0        | +0.03    | +0.01    | −0.01          | All pass |
+| 180 days | 3               | +0.05    | +0.04    | +0.04    | +0.05          | All pass |
+| 180 days | 50,000          | +0.04    | +0.07    | +0.05    | +0.03          | All pass |
 
-With funding at the venue, 180 days, 50,000 USDC: −150 bps a year, +0.03 to +0.06; +150,
-−0.04 to 0. What is left is rounding and the hedger's hourly rebalancing. A test
+With other funding at the venue, 180 days, 50,000 USDC: 0, −0.01 to +0.03; −150 bps a year,
++0.03 to +0.06; +150, −0.04 to 0. What is left is rounding and the hedger's hourly rebalancing. A test
 (`scenario-runner.test.ts`) holds 30 and 180 days, with and without funding, under 0.2 bps.
 
 The committed run, charted at `/hedge-demo` in the docs, is `sites/docs/lib/hedge-demo.json`:
-3 USDC one-day locks at the live EUR/USD (1.081306, Coinbase), all four within 0 bps.
+3 USDC one-day locks at the live EUR/USD (1.081215, Coinbase), default funding, all four
+within 0.01 bps.
 
 | Scenario       | Lock P&L | Hedge P&L | Net     | Priced margin | Result |
 | -------------- | -------- | --------- | ------- | ------------- | ------ |
-| EUR +10%       | −0.2977  | +0.2998   | +0.0099 | 0.0099        | Pass   |
-| EUR −10%       | +0.3019  | −0.2998   | +0.0099 | 0.0099        | Pass   |
-| EUR flat       | +0.0021  | 0.0000    | +0.0099 | 0.0099        | Pass   |
-| EUR +20% shock | −0.5975  | +0.5996   | +0.0099 | 0.0099        | Pass   |
+| EUR +10%       | −0.2976  | +0.2998   | +0.0099 | 0.0099        | Pass   |
+| EUR −10%       | +0.3020  | −0.2998   | +0.0099 | 0.0099        | Pass   |
+| EUR flat       | +0.0022  | 0.0000    | +0.0099 | 0.0099        | Pass   |
+| EUR +20% shock | −0.5974  | +0.5996   | +0.0099 | 0.0099        | Pass   |
 
 Amounts in USDC; the net is after the hedge's two venue fees (0.0006 a fill).
 
