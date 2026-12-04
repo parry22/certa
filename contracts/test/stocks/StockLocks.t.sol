@@ -7,418 +7,655 @@ import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol"
 import {CertaPool} from "../../src/CertaPool.sol";
 import {CollateralEscrow} from "../../src/CollateralEscrow.sol";
 import {FeeRouter} from "../../src/FeeRouter.sol";
-import {LockManager} from "../../src/LockManager.sol";
-import {OracleAdapter} from "../../src/OracleAdapter.sol";
 import {RiskManager} from "../../src/RiskManager.sol";
-import {Settlement} from "../../src/Settlement.sol";
-import {TestToken} from "../../src/demo/TestToken.sol";
-import {PythPriceFeed} from "../../src/oracles/PythPriceFeed.sol";
-import {SandboxLockManager} from "../../src/sandbox/SandboxLockManager.sol";
-import {IAggregatorV3} from "../../src/interfaces/IAggregatorV3.sol";
 import {ICertaPool} from "../../src/interfaces/ICertaPool.sol";
 import {ICollateralEscrow} from "../../src/interfaces/ICollateralEscrow.sol";
 import {IFeeRouter} from "../../src/interfaces/IFeeRouter.sol";
-import {ILockManager} from "../../src/interfaces/ILockManager.sol";
-import {IOracleAdapter} from "../../src/interfaces/IOracleAdapter.sol";
-import {IPyth} from "../../src/interfaces/IPyth.sol";
 import {IRiskManager} from "../../src/interfaces/IRiskManager.sol";
+import {PullPayer} from "../../src/libraries/PullPayer.sol";
 import {Roles} from "../../src/libraries/Roles.sol";
-import {Lock, LockStatus, Quote, Side} from "../../src/libraries/Types.sol";
-import {MockPyth} from "../mocks/MockPyth.sol";
+import {SandboxStockLockManager} from "../../src/sandbox/SandboxStockLockManager.sol";
+import {B20NavOracle} from "../../src/stocks/B20NavOracle.sol";
+import {StockLockManager} from "../../src/stocks/StockLockManager.sol";
+import {IAggregatorV3Rounds} from "../../src/stocks/interfaces/IB20.sol";
+import {
+    Direction,
+    Product,
+    StockLock,
+    StockLockStatus,
+    StockQuote,
+    StockSettlement
+} from "../../src/stocks/StockTypes.sol";
+import {MirroredNavFeed} from "../../src/stocks/standins/MirroredNavFeed.sol";
+import {StandInB20Registry} from "../../src/stocks/standins/StandInB20Registry.sol";
+import {StandInB20Token} from "../../src/stocks/standins/StandInB20Token.sol";
+import {TestnetOnly} from "../../src/stocks/standins/Testnet.sol";
+import {MockToken} from "../mocks/MockToken.sol";
 
-/// @notice Certa Stock Locks: the FX lock contracts, unchanged, for USDC against a tokenized
-///         stock, priced by two PythPriceFeeds (spot and EMA) through OracleAdapter. Wired as
-///         script/DeployStocksSandbox.s.sol wires Base Sepolia.
 contract StockLocksTest is Test {
-    uint256 internal constant WAD = 1e18;
-    uint256 internal constant ONE = 1e6;
-    uint256 internal constant BASE_SEPOLIA = 84_532;
-    bytes32 internal constant AAPL_ID =
-        0xaaba35e6f33fb973bb2201d48a79ae24795affa6ba8bd50a93dcaf7da0030f36;
-    bytes32 internal constant PAIR = keccak256("USDC/tAAPL");
-    /// @dev 250.00000 USD per share, Pyth's usual equity exponent (-5).
-    int64 internal constant PRICE_E5 = 25_000_000;
+    uint256 internal constant USDC = 1e6;
+    uint256 internal constant SHARE = 1e8; // one whole B20 token
+    uint256 internal constant NAV = 300e18;
+    uint256 internal constant MULT = 1.0005e18;
+    bytes32 internal constant AAPL = keccak256("AAPL");
+    uint64 internal constant GRACE = 2 days;
 
-    MockPyth internal pyth;
-    TestToken internal usdc;
-    TestToken internal aapl;
-    PythPriceFeed internal spot;
-    PythPriceFeed internal ema;
-    OracleAdapter internal oracle;
+    MockToken internal usdc;
+    StandInB20Token internal aaplc;
+    StandInB20Registry internal registry;
+    MirroredNavFeed internal feed;
+    B20NavOracle internal oracle;
     CertaPool internal pool;
     RiskManager internal risk;
     CollateralEscrow internal escrow;
     FeeRouter internal feeRouter;
-    SandboxLockManager internal lm;
-    Settlement internal settlement;
+    SandboxStockLockManager internal slm;
 
     address internal admin = makeAddr("admin");
+    address internal keeper = makeAddr("keeper");
+    address internal feeder = makeAddr("feeder");
+    address internal treasury = makeAddr("treasury");
+    address internal lp = makeAddr("lp");
     address internal alice = makeAddr("alice");
+    address internal bob = makeAddr("bob");
+    address internal stranger = makeAddr("stranger");
     uint256 internal pricerKey = 0xB0B;
-    address internal pricer;
     uint256 internal nonce = 1;
 
     function setUp() public {
-        vm.chainId(BASE_SEPOLIA);
         vm.warp(1_800_000_000);
-        pricer = vm.addr(pricerKey);
-        vm.startPrank(admin);
-        pyth = new MockPyth();
-        pyth.setBoth(AAPL_ID, PRICE_E5, 12_500, -5);
-        usdc = new TestToken(admin, "Certa Test USDC", "tUSDC", 10_000 * ONE, 1 days);
-        aapl = new TestToken(admin, "Certa Test AAPL", "tAAPL", 10 * ONE, 1 days);
-        spot = new PythPriceFeed(IPyth(address(pyth)), AAPL_ID, false, 100, "AAPL spot");
-        ema = new PythPriceFeed(IPyth(address(pyth)), AAPL_ID, true, 100, "AAPL EMA");
-
-        IERC20 u = IERC20(address(usdc));
-        pool = new CertaPool(u, admin, 7 days);
+        usdc = new MockToken("USD Coin", "USDC");
+        aaplc = new StandInB20Token(admin, "AAPLc stand-in", "AAPLc", address(0xb200), MULT);
+        registry = new StandInB20Registry(admin);
+        feed = new MirroredNavFeed(admin, "Coinbase AAPL", address(0x787f));
+        oracle = new B20NavOracle(admin, registry);
+        pool = new CertaPool(IERC20(address(usdc)), admin, 7 days);
         risk = new RiskManager(
             admin,
             ICertaPool(address(pool)),
             RiskManager.Limits({
-                maxPerLock: 10_000 * ONE,
-                maxPerCustomer: 50_000 * ONE,
-                maxNetPerPair: 500_000 * ONE,
+                maxPerLock: 50_000 * USDC,
+                maxPerCustomer: 250_000 * USDC,
+                maxNetPerPair: 1_000_000 * USDC,
                 maxUtilisationBps: 6000
             })
         );
-        oracle = new OracleAdapter(admin);
-        escrow = new CollateralEscrow(u, admin);
-        feeRouter = new FeeRouter(u, address(pool), admin, admin, 5000);
-        lm = new SandboxLockManager(
+        escrow = new CollateralEscrow(IERC20(address(usdc)), admin);
+        feeRouter = new FeeRouter(IERC20(address(usdc)), address(pool), treasury, admin, 5000);
+        slm = new SandboxStockLockManager(
             admin,
-            u,
+            IERC20(address(usdc)),
             ICollateralEscrow(address(escrow)),
             ICertaPool(address(pool)),
             IRiskManager(address(risk)),
-            IOracleAdapter(address(oracle)),
+            oracle,
             IFeeRouter(address(feeRouter)),
-            LockManager.Params({
-                minTenor: 1 days,
-                maxTenor: 365 days,
-                minDepositBps: 1000,
-                maxDepositBps: 3000,
-                reserveBps: 2000,
-                maxFeeBps: 100,
-                maxQuoteDeviationBps: 800,
-                maxMarkupBps: 0
-            })
+            params()
         );
-        settlement = new Settlement(
-            admin,
-            ILockManager(address(lm)),
-            ICollateralEscrow(address(escrow)),
-            address(pool),
-            2 days
-        );
-        pool.grantRole(Roles.OPERATOR, address(lm));
+
+        vm.startPrank(admin);
+        pool.grantRole(Roles.OPERATOR, address(slm));
         pool.setRiskManager(IRiskManager(address(risk)));
-        risk.grantRole(Roles.OPERATOR, address(lm));
-        escrow.grantRole(Roles.OPERATOR, address(lm));
-        escrow.grantRole(Roles.OPERATOR, address(settlement));
-        feeRouter.grantRole(Roles.OPERATOR, address(lm));
-        lm.grantRole(Roles.OPERATOR, address(settlement));
-        lm.grantRole(Roles.PRICER, pricer);
-        lm.grantRole(Roles.COMPLIANCE, admin);
-        lm.grantRole(lm.TIME_TRAVEL(), admin);
-        lm.setPair(PAIR, address(aapl), true);
-        oracle.setPairOracle(
-            PAIR,
-            OracleAdapter.Source(IAggregatorV3(address(spot)), true, 10 minutes),
-            OracleAdapter.Source(IAggregatorV3(address(ema)), true, 10 minutes),
-            300
-        );
-
-        usdc.mint(admin, 2_000_000 * ONE);
-        usdc.approve(address(pool), type(uint256).max);
-        pool.deposit(1_000_000 * ONE, admin);
-        usdc.approve(address(settlement), type(uint256).max);
-        settlement.fundFloat(u, 1_000_000 * ONE);
-        aapl.mint(admin, 20_000 * ONE);
-        aapl.approve(address(settlement), type(uint256).max);
-        settlement.fundFloat(IERC20(address(aapl)), 20_000 * ONE);
-        address[] memory kyb = new address[](1);
+        risk.grantRole(Roles.OPERATOR, address(slm));
+        escrow.grantRole(Roles.OPERATOR, address(slm));
+        feeRouter.grantRole(Roles.OPERATOR, address(slm));
+        slm.grantRole(Roles.PRICER, vm.addr(pricerKey));
+        slm.grantRole(Roles.COMPLIANCE, admin);
+        slm.grantRole(Roles.KEEPER, keeper);
+        slm.grantRole(Roles.TREASURY, treasury);
+        slm.grantRole(slm.TIME_TRAVEL(), keeper);
+        feed.grantRole(Roles.FEEDER, feeder);
+        aaplc.grantRole(Roles.FEEDER, feeder);
+        oracle.setStock(AAPL, address(aaplc), IAggregatorV3Rounds(address(feed)), 4 days);
+        slm.setStock(AAPL, true);
+        address[] memory kyb = new address[](2);
         kyb[0] = alice;
-        lm.setKyb(kyb, true);
+        kyb[1] = bob;
+        slm.setKyb(kyb, true);
         vm.stopPrank();
 
-        vm.startPrank(alice);
-        usdc.faucet();
-        aapl.faucet();
-        usdc.approve(address(lm), type(uint256).max);
-        usdc.approve(address(settlement), type(uint256).max);
-        aapl.approve(address(settlement), type(uint256).max);
+        _mirror(NAV);
+
+        usdc.mint(lp, 1_000_000 * USDC);
+        vm.startPrank(lp);
+        usdc.approve(address(pool), type(uint256).max);
+        pool.deposit(1_000_000 * USDC, lp);
         vm.stopPrank();
-    }
-
-    // ------------------------------------------------------------ PythPriceFeed
-
-    function test_feed_normalisesPythExponentToEightDecimals() public view {
-        (, int256 answer,, uint256 updatedAt,) = spot.latestRoundData();
-        assertEq(answer, 250e8);
-        assertEq(updatedAt, block.timestamp);
-        assertEq(spot.decimals(), 8);
-    }
-
-    function test_feed_handlesAnyExponent() public {
-        int32[4] memory expos = [int32(-8), -10, 0, 2];
-        int64[4] memory prices = [int64(250e8), 250e10, 250, 3];
-        int256[4] memory want = [int256(250e8), 250e8, 250e8, 300e8];
-        for (uint256 i; i < 4; ++i) {
-            pyth.setPrice(AAPL_ID, prices[i], 0, expos[i], block.timestamp);
-            (, int256 answer,,,) = spot.latestRoundData();
-            assertEq(answer, want[i]);
+        usdc.mint(address(this), 1_000_000 * USDC);
+        usdc.approve(address(slm), type(uint256).max);
+        slm.fundFloat(1_000_000 * USDC);
+        for (uint256 i; i < 2; ++i) {
+            address c = i == 0 ? alice : bob;
+            usdc.mint(c, 100_000 * USDC);
+            vm.prank(c);
+            usdc.approve(address(slm), type(uint256).max);
         }
     }
 
-    function test_feed_readsEmaWhenAsked() public {
-        pyth.setPrice(AAPL_ID, 26_000_000, 0, -5, block.timestamp);
-        pyth.setEmaPrice(AAPL_ID, 25_500_000, 0, -5, block.timestamp - 5);
-        (, int256 s,,,) = spot.latestRoundData();
-        (, int256 e,, uint256 emaAt,) = ema.latestRoundData();
-        assertEq(s, 260e8);
-        assertEq(e, 255e8);
-        assertEq(emaAt, block.timestamp - 5);
+    function params() internal pure returns (StockLockManager.Params memory) {
+        return StockLockManager.Params({
+            minTenor: 1 days,
+            maxTenor: 365 days,
+            gracePeriod: GRACE,
+            minDepositBps: 1000,
+            maxDepositBps: 3000,
+            reserveBps: 2000,
+            maxFeeBps: 100,
+            maxQuoteDeviationBps: 800,
+            maxCollarBandBps: 4000,
+            maxMarkupBps: 0
+        });
     }
 
-    function test_feed_refusesNonPositivePrices() public {
-        pyth.setPrice(AAPL_ID, 0, 0, -5, block.timestamp);
-        vm.expectRevert(abi.encodeWithSelector(PythPriceFeed.NonPositivePrice.selector, int64(0)));
-        spot.latestRoundData();
-        pyth.setPrice(AAPL_ID, -1, 0, -5, block.timestamp);
-        vm.expectRevert(abi.encodeWithSelector(PythPriceFeed.NonPositivePrice.selector, int64(-1)));
-        spot.latestRoundData();
-        // A price that rounds to zero at 8 decimals is refused too.
-        pyth.setPrice(AAPL_ID, 1, 0, -12, block.timestamp);
-        vm.expectRevert(abi.encodeWithSelector(PythPriceFeed.NonPositivePrice.selector, int64(1)));
-        spot.latestRoundData();
+    // ---------------------------------------------------------------- helpers
+
+    function _mirror(uint256 navWad) internal returns (uint80) {
+        vm.prank(feeder);
+        feed.mirror(int256(navWad / 1e10), uint64(block.timestamp));
+        return feed.latestRound();
     }
 
-    function test_feed_refusesAWideConfidenceInterval() public {
-        // 1% of 250.00000 is 2.50000: at the limit is accepted, one unit above is not.
-        pyth.setPrice(AAPL_ID, PRICE_E5, 250_000, -5, block.timestamp);
-        spot.latestRoundData();
-        pyth.setPrice(AAPL_ID, PRICE_E5, 250_001, -5, block.timestamp);
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                PythPriceFeed.ConfidenceTooWide.selector, uint64(250_001), PRICE_E5
-            )
-        );
-        spot.latestRoundData();
+    function _quote(
+        address customer,
+        Product product,
+        Direction d,
+        uint256 qty,
+        uint256 lo,
+        uint256 hi,
+        uint64 tenor
+    ) internal returns (StockQuote memory q) {
+        uint256 notional = (qty * NAV) / 1e20;
+        q = StockQuote({
+            customer: customer,
+            stockId: AAPL,
+            product: product,
+            direction: d,
+            quantity: qty,
+            lowerStrike: lo,
+            upperStrike: hi,
+            deposit: (notional * 1500) / 10_000,
+            fee: (notional * 30) / 10_000,
+            partnerMarkup: 0,
+            partnerId: bytes32(0),
+            eventTime: product == Product.EarningsLock ? uint64(block.timestamp) + tenor / 2 : 0,
+            maturity: uint64(block.timestamp) + tenor,
+            expiry: uint64(block.timestamp) + 60,
+            nonce: nonce++
+        });
     }
 
-    function test_feed_refusesAnOutlandishExponent() public {
-        pyth.setPrice(AAPL_ID, PRICE_E5, 0, -19, block.timestamp);
-        vm.expectRevert(
-            abi.encodeWithSelector(PythPriceFeed.ExponentOutOfRange.selector, int32(-19))
-        );
-        spot.latestRoundData();
+    function _forward(address customer, Direction d, uint256 qty, uint256 strike)
+        internal
+        returns (StockQuote memory)
+    {
+        return _quote(customer, Product.Forward, d, qty, strike, strike, 30 days);
     }
 
-    function test_feed_treatsAPublishTimeAheadOfTheBlockAsNow() public {
-        pyth.setPrice(AAPL_ID, PRICE_E5, 0, -5, block.timestamp + 2);
-        (,,, uint256 updatedAt,) = spot.latestRoundData();
-        assertEq(updatedAt, block.timestamp);
+    function _sign(StockQuote memory q) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pricerKey, slm.hashQuote(q));
+        return abi.encodePacked(r, s, v);
     }
 
-    function test_feed_constructorRefusesBadConfig() public {
-        IPyth p = IPyth(address(pyth));
-        vm.expectRevert(PythPriceFeed.InvalidConfig.selector);
-        new PythPriceFeed(IPyth(address(0)), AAPL_ID, false, 100, "");
-        vm.expectRevert(PythPriceFeed.InvalidConfig.selector);
-        new PythPriceFeed(p, bytes32(0), false, 100, "");
-        vm.expectRevert(PythPriceFeed.InvalidConfig.selector);
-        new PythPriceFeed(p, AAPL_ID, false, 0, "");
-        vm.expectRevert(PythPriceFeed.InvalidConfig.selector);
-        new PythPriceFeed(p, AAPL_ID, false, 1001, "");
+    function _create(StockQuote memory q) internal returns (uint256 id) {
+        bytes memory sig = _sign(q);
+        vm.prank(q.customer);
+        id = slm.createLock(q, sig);
     }
 
-    function test_feed_unpostedPriceReverts() public {
-        PythPriceFeed none =
-            new PythPriceFeed(IPyth(address(pyth)), keccak256("none"), false, 100, "none");
-        vm.expectRevert(MockPyth.PriceFeedNotFound.selector);
-        none.latestRoundData();
+    /// @dev Warp to maturity and publish the settlement NAV as the first round at maturity.
+    function _mature(uint256 id, uint256 navWad) internal returns (uint80) {
+        vm.warp(slm.getLock(id).maturity);
+        return _mirror(navWad);
     }
 
-    // ------------------------------------------------------------ OracleAdapter over Pyth
-
-    function test_oracle_givesSharesPerUsdc() public view {
-        // 1 / 250 = 0.004 shares per USDC.
-        assertEq(oracle.price(PAIR), 0.004e18);
+    function _settleAs(address who, uint256 id, uint80 round) internal {
+        vm.prank(who);
+        slm.settle(id, round);
     }
 
-    function test_oracle_refusesAStalePythPrice() public {
-        uint256 publishedAt = block.timestamp;
-        vm.warp(block.timestamp + 10 minutes + 1);
-        vm.expectRevert(
-            abi.encodeWithSelector(OracleAdapter.StalePrice.selector, address(spot), publishedAt)
-        );
-        oracle.price(PAIR);
-    }
+    // ---------------------------------------------------------------- create
 
-    function test_oracle_refusesWhenSpotAndEmaDisagree() public {
-        // Spot 3.1% above the EMA: beyond the 3% band.
-        pyth.setPrice(AAPL_ID, 25_775_000, 0, -5, block.timestamp);
-        vm.expectRevert();
-        oracle.price(PAIR);
-        // 2.9% is inside it.
-        pyth.setPrice(AAPL_ID, 25_725_000, 0, -5, block.timestamp);
-        oracle.price(PAIR);
-    }
-
-    // ------------------------------------------------------------ stock locks end to end
-
-    function test_buyLater_locksTodaysPrice_andSettlesSharesWhateverTheMarketDoes() public {
-        // Alice must buy $5,000 of AAPL in 90 days; she locks 250 USD/share now.
-        uint256 notional = 5_000 * ONE;
-        Quote memory q = _quote(Side.SELL_BASE, notional, 90 days, 0.004e18);
-        assertEq(q.receiveAmount, 20 * ONE); // 20 shares
-        uint256 id = _create(q);
-        assertEq(escrow.depositOf(id), q.deposit);
-
-        // AAPL rallies to 400: the oracle no longer matters for this lock.
-        pyth.setBoth(AAPL_ID, 40_000_000, 0, -5);
-        vm.prank(admin);
-        lm.advanceMaturity(id, uint64(block.timestamp));
-
-        uint256 usdcBefore = usdc.balanceOf(alice);
-        uint256 aaplBefore = aapl.balanceOf(alice);
-        vm.prank(alice);
-        settlement.settle(id);
-        assertEq(aapl.balanceOf(alice) - aaplBefore, 20 * ONE);
-        // She paid the notional and got her deposit back.
-        assertEq(usdcBefore + q.deposit - usdc.balanceOf(alice), notional);
-        assertEq(uint8(lm.getLock(id).status), uint8(LockStatus.Settled));
-    }
-
-    function test_sellLater_locksTodaysPrice_forSharesHeld() public {
-        // Alice holds 4 shares and must sell them in 30 days: she locks $1,000 for them.
-        uint256 usdcOut = 1_000 * ONE;
-        Quote memory q = _quote(Side.BUY_BASE, usdcOut, 30 days, 0.004e18);
-        assertEq(q.deliverAmount, 4 * ONE);
+    function test_create_mintsNftTakesDepositFeeAndReserves() public {
+        StockQuote memory q = _forward(alice, Direction.Long, 10 * SHARE, NAV);
+        uint256 before = usdc.balanceOf(alice);
         uint256 id = _create(q);
 
-        pyth.setBoth(AAPL_ID, 10_000_000, 0, -5); // AAPL falls to 100
-        vm.prank(admin);
-        lm.advanceMaturity(id, uint64(block.timestamp));
-        uint256 usdcBefore = usdc.balanceOf(alice);
-        vm.prank(alice);
-        settlement.settle(id);
-        assertEq(usdc.balanceOf(alice) - usdcBefore, usdcOut + q.deposit);
-        assertEq(aapl.balanceOf(alice), 6 * ONE);
+        assertEq(slm.ownerOf(id), alice);
+        StockLock memory l = slm.getLock(id);
+        assertEq(uint8(l.status), uint8(StockLockStatus.Active));
+        assertEq(l.usdcNotional, 3_000 * USDC);
+        assertEq(l.multiplierAtLock, MULT);
+        assertEq(l.reserve, 600 * USDC);
+        assertEq(before - usdc.balanceOf(alice), q.deposit + q.fee);
+        assertEq(escrow.depositOf(id), 450 * USDC);
+        assertEq(pool.reserveOf(id), 600 * USDC);
+        assertEq(risk.customerExposure(alice), 3_000 * USDC);
     }
 
-    function test_aStalePythPriceStopsNewLocksButNeverSettlement() public {
-        uint256 id = _create(_quote(Side.SELL_BASE, 1_000 * ONE, 30 days, 0.004e18));
-        vm.warp(block.timestamp + 1 hours);
-        Quote memory q = _quote(Side.SELL_BASE, 1_000 * ONE, 30 days, 0.004e18);
+    function test_create_refusesBadQuotes() public {
+        StockQuote memory q = _forward(alice, Direction.Long, 10 * SHARE, NAV);
+        bytes memory sig = _sign(q);
+        vm.prank(bob);
+        vm.expectRevert(StockLockManager.NotCustomer.selector);
+        slm.createLock(q, sig);
+
+        q = _forward(stranger, Direction.Long, 10 * SHARE, NAV);
+        sig = _sign(q);
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(StockLockManager.NotKybApproved.selector, stranger));
+        slm.createLock(q, sig);
+
+        q = _forward(alice, Direction.Long, 10 * SHARE, NAV);
+        sig = _sign(q);
+        q.quantity += 1;
+        vm.prank(alice);
+        vm.expectRevert(StockLockManager.InvalidSignature.selector);
+        slm.createLock(q, sig);
+
+        // Forward strike more than 8% off the NAV.
+        q = _forward(alice, Direction.Long, 10 * SHARE, (NAV * 109) / 100);
+        sig = _sign(q);
+        vm.prank(alice);
+        vm.expectRevert(
+            abi.encodeWithSelector(StockLockManager.StrikeOffOracle.selector, q.lowerStrike, NAV)
+        );
+        slm.createLock(q, sig);
+    }
+
+    function test_create_productsMustMatchTheirStrikes() public {
+        // A forward with a band, and a collar on one price.
+        StockQuote memory q =
+            _quote(alice, Product.Forward, Direction.Long, SHARE, 290e18, 310e18, 30 days);
         bytes memory sig = _sign(q);
         vm.prank(alice);
-        vm.expectRevert(); // StalePrice
-        lm.createLock(q, sig);
+        vm.expectRevert(StockLockManager.InvalidStrikes.selector);
+        slm.createLock(q, sig);
 
-        vm.prank(admin);
-        lm.advanceMaturity(id, uint64(block.timestamp));
+        q = _quote(alice, Product.Collar, Direction.Long, SHARE, NAV, NAV, 30 days);
+        sig = _sign(q);
         vm.prank(alice);
-        settlement.settle(id);
-        assertEq(uint8(lm.getLock(id).status), uint8(LockStatus.Settled));
+        vm.expectRevert(StockLockManager.InvalidStrikes.selector);
+        slm.createLock(q, sig);
+
+        // Collar strike outside the 40% band.
+        q = _quote(alice, Product.Collar, Direction.Long, SHARE, 170e18, 330e18, 30 days);
+        sig = _sign(q);
+        vm.prank(alice);
+        vm.expectRevert(
+            abi.encodeWithSelector(StockLockManager.StrikeOffOracle.selector, 170e18, NAV)
+        );
+        slm.createLock(q, sig);
     }
 
-    function test_forwardPriceWithinTheCarryBandIsAccepted_beyondItIsNot() public {
-        // A 1-year forward at 5% carry: 0.004 / 1.05 shares per USDC, 4.8% off spot.
-        _create(_quote(Side.SELL_BASE, 1_000 * ONE, 365 days, 0.0038095238e18));
-        // 10% off spot is refused.
-        Quote memory q = _quote(Side.SELL_BASE, 1_000 * ONE, 365 days, 0.0036e18);
+    function test_create_earningsLockNeedsTheEventInsideTheLock() public {
+        StockQuote memory q =
+            _quote(alice, Product.EarningsLock, Direction.Long, SHARE, NAV, NAV, 10 days);
+        _create(q); // event at day 5 of 10
+
+        q = _quote(alice, Product.EarningsLock, Direction.Long, SHARE, NAV, NAV, 10 days);
+        q.eventTime = q.maturity;
         bytes memory sig = _sign(q);
         vm.prank(alice);
         vm.expectRevert(
-            abi.encodeWithSelector(LockManager.RateOffOracle.selector, 0.0036e18, 0.004e18)
+            abi.encodeWithSelector(StockLockManager.InvalidEventTime.selector, q.maturity)
         );
-        lm.createLock(q, sig);
+        slm.createLock(q, sig);
+
+        // An earnings lock may also lock a band.
+        q = _quote(alice, Product.EarningsLock, Direction.Short, SHARE, 280e18, 320e18, 10 days);
+        _create(q);
+
+        // Only an earnings lock carries an event.
+        q = _forward(alice, Direction.Long, SHARE, NAV);
+        q.eventTime = uint64(block.timestamp) + 1 days;
+        sig = _sign(q);
+        vm.prank(alice);
+        vm.expectRevert(
+            abi.encodeWithSelector(StockLockManager.InvalidEventTime.selector, q.eventTime)
+        );
+        slm.createLock(q, sig);
     }
 
-    function test_depositBelowTenPercentIsRefused() public {
-        Quote memory q = _quote(Side.SELL_BASE, 1_000 * ONE, 30 days, 0.004e18);
-        q.deposit = 99 * ONE;
+    function test_create_refusedWhileOraclePausedOrStale() public {
+        vm.prank(admin);
+        registry.setOraclePaused(address(aaplc), true);
+        StockQuote memory q = _forward(alice, Direction.Long, SHARE, NAV);
         bytes memory sig = _sign(q);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(B20NavOracle.OraclePaused.selector, AAPL));
+        slm.createLock(q, sig);
+
+        vm.prank(admin);
+        registry.setOraclePaused(address(aaplc), false);
+        uint256 at = block.timestamp;
+        vm.warp(at + 4 days + 1);
+        q = _forward(alice, Direction.Long, SHARE, NAV);
+        sig = _sign(q);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(B20NavOracle.StalePrice.selector, at, 4 days));
+        slm.createLock(q, sig);
+    }
+
+    // ---------------------------------------------------------------- forward payoffs
+
+    function test_longForward_gainPaidFromFloatWithDeposit() public {
+        uint256 id = _create(_forward(alice, Direction.Long, 10 * SHARE, NAV));
+        uint80 round = _mature(id, 330e18);
+        uint256 before = usdc.balanceOf(alice);
+        _settleAs(alice, id, round);
+
+        assertEq(usdc.balanceOf(alice) - before, 300 * USDC + 450 * USDC);
+        StockSettlement memory s = slm.getSettlement(id);
+        assertEq(s.nav, 330e18);
+        assertEq(s.pnl, int256(300 * USDC));
+        assertEq(uint8(slm.getLock(id).status), uint8(StockLockStatus.Settled));
+        assertEq(pool.reserveOf(id), 0);
+        assertEq(risk.customerExposure(alice), 0);
+    }
+
+    function test_longForward_lossTakenFromDeposit() public {
+        uint256 id = _create(_forward(alice, Direction.Long, 10 * SHARE, NAV));
+        uint80 round = _mature(id, 290e18);
+        uint256 floatBefore = slm.floatAvailable();
+        uint256 before = usdc.balanceOf(alice);
+        _settleAs(keeper, id, round);
+
+        assertEq(usdc.balanceOf(alice) - before, 350 * USDC);
+        assertEq(slm.floatAvailable() - floatBefore, 100 * USDC);
+        assertEq(slm.getSettlement(id).pnl, -int256(100 * USDC));
+    }
+
+    function test_shortForward_lossBeyondDepositPulledFromHolder() public {
+        uint256 id = _create(_forward(alice, Direction.Short, 10 * SHARE, NAV));
+        uint80 round = _mature(id, 360e18); // loss 600, deposit 450
+        uint256 floatBefore = slm.floatAvailable();
+        uint256 before = usdc.balanceOf(alice);
+        _settleAs(alice, id, round);
+
+        assertEq(before - usdc.balanceOf(alice), 150 * USDC);
+        assertEq(slm.floatAvailable() - floatBefore, 600 * USDC);
+    }
+
+    // ---------------------------------------------------------------- collars
+
+    function test_longCollar_paysOnlyOutsideTheBand() public {
+        uint256[3] memory navs = [uint256(350e18), 250e18, 310e18];
+        int256[3] memory pnls = [int256(20 * USDC), -int256(20 * USDC), int256(0)];
+        for (uint256 i; i < 3; ++i) {
+            uint256 id = _create(
+                _quote(alice, Product.Collar, Direction.Long, SHARE, 270e18, 330e18, 30 days)
+            );
+            assertEq(slm.payoff(id, navs[i]), pnls[i]);
+        }
+    }
+
+    function test_shortCollar_settlesAtTheFloor() public {
+        uint256 id = _create(
+            _quote(alice, Product.Collar, Direction.Short, 10 * SHARE, 270e18, 330e18, 30 days)
+        );
+        uint80 round = _mature(id, 240e18); // below the floor: seller receives 270, gains 30/token
+        uint256 before = usdc.balanceOf(alice);
+        _settleAs(alice, id, round);
+        assertEq(usdc.balanceOf(alice) - before, 300 * USDC + 450 * USDC);
+    }
+
+    function testFuzz_payoff_longAndShortMirror(uint256 nav, uint256 lo, uint256 width) public {
+        nav = bound(nav, 1e18, 10_000e18);
+        lo = bound(lo, 200e18, 300e18);
+        width = bound(width, 0, 100e18);
+        StockQuote memory ql = _quote(
+            alice,
+            width == 0 ? Product.Forward : Product.Collar,
+            Direction.Long,
+            SHARE,
+            lo,
+            lo + width,
+            30 days
+        );
+        StockQuote memory qs = _quote(
+            alice, ql.product, Direction.Short, SHARE, ql.lowerStrike, ql.upperStrike, 30 days
+        );
+        // Keep strikes acceptable to the oracle checks.
+        vm.assume(width != 0 || (lo >= 276e18 && lo <= 324e18));
+        uint256 a = _create(ql);
+        uint256 b = _create(qs);
+        int256 pa = slm.payoff(a, nav);
+        int256 pb = slm.payoff(b, nav);
+        // Equal and opposite, except a loss rounds up by at most one unit.
+        assertLe(pa + pb, int256(0));
+        assertGe(pa + pb, -int256(1));
+    }
+
+    // ---------------------------------------------------------------- NFT
+
+    function test_transfer_settlementAndDepositFollowTheHolder() public {
+        uint256 id = _create(_forward(alice, Direction.Long, 10 * SHARE, NAV));
+        vm.prank(alice);
+        slm.transferFrom(alice, bob, id);
+
+        uint80 round = _mature(id, 320e18);
+        vm.prank(alice);
+        vm.expectRevert(StockLockManager.NotHolderOrKeeper.selector);
+        slm.settle(id, round);
+
+        uint256 before = usdc.balanceOf(bob);
+        _settleAs(bob, id, round);
+        assertEq(usdc.balanceOf(bob) - before, 200 * USDC + 450 * USDC);
+        // Exposure was recorded against the creator and is released from them.
+        assertEq(risk.customerExposure(alice), 0);
+    }
+
+    function test_transfer_onlyToApprovedAccountsWhileRestricted() public {
+        uint256 id = _create(_forward(alice, Direction.Long, SHARE, NAV));
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(StockLockManager.NotKybApproved.selector, stranger));
+        slm.transferFrom(alice, stranger, id);
+
+        vm.prank(admin);
+        slm.setTransfersRestricted(false);
+        vm.prank(alice);
+        slm.transferFrom(alice, stranger, id);
+        assertEq(slm.ownerOf(id), stranger);
+    }
+
+    function test_tokenURI_usesTheBaseURI() public {
+        uint256 id = _create(_forward(alice, Direction.Long, SHARE, NAV));
+        vm.prank(admin);
+        slm.setBaseURI("https://certa-stocks.vercel.app/api/locks/");
+        assertEq(slm.tokenURI(id), "https://certa-stocks.vercel.app/api/locks/1");
+        assertTrue(slm.supportsInterface(0x80ac58cd)); // ERC-721
+    }
+
+    // ---------------------------------------------------------------- settlement rules
+
+    function test_settle_onlyAtTheFirstRoundAtOrAfterMaturity() public {
+        uint256 id = _create(_forward(alice, Direction.Long, SHARE, NAV));
+        uint64 maturity = slm.getLock(id).maturity;
+        vm.warp(maturity - 1);
+        uint80 before = _mirror(310e18);
+        vm.warp(maturity + 1 hours);
+        uint80 first = _mirror(320e18);
+        vm.warp(maturity + 2 hours);
+        uint80 later = _mirror(400e18);
+
+        vm.startPrank(alice);
+        vm.expectRevert(
+            abi.encodeWithSelector(B20NavOracle.NotFirstRoundAtMaturity.selector, before)
+        );
+        slm.settle(id, before);
+        vm.expectRevert(
+            abi.encodeWithSelector(B20NavOracle.NotFirstRoundAtMaturity.selector, later)
+        );
+        slm.settle(id, later);
+        slm.settle(id, first);
+        vm.stopPrank();
+        assertEq(slm.getSettlement(id).nav, 320e18);
+    }
+
+    function test_settle_refusedBeforeMaturityAndWhileOraclePaused() public {
+        uint256 id = _create(_forward(alice, Direction.Long, SHARE, NAV));
+        uint64 maturity = slm.getLock(id).maturity;
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(StockLockManager.NotMatured.selector, maturity));
+        slm.settle(id, 1);
+
+        uint80 round = _mature(id, 310e18);
+        vm.prank(admin);
+        registry.setOraclePaused(address(aaplc), true);
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(B20NavOracle.OraclePaused.selector, AAPL));
+        slm.settle(id, round);
+
+        vm.prank(admin);
+        registry.setOraclePaused(address(aaplc), false);
+        _settleAs(alice, id, round);
+    }
+
+    function test_settle_recordsTheMultiplierAfterACorporateAction() public {
+        uint256 id = _create(_forward(alice, Direction.Long, SHARE, NAV));
+        vm.prank(feeder);
+        aaplc.setMultiplier(1.01e18); // a dividend reinvested into the token
+        uint80 round = _mature(id, 303e18); // the NAV carries the dividend
+        _settleAs(alice, id, round);
+        StockSettlement memory s = slm.getSettlement(id);
+        assertEq(s.multiplier, 1.01e18);
+        assertEq(slm.getLock(id).multiplierAtLock, MULT);
+        assertEq(s.pnl, int256(3 * USDC));
+    }
+
+    function test_settle_owesTheGainWhenTheFloatIsShort() public {
+        uint256 id = _create(_forward(alice, Direction.Long, 100 * SHARE, NAV));
+        uint256 floatAll = slm.floatAvailable();
+        vm.prank(treasury);
+        slm.withdrawFloat(floatAll, treasury);
+
+        uint80 round = _mature(id, 310e18);
+        _settleAs(alice, id, round);
+        assertEq(slm.claimable(address(usdc), alice), 1_000 * USDC);
+
         vm.prank(alice);
         vm.expectRevert(
             abi.encodeWithSelector(
-                LockManager.DepositOutOfBounds.selector, 99 * ONE, 100 * ONE, 300 * ONE
+                PullPayer.ClaimNotYetFunded.selector, address(usdc), 1_000 * USDC, 0
             )
         );
-        lm.createLock(q, sig);
+        slm.claim(address(usdc));
+        usdc.mint(address(this), 1_000 * USDC);
+        slm.fundFloat(1_000 * USDC);
+        vm.prank(alice);
+        slm.claim(address(usdc));
+        assertEq(slm.claimable(address(usdc), alice), 0);
     }
 
-    // ------------------------------------------------------------ TestToken
+    function test_default_seizesDepositOnlyWhenItDoesNotCoverTheLoss() public {
+        uint256 a = _create(_forward(alice, Direction.Short, 10 * SHARE, NAV));
+        uint256 b = _create(_forward(alice, Direction.Short, 10 * SHARE, NAV));
+        uint80 round = _mature(a, 360e18); // loss 600 > deposit 450
 
-    function test_testToken_faucetOncePerCooldown() public {
-        vm.prank(alice);
+        uint256 defaultAt = slm.defaultableAt(a);
+        vm.prank(keeper);
         vm.expectRevert(
-            abi.encodeWithSelector(
-                TestToken.FaucetCoolingDown.selector, uint64(block.timestamp + 1 days)
-            )
+            abi.encodeWithSelector(StockLockManager.GraceNotElapsed.selector, defaultAt)
         );
-        usdc.faucet();
-        vm.warp(block.timestamp + 1 days);
-        vm.prank(alice);
-        usdc.faucet();
-        assertEq(usdc.balanceOf(alice), 20_000 * ONE);
+        slm.settleDefault(a, round);
+
+        vm.warp(block.timestamp + GRACE);
+        uint256 floatBefore = slm.floatAvailable();
+        vm.prank(keeper);
+        slm.settleDefault(a, round);
+        assertEq(uint8(slm.getLock(a).status), uint8(StockLockStatus.Defaulted));
+        assertEq(slm.floatAvailable() - floatBefore, 450 * USDC);
+
+        // b matured at the same time; at a NAV the deposit covers, a keeper must settle it.
+        uint64 maturityB = slm.getLock(b).maturity;
+        vm.prank(feeder);
+        feed.mirror(int256(310e8), maturityB); // same updatedAt as `round`
+        vm.prank(keeper);
+        vm.expectRevert(
+            abi.encodeWithSelector(B20NavOracle.NotFirstRoundAtMaturity.selector, round + 1)
+        );
+        slm.settleDefault(b, round + 1);
     }
 
-    function test_testToken_onlyMinterMints() public {
-        bytes32 role = usdc.MINTER();
+    function test_default_refusedWhenTheDepositCoversTheLoss() public {
+        uint256 id = _create(_forward(alice, Direction.Short, 10 * SHARE, NAV));
+        uint80 round = _mature(id, 320e18); // loss 200 < deposit 450
+        vm.warp(block.timestamp + GRACE);
+        vm.prank(keeper);
+        vm.expectRevert(StockLockManager.DepositCoversLoss.selector);
+        slm.settleDefault(id, round);
+        _settleAs(keeper, id, round);
+    }
+
+    // ---------------------------------------------------------------- sandbox and stand-ins
+
+    function test_timeTravel_movesMaturityAndEventEarlier() public {
+        uint256 id =
+            _create(_quote(alice, Product.EarningsLock, Direction.Long, SHARE, NAV, NAV, 20 days));
+        bytes32 role = slm.TIME_TRAVEL();
         vm.prank(alice);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IAccessControl.AccessControlUnauthorizedAccount.selector, alice, role
             )
         );
-        usdc.mint(alice, 1);
+        slm.advanceMaturity(id, uint64(block.timestamp));
+
+        vm.warp(block.timestamp + 1 hours);
+        vm.prank(keeper);
+        slm.advanceMaturity(id, uint64(block.timestamp));
+        StockLock memory l = slm.getLock(id);
+        assertEq(l.maturity, block.timestamp);
+        assertEq(l.eventTime, block.timestamp);
+        uint80 round = _mirror(NAV);
+        _settleAs(alice, id, round);
     }
 
-    function test_testToken_refusesMainnets() public {
-        uint256[3] memory mainnets = [uint256(1), 8453, 42_161];
-        for (uint256 i; i < 3; ++i) {
-            vm.chainId(mainnets[i]);
-            vm.expectRevert(abi.encodeWithSelector(TestToken.TestnetOnly.selector, mainnets[i]));
-            new TestToken(admin, "x", "x", 1, 1);
-        }
+    function test_standIns_refuseMainnets() public {
+        vm.chainId(8453);
+        vm.expectRevert(abi.encodeWithSelector(TestnetOnly.TestnetOnlyChain.selector, 8453));
+        new StandInB20Registry(admin);
+        vm.expectRevert(abi.encodeWithSelector(TestnetOnly.TestnetOnlyChain.selector, 8453));
+        new MirroredNavFeed(admin, "Coinbase AAPL", address(0));
+        vm.expectRevert(abi.encodeWithSelector(SandboxStockLockManager.SandboxOnly.selector, 8453));
+        new SandboxStockLockManager(
+            admin,
+            IERC20(address(usdc)),
+            ICollateralEscrow(address(escrow)),
+            ICertaPool(address(pool)),
+            IRiskManager(address(risk)),
+            oracle,
+            IFeeRouter(address(feeRouter)),
+            params()
+        );
+        vm.chainId(84_532);
+        new StandInB20Registry(admin);
     }
 
-    // ------------------------------------------------------------ helpers
+    function test_mirroredFeed_mirrorsTheMainnetInterface() public {
+        assertEq(feed.decimals(), 8);
+        assertEq(feed.description(), "Coinbase AAPL");
+        (uint80 id, int256 answer,, uint256 at,) = feed.latestRoundData();
+        assertEq(id, 1);
+        assertEq(answer, 300e8);
+        assertEq(at, block.timestamp);
 
-    function _quote(Side side, uint256 usdcNotional, uint64 tenor, uint256 rate)
-        internal
-        returns (Quote memory q)
-    {
-        uint256 shares = (usdcNotional * rate) / WAD;
-        q = Quote({
-            customer: alice,
-            receiver: alice,
-            pairId: PAIR,
-            side: side,
-            deliverAmount: side == Side.SELL_BASE ? usdcNotional : shares,
-            receiveAmount: side == Side.SELL_BASE ? shares : usdcNotional,
-            rate: rate,
-            fee: (usdcNotional * 25) / 10_000,
-            partnerMarkup: 0,
-            deposit: usdcNotional / 10,
-            maturity: uint64(block.timestamp) + tenor,
-            expiry: uint64(block.timestamp) + 120,
-            nonce: nonce++,
-            partnerId: bytes32(0)
-        });
-    }
+        vm.startPrank(feeder);
+        vm.expectRevert(
+            abi.encodeWithSelector(MirroredNavFeed.UpdatedAtOutOfOrder.selector, at - 1, at)
+        );
+        feed.mirror(1, uint64(at - 1));
+        vm.expectRevert(abi.encodeWithSelector(MirroredNavFeed.UpdatedAtInFuture.selector, at + 1));
+        feed.mirror(1, uint64(at + 1));
+        vm.expectRevert(MirroredNavFeed.NonPositiveAnswer.selector);
+        feed.mirror(0, uint64(at));
+        vm.stopPrank();
 
-    function _sign(Quote memory q) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pricerKey, lm.hashQuote(q));
-        return abi.encodePacked(r, s, v);
-    }
-
-    function _create(Quote memory q) internal returns (uint256 id) {
-        bytes memory sig = _sign(q);
-        vm.prank(alice);
-        id = lm.createLock(q, sig);
+        vm.expectRevert(MirroredNavFeed.NoDataPresent.selector);
+        feed.getRoundData(9);
+        (uint256 m, bool paused) = registry.getOracleParams(address(aaplc));
+        assertEq(m, MULT);
+        assertFalse(paused);
+        assertEq(aaplc.decimals(), 8);
     }
 }

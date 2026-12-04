@@ -16,6 +16,6 @@
     "deploy:sandbox:local": "arc-forge script script/DeploySandbox.s.sol --rpc-url local --broadcast --with-gas-price 40gwei --priority-gas-price 1gwei",
     "deploy:sandbox:testnet": "sh ./scripts/deploy-testnet.sh script/DeploySandbox.s.sol",
     "deploy:stocks:base-sepolia": "sh ./scripts/deploy-base-sepolia.sh",
-    "deploy:stocks:local": "FOUNDRY_PROFILE=base arc-forge script script/DeployStocksSandbox.s.sol --rpc-url local --broadcast"
+    "deploy:stocks:local": "FOUNDRY_PROFILE=base arc-forge script script/DeployStockLocksSandbox.s.sol --rpc-url ${STOCKS_LOCAL_RPC:-http://127.0.0.1:8546} --broadcast"
   }
 }

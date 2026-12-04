@@ -131,9 +131,8 @@ contract SandboxLockManagerTest is Base {
         lm.cancelLock(id, c, sig);
     }
 
-    function test_constructor_refusesEveryChainButTestnetsAndLocal() public {
+    function test_constructor_refusesEveryChainButTestnetAndLocal() public {
         _deploySandboxOn(5_042_002);
-        _deploySandboxOn(84_532);
         _deploySandboxOn(31_337);
         uint256[3] memory refused = [uint256(5042), 1, 8453];
         for (uint256 i; i < refused.length; ++i) {
