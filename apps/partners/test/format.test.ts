@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   bpsLabel,
+  faucetSentLine,
   formatTenor,
   formatUtc,
   keyInfo,
+  markupEarnedNote,
   parseMarkupBps,
   parseTenor,
   parseUsdcNotional,
@@ -195,5 +197,31 @@ describe("widgetSnippet", () => {
         NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY: 'x" onload="alert(1)',
       }),
     ).toEqual({ src: "https://cdn.example.com/w.js" });
+  });
+});
+
+describe("faucetSentLine", () => {
+  const grant = {
+    wallet: "0x1234567890abcdef1234567890abcdef12345678",
+    usdc: "15000000",
+    eurc: "0",
+    nextAvailableAt: "2026-12-05T10:00:00.000Z",
+  };
+  it("names only USDC when no EURC was sent", () => {
+    const line = faucetSentLine(grant);
+    expect(line).toBe("Sent 15.00 USDC to 0x1234…5678. Next grant from 5 Dec 2026, 10:00 UTC.");
+    expect(line).not.toContain("EURC");
+  });
+  it("names EURC when the faucet sent some", () => {
+    expect(faucetSentLine({ ...grant, eurc: "15000000" })).toContain(
+      "Sent 15.00 USDC and 15.00 EURC to",
+    );
+  });
+});
+
+describe("markupEarnedNote", () => {
+  it("says the sum is a floor when not every lock was read", () => {
+    expect(markupEarnedNote(true)).toBe("Sum of your markup on locks created on-chain.");
+    expect(markupEarnedNote(false)).toMatch(/^At least/);
   });
 });

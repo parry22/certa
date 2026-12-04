@@ -67,7 +67,7 @@ const WORDS: Record<string, { title: string; hint?: string }> = {
   },
   TRANSACTION_FAILED: {
     title: "The transaction did not go through",
-    hint: "Most often the wallet lacks test USDC for the deposit, fee, delivery or gas. Use the faucet on Account.",
+    hint: "Most often the wallet lacks test USDC for the deposit, fee or gas, or the token it delivers. Use the faucet on Account; tick EURC for locks that deliver EURC.",
   },
   FAUCET_EMPTY: { title: "The sandbox faucet is empty", hint: "Try again later." },
   UNAVAILABLE: { title: "A service is unavailable", hint: "Retry in a little while." },

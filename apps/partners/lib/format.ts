@@ -3,7 +3,14 @@
  * bigint minor units (via @certa/money) from the form to the API and back; nothing here
  * puts money through a JavaScript number.
  */
-import { MoneyError, formatRate, parseMoney, parseRate } from "@certa/money";
+import {
+  MoneyError,
+  formatMoney,
+  fromMinorString,
+  formatRate,
+  parseMoney,
+  parseRate,
+} from "@certa/money";
 
 export type Mode = "test" | "live";
 
@@ -170,6 +177,29 @@ export function shortHex(hex: string, head = 6, tail = 4): string {
 
 /** The first block of a UUID, for tables. */
 export const shortId = (id: string) => id.split("-")[0] ?? id;
+
+/**
+ * What the sandbox faucet sent, from its answer (POST /v1/sandbox/faucet): EURC only when it
+ * was asked for and the faucet had some, so the line never claims EURC that did not come.
+ */
+export function faucetSentLine(grant: {
+  wallet: string;
+  usdc: string;
+  eurc: string;
+  nextAvailableAt: string;
+}): string {
+  const parts = [formatMoney(fromMinorString(grant.usdc, "USDC"), { display: "code" })];
+  if (/^\d+$/.test(grant.eurc) && BigInt(grant.eurc) > 0n) {
+    parts.push(formatMoney(fromMinorString(grant.eurc, "EURC"), { display: "code" }));
+  }
+  return `Sent ${parts.join(" and ")} to ${shortHex(grant.wallet)}. Next grant from ${formatUtc(grant.nextAvailableAt)}.`;
+}
+
+/** The overview's note under "Markup earned": a floor when not every lock could be read. */
+export const markupEarnedNote = (complete: boolean) =>
+  complete
+    ? "Sum of your markup on locks created on-chain."
+    : "At least this much: the sum over the first locks read; there are more.";
 
 /** Locks whose markup was paid: created on-chain (not still pending, not expired unopened). */
 const PAID = new Set(["active", "settled", "cancelled", "defaulted"]);

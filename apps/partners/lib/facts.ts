@@ -4,6 +4,7 @@
  */
 import "server-only";
 import { loadConfig, productName } from "@certa/config";
+import { factsEnv } from "./hosting";
 
 const PLACEHOLDERS = {
   DATABASE_URL: "postgres://partners@localhost/unused",
@@ -14,7 +15,7 @@ function load(env: string) {
   return loadConfig({ CERTA_ENV: env, ...PLACEHOLDERS }, { localDeploymentsFile: null });
 }
 
-const config = load(process.env.CERTA_ENV ?? "local");
+const config = load(factsEnv());
 
 export const FACTS = {
   name: productName(),
@@ -26,7 +27,7 @@ export const FACTS = {
 
 /** Block explorers by chain id, from the config's chain profiles (no explorer locally). */
 const EXPLORERS = new Map<number, string>();
-for (const env of ["sandbox", "staging", process.env.CERTA_ENV ?? "local"]) {
+for (const env of ["sandbox", "staging", factsEnv()]) {
   try {
     const c = load(env);
     if (c.chain.explorerUrl) EXPLORERS.set(c.chain.id, c.chain.explorerUrl.replace(/\/+$/, ""));

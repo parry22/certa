@@ -74,15 +74,25 @@ export function FaucetButton() {
   const [pending, start] = useTransition();
   const [grant, setGrant] = useState<FaucetView | null>(null);
   const [error, setError] = useState<UserError | null>(null);
+  const [withEurc, setWithEurc] = useState(false);
   return (
     <div className="mt-6">
+      <label className="mb-4 flex items-center gap-2 text-[13px] text-ink-muted">
+        <input
+          type="checkbox"
+          checked={withEurc}
+          onChange={(e) => setWithEurc(e.target.checked)}
+          className="h-4 w-4 accent-white"
+        />
+        Also send test EURC, to settle locks that deliver EURC
+      </label>
       <Button
         variant="secondary"
         disabled={pending}
         onClick={() =>
           start(async () => {
             setError(null);
-            const r = await requestFaucet();
+            const r = await requestFaucet({ eurc: withEurc });
             if (r.ok) {
               setGrant(r.data);
               router.refresh();
@@ -90,11 +100,12 @@ export function FaucetButton() {
           })
         }
       >
-        {pending ? "Sending test USDC…" : "Get test USDC"}
+        {pending ? "Sending test tokens…" : withEurc ? "Get test USDC and EURC" : "Get test USDC"}
       </Button>
       <p className="mt-2 text-[12px] text-ink-dim">
         The sandbox faucet sends 15 test USDC, once per organisation every 24 hours: enough for
-        deposits and fees on locks of a couple of hundred USDC. Please take only what you need.
+        deposits and fees on locks of a couple of hundred USDC. EURC is sent only when asked, and
+        only while the faucet holds some. Please take only what you need.
       </p>
       {grant ? (
         <div className="mt-4 rounded-control border border-positive/30 bg-positive/10 px-4 py-3 text-[14px]">

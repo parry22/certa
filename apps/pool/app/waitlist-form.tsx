@@ -2,7 +2,8 @@
 
 import { useActionState, useRef } from "react";
 import { Button, Input } from "@certa/ui";
-import { joinWaitlist, type WaitlistState } from "./actions";
+import { SAVED_MESSAGE, type WaitlistState } from "../lib/waitlist";
+import { joinWaitlist } from "./actions";
 
 const VOLUMES = ["Under $250K", "$250K–$1M", "$1M–$10M", "Over $10M"];
 const initial: WaitlistState = { status: "idle" };
@@ -37,9 +38,7 @@ export function WaitlistForm() {
     return (
       <div role="status" className="fyn-card rounded-card p-6">
         <p className="text-[15px] text-ink">You are on the list.</p>
-        <p className="mt-2 text-[14px] text-ink-muted">
-          {state.message ?? "Your request is saved for when the pool opens on mainnet."}
-        </p>
+        <p className="mt-2 text-[14px] text-ink-muted">{state.message ?? SAVED_MESSAGE}</p>
       </div>
     );
   }

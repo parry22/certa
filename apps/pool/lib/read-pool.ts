@@ -146,9 +146,17 @@ export async function readPool(n: PoolNetwork, rpcUrl: string): Promise<PoolRead
   } catch (err) {
     return {
       status: "unavailable",
-      reason: err instanceof Error ? err.message.split("\n")[0]! : "The chain did not answer.",
+      reason: err instanceof Error ? firstLineNoUrls(err.message) : "The chain did not answer.",
     };
   }
+}
+
+/**
+ * The first line of an error message with every URL replaced by `<url>`. The reason is logged,
+ * and CERTA_POOL_RPC_URL may carry a provider key in its path or query.
+ */
+export function firstLineNoUrls(message: string): string {
+  return (message.split("\n")[0] ?? "").replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, "<url>");
 }
 
 async function readRisk(

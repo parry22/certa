@@ -2,9 +2,15 @@ import type { ReactNode } from "react";
 import { productName } from "@certa/config";
 import { AppFooter, AppHeader } from "@certa/ui";
 import { signOut } from "../app/actions";
+import { configuredUrl } from "../lib/hosting";
 import { NavLinks } from "./nav-links";
 
-export const webUrl = () => process.env.NEXT_PUBLIC_CERTA_WEB_URL ?? "http://localhost:3000";
+export const webUrl = () =>
+  configuredUrl(
+    "NEXT_PUBLIC_CERTA_WEB_URL",
+    process.env.NEXT_PUBLIC_CERTA_WEB_URL,
+    "http://localhost:3000",
+  );
 
 const FOOTER_NOTE = "Arc testnet only. Test USDC and EURC; no real funds.";
 

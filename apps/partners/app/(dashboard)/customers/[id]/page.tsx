@@ -116,7 +116,7 @@ export default async function CustomerPage({
           <div className="mt-5 border-t border-line pt-5">
             <p className="mb-3 text-[14px] text-ink-muted">
               Managed locks pay the deposit, fee and markup from this wallet. The sandbox faucet
-              sends test USDC and EURC once a day per organisation.
+              sends test USDC (and test EURC if you ask) once a day per organisation.
             </p>
             <FundForm customerId={c.id} />
           </div>

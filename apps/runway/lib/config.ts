@@ -3,6 +3,7 @@
  * and Redis URLs are placeholders: this app never connects to either.
  */
 import { loadConfig, type CertaConfig } from "@certa/config";
+import { configEnv } from "./hosting";
 import type { AppLimits } from "./types";
 
 let cached: CertaConfig | undefined;
@@ -17,7 +18,7 @@ export function appConfig(): CertaConfig {
   try {
     cached = loadConfig(
       {
-        CERTA_ENV: env.CERTA_ENV,
+        CERTA_ENV: configEnv(env),
         CERTA_DEPLOYMENT: env.CERTA_DEPLOYMENT,
         CERTA_RPC_URL: env.CERTA_RPC_URL,
         CERTA_EURC_ADDRESS: env.CERTA_EURC_ADDRESS,
