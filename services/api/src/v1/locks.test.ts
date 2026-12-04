@@ -3,13 +3,54 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
 import { decodeFunctionData, type Hex } from "viem";
 import { linkLockChange } from "@certa/platform";
-import { LOCK_ABI, settlementPreview } from "./locks.js";
+import { LOCK_ABI, mirrorFor, settlementPreview } from "./locks.js";
 import { activateLock, conforms, harness, type Harness } from "./testing.js";
 
 dotenv({ path: "../../.env", quiet: true });
 const url = process.env.DATABASE_URL;
 
 const WALLET = "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E";
+
+describe("waiting for the mirror of a lock confirmed from its receipt", () => {
+  const fakeDb = (linkAfterReads: number) => {
+    let reads = 0;
+    const mirror = { id: "m1", onchainId: "7" };
+    return {
+      reads: () => reads,
+      db: {
+        apiLock: {
+          findUnique: async () => ({ lockId: ++reads >= linkAfterReads ? "m1" : null }),
+        },
+        lock: {
+          findUnique: async ({ where }: { where: { id: string } }) =>
+            where.id === "m1" ? mirror : null,
+        },
+      } as never,
+      mirror,
+    };
+  };
+
+  it("returns a mirror it already has without reading", async () => {
+    const f = fakeDb(1);
+    await expect(mirrorFor(f.db, { id: "a" }, f.mirror as never, 1_000, 1)).resolves.toBe(f.mirror);
+    expect(f.reads()).toBe(0);
+  });
+
+  it("waits until the indexer links the lock", async () => {
+    const f = fakeDb(3);
+    await expect(mirrorFor(f.db, { id: "a" }, null, 5_000, 1)).resolves.toBe(f.mirror);
+    expect(f.reads()).toBe(3);
+  });
+
+  it("answers 409 'being indexed' when the wait runs out", async () => {
+    const f = fakeDb(Number.POSITIVE_INFINITY);
+    await expect(mirrorFor(f.db, { id: "a" }, null, 30, 5)).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/being indexed/),
+    });
+    await expect(mirrorFor(f.db, { id: "a" }, null, 0)).rejects.toMatchObject({ status: 409 });
+  });
+});
 
 describe("settlement preview", () => {
   const q = (side: string) =>

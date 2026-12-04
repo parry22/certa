@@ -1,0 +1,32 @@
+{
+  "name": "@certa/metrics",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Scripts that prove the testnet success metrics against a Certa API (the hosted sandbox by default) and write docs/metrics/report.md.",
+  "type": "module",
+  "scripts": {
+    "all": "tsx run-all.ts",
+    "soak": "tsx soak-locks.ts",
+    "convert-pay": "tsx convert-pay.ts",
+    "cancel-default": "tsx cancel-default.ts",
+    "pool": "tsx pool-notice.ts",
+    "limits": "tsx safety-limits.ts",
+    "kill-switch": "tsx kill-switch.ts",
+    "speed": "tsx speed.ts",
+    "sdks": "tsx sdk-quickstarts.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@certa-fx/sdk": "workspace:*",
+    "@certa/config": "workspace:*",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@certa/eslint-config": "workspace:*",
+    "@certa/tsconfig": "workspace:*",
+    "@types/node": "^22.20.7",
+    "tsx": "4.23.15"
+  }
+}

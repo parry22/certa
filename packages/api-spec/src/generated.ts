@@ -591,11 +591,14 @@ export interface paths {
     put?: never;
     /**
      * Send test USDC (and EURC if asked) to a wallet
-     * @description Sandbox only. Sends 15 test USDC on Arc testnet to one of your customers' wallets (their
-     *     Certa-held sandbox wallet by default), and 15 test EURC too when `eurc` is true (only
-     *     `buy_base` locks need EURC). Once per organisation every 24 hours, and at most 300 test
-     *     USDC a day across all organisations: past that it answers `503 FAUCET_EMPTY` with
-     *     `Retry-After`. The tokens have no value; please take only what you need.
+     * @description Sandbox only. Sends test USDC on Arc testnet to one of your customers' wallets (their
+     *     Certa-held sandbox wallet by default), and test EURC too when `eurc` is true (only
+     *     `buy_base` locks need EURC). The grant depends on the deployment: 5 USDC and 5 EURC in
+     *     the hosted sandbox (15 of each by default); the answer says what was sent. Once per
+     *     organisation every 24 hours (`429 RATE_LIMITED` with `nextAvailableAt` before then), and
+     *     a daily total across all organisations (50 USDC in the hosted sandbox, 300 by default):
+     *     past that it answers `503 FAUCET_EMPTY` with `Retry-After`. The tokens have no value;
+     *     please take only what you need.
      */
     post: operations["sandboxFaucet"];
     delete?: never;

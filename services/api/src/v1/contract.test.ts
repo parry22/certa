@@ -297,6 +297,16 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       url: `/v1/events/${eventId}/replay`,
       headers: auth,
     });
+    await call("listWebhookDeliveries", {
+      method: "GET",
+      url: `/v1/webhooks/${hookId}/deliveries?limit=5`,
+      headers: auth,
+    });
+    await call("listEventDeliveries", {
+      method: "GET",
+      url: `/v1/events/${eventId}/deliveries`,
+      headers: auth,
+    });
 
     // Clean-up operations, while the session is still fresh (it lasts 7 days).
     await call("deleteWebhook", { method: "DELETE", url: `/v1/webhooks/${hookId}`, headers: auth });

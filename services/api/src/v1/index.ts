@@ -63,6 +63,11 @@ export interface V1Deps {
   siteInterests?: IpLimiter;
   /** Fail start-up when a spec operation has no handler (on once every group is in). */
   requireComplete?: boolean;
+  /**
+   * How long settle, cancel and time travel wait for the indexer to mirror a lock that was
+   * confirmed from its managed receipt (default MIRROR_WAIT_MS, 25 s).
+   */
+  mirrorWaitMs?: number;
 }
 
 export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
@@ -142,6 +147,7 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     secretBox: d.secretBox,
     config: d.config,
     quoting: d.quoting,
+    mirrorWaitMs: d.mirrorWaitMs,
   };
   registerLocks(router, lockDeps);
   registerCancel(router, lockDeps);
@@ -154,6 +160,7 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     quoting: d.quoting,
     signups: d.signups ?? memorySignupLimiter(),
     alerts: d.faucetAlerts ?? null,
+    mirrorWaitMs: d.mirrorWaitMs,
   });
   registerSite(router, { interests: d.siteInterests ?? memoryIpLimiter() });
 

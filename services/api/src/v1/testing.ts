@@ -120,6 +120,8 @@ export function harness(
      * `signIn` (and so `partner`) signs in through it.
      */
     magicLink?: boolean;
+    /** How long routes wait for the indexer to mirror a lock (default 0: not at all). */
+    mirrorWaitMs?: number;
   } = {},
 ): Harness {
   const url = process.env.DATABASE_URL!;
@@ -243,6 +245,8 @@ export function harness(
       corsOrigins: ["https://docs.test"],
       signups: { take: () => signupsLeft-- > 0 },
       magicLink: opts.magicLink ?? true,
+      // Routes answer at once when a lock is not indexed yet (MIRROR_WAIT_MS in production).
+      mirrorWaitMs: opts.mirrorWaitMs ?? 0,
       google:
         opts.google === false
           ? null

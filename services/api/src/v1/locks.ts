@@ -69,6 +69,8 @@ export interface LockDeps {
   config: CertaConfig;
   /** The quote engine, which also prices cancellations (P6). */
   quoting: QuotingDeps | null;
+  /** How long settle and cancel wait for a just-confirmed lock to be indexed (MIRROR_WAIT_MS). */
+  mirrorWaitMs?: number;
 }
 
 type Execution = "unsigned" | "managed";
@@ -230,9 +232,45 @@ async function confirmFromReceipt(
  * on-chain id here, so the routes that need one ask the caller to retry shortly.
  */
 export function notMirroredYet(): ApiError {
-  return wrongState(
+  return new ApiError(
+    409,
+    "WRONG_STATE",
     "This lock is confirmed on-chain and is being indexed; try again in a few seconds.",
+    null,
+    undefined,
+    { "retry-after": "5" },
   );
+}
+
+/** How long a route waits for the indexer to mirror a lock confirmed from its receipt. */
+export const MIRROR_WAIT_MS = 25_000;
+
+type MirrorRow = NonNullable<Awaited<ReturnType<typeof loadLock>>["m"]>;
+
+/**
+ * The lock's mirror row; for a lock confirmed from its managed receipt but not indexed yet,
+ * waited for up to `waitMs` (the indexer polls every few seconds; 15 in the hosted sandbox), so
+ * a client that acts as soon as the lock is active (settle, cancel, time travel) does not have
+ * to retry. Still missing after that: 409, try again.
+ */
+export async function mirrorFor(
+  db: Db,
+  a: { id: string },
+  m: MirrorRow | null,
+  waitMs = MIRROR_WAIT_MS,
+  pollMs = 500,
+): Promise<MirrorRow> {
+  if (m) return m;
+  const end = Date.now() + waitMs;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(0, end - Date.now()))));
+    const row = await db.apiLock.findUnique({ where: { id: a.id }, select: { lockId: true } });
+    if (row?.lockId) {
+      const found = await db.lock.findUnique({ where: { id: row.lockId } });
+      if (found) return found;
+    }
+  }
+  throw notMirroredYet();
 }
 
 const txView = (chainId: number, calls: TxCall[]) =>
@@ -510,11 +548,11 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
       if (!d.chain) throw chainOff();
       const chain = d.chain;
       const p = c.principal;
-      const { a, q, m } = await loadLock(c.db, p, c.params.id);
+      const { a, q, m: mirror } = await loadLock(c.db, p, c.params.id);
       if (a.status !== "active") {
         throw wrongState(`Only an active lock can be settled; this one is ${a.status}.`);
       }
-      if (!m) throw notMirroredYet();
+      const m = await mirrorFor(c.db, a, mirror, d.mirrorWaitMs);
       // The lock's maturity, not the quote's: the sandbox can move it (time travel).
       if (c.now < a.maturity) {
         throw wrongState(`This lock matures at ${a.maturity.toISOString()}; settle from then.`);
@@ -553,11 +591,11 @@ export function registerCancel(r: V1Router, d: LockDeps): void {
       if (!d.chain || !d.quoting) throw chainOff();
       const chain = d.chain;
       const p = c.principal;
-      const { a, q, m } = await loadLock(c.db, p, c.params.id);
+      const { a, q, m: mirror } = await loadLock(c.db, p, c.params.id);
       if (a.status !== "active") {
         throw wrongState(`Only an active lock can be cancelled; this one is ${a.status}.`);
       }
-      if (!m) throw notMirroredYet();
+      const m = await mirrorFor(c.db, a, mirror, d.mirrorWaitMs);
       // A sandbox rate move (decision X8) moves the market this organisation is marked at.
       const moveBps = sandboxToolsAllowed(d.env)
         ? await rateMoveBps(c.db, p.organisationId, c.now)
