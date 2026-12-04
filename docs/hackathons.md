@@ -42,6 +42,12 @@ is described, not run.
 - **Not doing:** a token launch (partner launchpads are optional and off-brand for an FX
   hedging product), claims of shareholder rights, mainnet.
 
+- **Status (2026-12-04):** built on branch `claude/hackathon-base-stock-locks-f5e859`; demo at
+  <https://certa-stocks.vercel.app> (Vercel project `certa-stocks`); contracts deploy with
+  `contracts/scripts/deploy-base-sepolia.sh` once the deployer has Base Sepolia ETH. Live
+  prices need a Pyth Hermes API key (`PYTH_API_KEY`): Hermes has required one since Pyth's
+  August 2026 upgrade. Submission kit: [`docs/hackathons/base-stocks.md`](hackathons/base-stocks.md).
+
 ## Arbitrum: Open House Dubai buildathon
 
 - **Status:** a 3-week buildathon; tracks, prizes, dates and rules are "Announcing Soon". The
@@ -60,3 +66,5 @@ is described, not run.
   CAPTCHA.
 - Register for the Dubai buildathon; record the demo video and post on X (your account).
 - Submit the Base form by 12 December.
+- Get a Pyth API key at app.pyth.com and add it to the `certa-stocks` Vercel project as
+  `PYTH_API_KEY` (sensitive).
