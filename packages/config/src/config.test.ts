@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   ConfigError,
+  deploymentAddresses,
   loadConfig,
   localDeploymentsFile,
   mockPricesAllowed,
@@ -77,6 +78,13 @@ describe("loadConfig", () => {
     expect(c.contracts.Settlement).toBe("0xE549BB68c122789c2951feD2c55AECAD8cFeeED4");
     expect(c.contracts.HedgeVault).toBe("0x636c008F47aed46550A4B2183ae33411c423371B");
     expect(loadConfig(base, { localDeploymentsFile: null }).contracts).toEqual({});
+  });
+
+  it("looks up any synced deployment by key, and nothing for one never deployed", () => {
+    expect(deploymentAddresses("5042002")?.LockManager).toBe(
+      "0x617F906e5Cbf1481af3Ac1c295672dB3e5E28FeD",
+    );
+    expect(deploymentAddresses("1-nowhere")).toBeUndefined();
   });
 
   describe("local deployments (contracts/deployments/31337.json)", () => {

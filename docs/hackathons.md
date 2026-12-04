@@ -65,6 +65,13 @@ a project may win only one track.
   transaction, a Base app mini app ("Lock NVDA for 30 days" in two taps), Basescan-verified
   contracts, a non-US notice and an eligibility check (Coinbase Verifications attestation
   where available).
+- **Status (2026-12-04):** built on branch `claude/hackathon-base-stock-locks-f5e859` (PR
+  #11). Base Sepolia has no B20 feeds, so the demo deploys stand-ins with the mainnet
+  interfaces and mirrors the Base mainnet feeds into them. Not built yet: the Lock button
+  widget, partner markups in the UI, a Coinbase Verifications check (non-US is
+  self-declared plus geolocation). The MCP server and x402 quotes are built. The deploy waits
+  on Base Sepolia ETH for the deployer. Reown is not needed: Base Account plus any injected
+  wallet. Kit and checklist: [`docs/hackathons/base-stocks.md`](hackathons/base-stocks.md).
 
 ### Secondary track to borrow from: "Agentic Stock Finance" ($20,000)
 
