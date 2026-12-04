@@ -1,6 +1,6 @@
 # @certa-fx/widget
 
-The Certa Lock button: shows your customer a guaranteed USDC/EURC amount for one payment and
+The WeaveOS Lock button: shows your customer a guaranteed USDC/EURC amount for one payment and
 locks it on a click. A web component (`<certa-lock-button>`) with a React wrapper and a
 script-tag build (about 3 KB gzipped).
 
@@ -54,7 +54,7 @@ import { LockButton } from "@certa-fx/widget/react";
 
 | Attribute      | Default     | Meaning                                                                 |
 | -------------- | ----------- | ----------------------------------------------------------------------- |
-| `api-url`      | (required)  | Certa API base URL                                                      |
+| `api-url`      | (required)  | WeaveOS API base URL                                                    |
 | `token`        | (required)  | Customer token (`ct_test_…`)                                            |
 | `customer-id`  | (required)  | The customer the token is for                                           |
 | `amount`       | (required)  | USDC notional in minor units (6 decimals)                               |
@@ -64,7 +64,7 @@ import { LockButton } from "@certa-fx/widget/react";
 | `execution`    | `managed`   | `managed` (sandbox) or `unsigned` (your wallet signs: `onTransactions`) |
 | `theme`        | `auto`      | `light`, `dark` or `auto`                                               |
 | `terms-url`    |             | Link to the terms shown under the button                                |
-| `counterparty` | `Certa`     | Who the customer locks with                                             |
+| `counterparty` | `WeaveOS`   | Who the customer locks with                                             |
 | `locale`       | browser     | Number and date formatting                                              |
 
 Events: `certa-locked` (`detail: { lockId, lock }`) and `certa-error` (`detail: { code, message }`).

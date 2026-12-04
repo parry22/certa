@@ -36,10 +36,10 @@ before npm revokes such tokens in January 2027.
    Credentials → OAuth 2.0 Client IDs → **Certa web**.
 2. Click **Reset secret** (the old one was seen on screen once). Copy the new secret.
 3. Authorised redirect URIs: keep the two localhost ones and add
-   `https://certa-runway.vercel.app/auth/google/callback` and
-   `https://certa-partners.vercel.app/auth/google/callback`. Save.
+   `https://app.weaveos.xyz/auth/google/callback` and
+   `https://partners.weaveos.xyz/auth/google/callback`. Save.
 4. Authorised JavaScript origins (if the page shows them): add
-   `https://certa-runway.vercel.app` and `https://certa-partners.vercel.app`.
+   `https://app.weaveos.xyz` and `https://partners.weaveos.xyz`.
 5. OAuth consent screen → Audience / Test users: confirm your Google address is a test user
    (the app stays in Testing).
 6. Put the secret in two places, never in a chat:

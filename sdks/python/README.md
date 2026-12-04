@@ -1,6 +1,6 @@
 # certa
 
-Python client for the [Certa API](https://docs.certa.xyz): guaranteed-rate USDC/EURC locks on
+Python client for the [WeaveOS API](https://docs.weaveos.xyz): guaranteed-rate USDC/EURC locks on
 Arc.
 
 ```python

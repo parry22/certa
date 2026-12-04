@@ -107,7 +107,7 @@ export function registerHedgeRules(r: V1Router, d: HedgeRuleDeps): void {
         throw new ApiError(
           422,
           "INVALID_REQUEST",
-          "A managed rule locks from the customer's Certa-held wallet: create the customer with managedWallet: true.",
+          "A managed rule locks from the customer's WeaveOS-held wallet: create the customer with managedWallet: true.",
           "customerId",
         );
       }

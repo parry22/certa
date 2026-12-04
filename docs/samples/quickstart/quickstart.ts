@@ -8,7 +8,7 @@ const certa = new Certa({
   baseUrl: process.env.CERTA_API_URL!,
 });
 
-// 1. A customer, with a test wallet Certa holds for them (sandbox only).
+// 1. A customer, with a test wallet WeaveOS holds for them (sandbox only).
 const customer = await certa.customers.create({
   name: "Acme GmbH",
   country: "DE",

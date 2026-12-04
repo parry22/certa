@@ -70,7 +70,7 @@ export function registerCustomers(r: V1Router, d: CustomerDeps): void {
         throw new ApiError(
           422,
           "NOT_AVAILABLE_IN_MODE",
-          "Certa-held wallets are a sandbox feature (testnet only).",
+          "WeaveOS-held wallets are a sandbox feature (testnet only).",
           "managedWallet",
         );
       }

@@ -80,7 +80,7 @@ describe("apps/docs examples match the spec", () => {
         expect(ex.terms).toMatch(/fee/i);
         expect(ex.terms).toMatch(/deposit/i);
         expect(ex.terms).toMatch(/\b(19|20)\d\d\b|tenor/);
-        expect(ex.terms).toMatch(/Counterparty: Certa/);
+        expect(ex.terms).toMatch(/Counterparty: WeaveOS/);
       });
 
       it("builds a curl command with real headers only", () => {

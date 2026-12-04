@@ -18,7 +18,7 @@ describe("GET /health", { timeout: 15_000 }, () => {
     expect(res.json()).toMatchObject({
       status: "ok",
       service: "api",
-      productName: "Certa",
+      productName: "WeaveOS",
       chainId: 31337,
       adapters: {
         priceFeed: "mock",

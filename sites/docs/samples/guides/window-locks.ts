@@ -24,7 +24,7 @@ const quote = await certa.quotes.create({
 console.log(
   `${quote.usdcNotional} USDC for ${quote.receiveAmount} EURC at ${quote.rate}, usable from ` +
     `${quote.windowStart} until maturity ${quote.maturity}; fee ${quote.fee}, deposit ` +
-    `${quote.deposit} (minor units); counterparty Certa (testnet).`,
+    `${quote.deposit} (minor units); counterparty WeaveOS (testnet).`,
 );
 // #endregion
 

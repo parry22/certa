@@ -76,7 +76,7 @@ export default function Quickstart() {
         <li>
           Settlement took the 3 USDC, paid the EURC, and returned the deposit. If the sandbox&apos;s
           Settlement is ever short of EURC, the lock still settles and the EURC is owed to the
-          wallet: the sandbox claims it for Certa-held wallets within a few minutes, and your own
+          wallet: the sandbox claims it for WeaveOS-held wallets within a few minutes, and your own
           wallet claims it with <code>Settlement.claim(token)</code>.
         </li>
         <li>

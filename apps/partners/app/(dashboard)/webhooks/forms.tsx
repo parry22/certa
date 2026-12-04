@@ -34,7 +34,7 @@ export function NewWebhookForm() {
           name="url"
           type="url"
           required
-          placeholder="https://example.com/webhooks/certa"
+          placeholder="https://example.com/webhooks/weaveos"
           hint="HTTPS. Private and loopback addresses are refused."
           error={err("url")}
         />

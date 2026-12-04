@@ -47,17 +47,17 @@ describe("ui", () => {
         fee="$30.00"
         deposit="$500.00"
         settles="2 Jan 2027"
-        counterparty="Certa (testnet)"
+        counterparty="WeaveOS (testnet)"
       />,
     );
-    for (const s of ["Rate", "Fee", "Deposit", "Settles", "Counterparty", "Certa (testnet)"]) {
+    for (const s of ["Rate", "Fee", "Deposit", "Settles", "Counterparty", "WeaveOS (testnet)"]) {
       expect(html).toContain(s);
     }
   });
 
   it("AppHeader names the app beside the wordmark", () => {
-    const html = renderToStaticMarkup(<AppHeader name="Certa" app="Runway Lock" homeHref="/" />);
+    const html = renderToStaticMarkup(<AppHeader name="WeaveOS" app="Runway Lock" homeHref="/" />);
     expect(html).toContain("Runway Lock");
-    expect(html).toContain('aria-label="Certa home"');
+    expect(html).toContain('aria-label="WeaveOS home"');
   });
 });

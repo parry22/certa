@@ -57,7 +57,7 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
   webhooks: () => (
     <>
       <p>
-        {`Certa POSTs each event to your endpoint and signs it. Check the signature on the raw body, answer 2xx quickly, and handle each event id once.`}
+        {`WeaveOS POSTs each event to your endpoint and signs it. Check the signature on the raw body, answer 2xx quickly, and handle each event id once.`}
       </p>
       <h2>1. Register an endpoint</h2>
       <Code>{guideSample("webhooks.ts", "register")}</Code>
@@ -376,8 +376,8 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       <Code>{guideSample("window-locks.ts", "quote")}</Code>
       <ul>
         <li>
-          <strong>The rate is priced at the worse end of the window for the customer</strong>: Certa
-          takes the forward to the window&apos;s start and to maturity and quotes the less
+          <strong>The rate is priced at the worse end of the window for the customer</strong>:
+          WeaveOS takes the forward to the window&apos;s start and to maturity and quotes the less
           favourable one, so it holds whenever the customer draws. It can differ slightly from a
           lock that settles at maturity only.
         </li>
@@ -459,7 +459,7 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
   "exit-early": () => (
     <>
       <p>
-        An active lock can be cancelled at any time before maturity, at a price Certa signs. From
+        An active lock can be cancelled at any time before maturity, at a price WeaveOS signs. From
         maturity it can only settle. First see where the lock stands against the market, then get
         the price, then cancel.
       </p>
@@ -535,7 +535,7 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       <p>
         A customer pays the same euro bill every month, such as a payroll. Instead of locking each
         one by hand, create a hedge rule: &quot;hedge 70% of the monthly euro payroll, locked 30
-        days before payday&quot;. Certa then quotes and locks each payday on schedule, through the
+        days before payday&quot;. WeaveOS then quotes and locks each payday on schedule, through the
         same checks as a lock you make yourself, and records every run.
       </p>
       <h2>1. Create the rule</h2>
@@ -560,8 +560,8 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
         <li>
           <code>execution: &quot;managed&quot;</code> locks from the customer&apos;s sandbox wallet,
           which needs the deposit ({F.deposit}) and fee ({F.fee}) each time. With{" "}
-          <code>notify</code>, Certa sends a <code>hedge_rule.due</code> event at each run instead,
-          and you quote and lock with the customer&apos;s own wallet.
+          <code>notify</code>, WeaveOS sends a <code>hedge_rule.due</code> event at each run
+          instead, and you quote and lock with the customer&apos;s own wallet.
         </li>
       </ul>
       <h2>2. Try it now in the sandbox</h2>

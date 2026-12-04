@@ -97,8 +97,8 @@ is exposed and nothing listens on the host.
 | `/opt/certa/sandbox.env` | Every variable in step 3's table, plus `EDGE_NETWORK` (mode 600) |
 | `/opt/trypost/Caddyfile` | Two site blocks at the end, one per public host                  |
 
-Hosts: `sandbox-api.13-140-25-211.sslip.io` and `sandbox-docs.13-140-25-211.sslip.io` (sslip.io
-resolves to the IP in the name; Caddy gets the certificates). To move to other hosts, change
+Hosts: `sandbox-api.weaveos.xyz` and `docs.weaveos.xyz` (DNS A records to the VPS at
+13.140.25.211; Caddy gets the certificates). To move to other hosts, change
 `CERTA_API_URL` and `CERTA_DOCS_URL`, the two site blocks, and rebuild `docs` (the API URL is
 built into its pages).
 
@@ -113,7 +113,7 @@ for t in api indexer keeper hedger risk migrate; do
   docker build --platform linux/amd64 -f deploy/Dockerfile --target $t -t certa-sandbox-$t .
 done
 docker build --platform linux/amd64 -f deploy/Dockerfile --target docs -t certa-sandbox-docs \
-  --build-arg NEXT_PUBLIC_CERTA_SANDBOX_API_URL=https://sandbox-api.13-140-25-211.sslip.io .
+  --build-arg NEXT_PUBLIC_CERTA_SANDBOX_API_URL=https://sandbox-api.weaveos.xyz .
 docker save $(docker images --format '{{.Repository}}' | grep '^certa-sandbox-') |
   gzip | ssh root@13.140.25.211 'gunzip | docker load'
 ```
@@ -143,10 +143,10 @@ bind-mounted by inode: write with `cat >>`, never `sed -i`), check, then reload.
 TryPost serving, and Caddy keeps the old config if the new one is invalid:
 
 ```caddyfile
-sandbox-api.13-140-25-211.sslip.io {
+sandbox-api.weaveos.xyz {
 	reverse_proxy certa-sandbox-api:4000
 }
-sandbox-docs.13-140-25-211.sslip.io {
+docs.weaveos.xyz {
 	reverse_proxy certa-sandbox-docs:3010
 }
 ```
@@ -191,7 +191,7 @@ from config. The status link stays hidden until X16 is decided.
    | -------------------------------- | ----------- | ---------------------------------------------------------------- |
    | `CERTA_API_URL`                  | run         | the sandbox API URL (calculator and forms, server to server)     |
    | `CERTA_SITE_API_KEY`             | run         | the site's `sk_test_` key (step 2); empty shows the ECB fallback |
-   | `CERTA_PRODUCT_NAME`             | build + run | optional; default `Certa`                                        |
+   | `CERTA_PRODUCT_NAME`             | build + run | optional; default `WeaveOS`                                      |
    | `NEXT_PUBLIC_CERTA_WEB_URL`      | build       | the site's own URL from step 1 (sitemap)                         |
    | `NEXT_PUBLIC_CERTA_RUNWAY_URL`   | build       | the Runway Lock app's URL                                        |
    | `NEXT_PUBLIC_CERTA_POOL_URL`     | build       | the Pool app's URL                                               |

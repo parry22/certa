@@ -4,7 +4,7 @@
 //   CERTA_API_URL=… CERTA_API_KEY=sk_test_… CERTA_WEBHOOK_SECRET=whsec_… npm start
 //   open http://localhost:5050
 //
-// MIT licence. Uses Node's http module only, so every Certa call is easy to see.
+// MIT licence. Uses Node's http module only, so every WeaveOS call is easy to see.
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
@@ -68,7 +68,7 @@ async function invoicePage(inv: Invoice): Promise<string> {
     inv.status === "open"
       ? `<certa-lock-button api-url="${esc(certa.baseUrl)}" token="${esc(token)}"
            customer-id="${esc(inv.customerId)}" amount="${inv.usdc}" tenor="${inv.dueInSeconds}"
-           theme="light" counterparty="Certa (testnet)"${DOCS ? ` terms-url="${esc(DOCS)}/sandbox-terms"` : ""}></certa-lock-button>`
+           theme="light" counterparty="WeaveOS (testnet)"${DOCS ? ` terms-url="${esc(DOCS)}/sandbox-terms"` : ""}></certa-lock-button>`
       : `<p>Rate locked (lock ${esc(inv.lockId ?? "")}). Status: <strong>${inv.status}</strong>.</p>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Invoice ${inv.id}</title>

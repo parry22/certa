@@ -56,7 +56,7 @@ export interface paths {
      * Accept a quote and create the lock
      * @description `execution: unsigned` returns the transactions the customer's wallet signs (approve the
      *     deposit and fee, then `createLock`); the lock becomes `active` when the chain confirms it.
-     *     `execution: managed` signs with a Certa-held testnet wallet (sandbox only). Needs the
+     *     `execution: managed` signs with a WeaveOS-held testnet wallet (sandbox only). Needs the
      *     `lock` scope.
      */
     post: operations["createLock"];
@@ -142,7 +142,7 @@ export interface paths {
     /**
      * Deliver funds and settle
      * @description Returns the customer's transactions (approve the delivery, then `settle`) or executes
-     *     them (`managed`). Certa also settles automatically at maturity when the customer has
+     *     them (`managed`). WeaveOS also settles automatically at maturity when the customer has
      *     approved and holds the delivery amount.
      */
     post: operations["settleLock"];
@@ -437,7 +437,7 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Email a sign-in link (Certa's own apps)
+     * Email a sign-in link (WeaveOS's own apps)
      * @description Always answers 202, whether or not the address has an account. Google sign-in
      *     (`POST /v1/auth/google`) replaced it: this route and `POST /v1/auth/session` answer
      *     `503 UNAVAILABLE` unless the API runs with `CERTA_MAGIC_LINK=1`.
@@ -481,7 +481,7 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Exchange a Google ID token for a session cookie (Certa's own apps)
+     * Exchange a Google ID token for a session cookie (WeaveOS's own apps)
      * @description The app runs Google's OAuth code flow on its server and sends the `id_token` Google
      *     returned. The API checks Google's RS256 signature, the issuer, that the audience is one
      *     of its configured OAuth clients, the expiry and age, and that Google verified the email
@@ -625,7 +625,7 @@ export interface paths {
     /**
      * Send test USDC (and EURC if asked) to a wallet
      * @description Sandbox only. Sends test USDC on Arc testnet to one of your customers' wallets (their
-     *     Certa-held sandbox wallet by default), and test EURC too when `eurc` is true (only
+     *     WeaveOS-held sandbox wallet by default), and test EURC too when `eurc` is true (only
      *     `buy_base` locks need EURC). The grant depends on the deployment: 5 USDC and 5 EURC in
      *     the hosted sandbox (15 of each by default); the answer says what was sent. Once per
      *     organisation every 24 hours (`429 RATE_LIMITED` with `nextAvailableAt` before then), and
@@ -653,7 +653,7 @@ export interface paths {
      * Activate your payout address for markups
      * @description Sandbox only. A quote with a markup above 0 needs your organisation's payout address
      *     active on FeeRouter (`PARTNER_NOT_ACTIVE` otherwise). This sets it on the sandbox's own
-     *     FeeRouter, with no share of Certa's fee, so markups work while you test. Payouts are test
+     *     FeeRouter, with no share of WeaveOS's fee, so markups work while you test. Payouts are test
      *     USDC with no value; by default they go back to the sandbox faucet. A sandbox sign-up is
      *     activated this way automatically. Needs the `admin` scope.
      *
@@ -680,7 +680,7 @@ export interface paths {
     /**
      * Time travel a lock to maturity or past its grace
      * @description Sandbox only. Moves the lock's maturity to now (`to: maturity`), so it can be settled
-     *     at once, or to before its default grace (`to: grace_end`), so Certa defaults it within
+     *     at once, or to before its default grace (`to: grace_end`), so WeaveOS defaults it within
      *     a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
      *     own contracts move the lock's maturity instead.
      *
@@ -757,7 +757,7 @@ export interface paths {
      *     lock matures on the payment date. A refusal is recorded on the run and sent as
      *     `hedge_rule.failed`; it is never retried. A payment is never locked twice.
      *
-     *     `execution: managed` locks from the customer's Certa-held sandbox wallet (sandbox only).
+     *     `execution: managed` locks from the customer's WeaveOS-held sandbox wallet (sandbox only).
      *     `execution: notify` makes no quote or lock: each run sends `hedge_rule.due`, and you
      *     lock as usual. Minute cadences are for sandbox demos. Needs the `lock` scope.
      */
@@ -939,7 +939,7 @@ export interface paths {
     /**
      * Join a waitlist or ask for a demo
      * @description Keeps a waitlist sign-up (`runway`, `pool`, `partners`) or a demo request (`demo`) from
-     *     Certa's website and apps. No credentials, and the same answer whether or not the email
+     *     WeaveOS's website and apps. No credentials, and the same answer whether or not the email
      *     was seen before. No email is sent. Works in every environment. At most 10 an hour from
      *     one address.
      */
@@ -1230,7 +1230,7 @@ export interface components {
     /** @enum {string} */
     Role: "owner" | "admin" | "developer" | "viewer";
     /**
-     * @description `unsigned`: return the transactions for the customer's wallet. `managed`: Certa signs with the customer's sandbox wallet (sandbox only).
+     * @description `unsigned`: return the transactions for the customer's wallet. `managed`: WeaveOS signs with the customer's sandbox wallet (sandbox only).
      * @enum {string}
      */
     Execution: "unsigned" | "managed";
@@ -1336,7 +1336,7 @@ export interface components {
       execution?: components["schemas"]["Execution"];
       reference?: components["schemas"]["LockReference"];
     };
-    /** @description Your own label for the lock (for example "Payroll Jan 2027"), 1 to 100 printable characters, no leading or trailing spaces. Stored by Certa only, never on-chain; filter with `GET /v1/locks?reference=`. */
+    /** @description Your own label for the lock (for example "Payroll Jan 2027"), 1 to 100 printable characters, no leading or trailing spaces. Stored by WeaveOS only, never on-chain; filter with `GET /v1/locks?reference=`. */
     LockReference: string;
     /** @description One transaction for the customer's wallet to sign and send, in order. */
     Transaction: {
@@ -1385,7 +1385,7 @@ export interface components {
     LockWithTransactions: components["schemas"]["LockFields"] & {
       /** @description For `unsigned`, what the wallet signs, in order. Empty for `managed`. */
       transactions: components["schemas"]["Transaction"][];
-      /** @description For `managed`, the transactions Certa sent. Empty for `unsigned`. */
+      /** @description For `managed`, the transactions WeaveOS sent. Empty for `unsigned`. */
       submitted: components["schemas"]["TxHash"][];
     };
     LockWindow: {
@@ -1422,7 +1422,7 @@ export interface components {
       remaining: components["schemas"]["WindowRemainder"];
       /** @description For `unsigned`, what the wallet signs, in order. Empty for `managed`. */
       transactions: components["schemas"]["Transaction"][];
-      /** @description For `managed`, the transactions Certa sent. Empty for `unsigned`. */
+      /** @description For `managed`, the transactions WeaveOS sent. Empty for `unsigned`. */
       submitted: components["schemas"]["TxHash"][];
     };
     /** @description One drawdown of a window lock, as the chain confirmed it. */
@@ -1482,7 +1482,7 @@ export interface components {
        */
       wallets: components["schemas"]["Address"][];
       /**
-       * @description Sandbox only. Certa creates a testnet wallet for the customer, for `execution: managed`.
+       * @description Sandbox only. WeaveOS creates a testnet wallet for the customer, for `execution: managed`.
        * @default false
        */
       managedWallet: boolean;
@@ -1777,7 +1777,7 @@ export interface components {
        */
       tenorSeconds: number;
       /**
-       * @description `managed` (default; sandbox only): Certa locks from the customer's sandbox wallet. `notify`: no lock, a `hedge_rule.due` event per payment.
+       * @description `managed` (default; sandbox only): WeaveOS locks from the customer's sandbox wallet. `notify`: no lock, a `hedge_rule.due` event per payment.
        * @enum {string}
        */
       execution?: "managed" | "notify";
@@ -1861,7 +1861,7 @@ export interface components {
     HedgeRuleRunEvent: components["schemas"]["Event"] & {
       data?: components["schemas"]["HedgeRuleRun"];
     };
-    /** @description Signed integer minor units (6 decimals); positive is earned by Certa. */
+    /** @description Signed integer minor units (6 decimals); positive is earned by WeaveOS. */
     SignedAmount: string;
     SandboxMarketOverlay: {
       /** @enum {string} */
@@ -2093,7 +2093,7 @@ export interface components {
     /** @description Session calls only. Which of the user's organisations to act in. */
     Organisation: components["schemas"]["Uuid"];
     /**
-     * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+     * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
      *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
      *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
      *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -2463,7 +2463,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description The drawdown's amounts, what will be left, and what to sign or what Certa sent. */
+      /** @description The drawdown's amounts, what will be left, and what to sign or what WeaveOS sent. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -3359,7 +3359,7 @@ export interface operations {
       content: {
         "application/json": {
           customerId: components["schemas"]["Uuid"];
-          /** @description One of the customer's wallets. Default the Certa-held sandbox wallet. */
+          /** @description One of the customer's wallets. Default the WeaveOS-held sandbox wallet. */
           wallet?: components["schemas"]["Address"];
           /**
            * @description Also send test EURC, for `buy_base` locks. Default false.
@@ -3448,7 +3448,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description The lock with its new maturity, and the transaction Certa sent. */
+      /** @description The lock with its new maturity, and the transaction WeaveOS sent. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -3938,7 +3938,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -3975,7 +3975,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4012,7 +4012,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4049,7 +4049,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4086,7 +4086,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4123,7 +4123,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4160,7 +4160,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4197,7 +4197,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4234,7 +4234,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4271,7 +4271,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4308,7 +4308,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the
@@ -4345,7 +4345,7 @@ export interface operations {
       query?: never;
       header: {
         /**
-         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
          *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
          *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
          *     request body exactly as received. There is one `v1` per active secret: two during the

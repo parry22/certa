@@ -1,7 +1,7 @@
 {
   "name": "@certa-fx/widget",
   "version": "0.2.0",
-  "description": "The Certa Lock button: a guaranteed-rate USDC/EURC lock in your checkout or invoice page.",
+  "description": "The WeaveOS Lock button: a guaranteed-rate USDC/EURC lock in your checkout or invoice page.",
   "license": "MIT",
   "type": "module",
   "sideEffects": [

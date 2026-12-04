@@ -18,7 +18,7 @@ import { loadConfig } from "@certa/config";
 import { riskLimitRows } from "./risk-limits";
 import { siteRiskLimits, siteTerms } from "./terms";
 
-const terms = { feeBps: 30, depositBps: 500, counterparty: "Certa (testnet)" };
+const terms = { feeBps: 30, depositBps: 500, counterparty: "WeaveOS (testnet)" };
 
 describe("quoteIndicative", () => {
   it("shows fee, deposit, maturity and counterparty beside the rate, in exact minor units", () => {
@@ -35,7 +35,7 @@ describe("quoteIndicative", () => {
     expect(q.fee).toBe("15000");
     expect(q.deposit).toBe("250000");
     expect(q.maturity).toBe("2026-12-01T12:02:00.000Z");
-    expect(q.counterparty).toBe("Certa (testnet)");
+    expect(q.counterparty).toBe("WeaveOS (testnet)");
     expect(q.label).toBe("indicative");
   });
 

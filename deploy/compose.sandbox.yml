@@ -10,7 +10,7 @@ name: certa-sandbox
 x-app-env: &app-env
   CERTA_ENV: sandbox
   CERTA_DEPLOYMENT: sandbox
-  CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+  CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-WeaveOS}
   CERTA_RPC_URL: ${CERTA_RPC_URL:?Arc testnet RPC URL}
   CERTA_DOCS_URL: ${CERTA_DOCS_URL:?public docs URL, e.g. https://docs.example.com}
   CERTA_CORS_ORIGINS: ${CERTA_DOCS_URL}
@@ -165,7 +165,7 @@ services:
       target: docs
       args:
         NEXT_PUBLIC_CERTA_SANDBOX_API_URL: ${CERTA_API_URL:?public sandbox API URL}
-        CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+        CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-WeaveOS}
         # Umami (deploy/compose.analytics.yml). Unset: the docs load no analytics script.
         NEXT_PUBLIC_UMAMI_SRC: ${NEXT_PUBLIC_UMAMI_SRC:-}
         NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}

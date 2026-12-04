@@ -1,6 +1,6 @@
 // Payroll planner: a company pays EUR salaries from USDC. For each pay date in payroll.csv, get
 // a guaranteed rate and show the EURC it buys, the fee and the deposit. With --lock, lock them
-// all (in the sandbox, with Certa signing for a test wallet).
+// all (in the sandbox, with WeaveOS signing for a test wallet).
 //
 //   CERTA_API_URL=… CERTA_API_KEY=sk_test_… npm start [-- --lock]
 //
@@ -39,7 +39,7 @@ const rows: Row[] = readFileSync(new URL("./payroll.csv", import.meta.url), "utf
     return { month: month!, payDate: payDate!, usdc: toMinor(usdc!) };
   });
 
-// The paying company, as a Certa customer with a sandbox wallet and test funds.
+// The paying company, as a WeaveOS customer with a sandbox wallet and test funds.
 const company = await certa.customers.create({
   name: "Example Payroll Ltd",
   country: "IE",
@@ -85,7 +85,7 @@ for (const r of rows) {
       const done = await certa.locks.waitFor(lock.id, ["active", "expired"]);
       lockNote = `${done.status} ${done.id.slice(0, 8)}`;
     }
-    // Certa's fee plus your partner markup: what the company pays on top of the deposit.
+    // WeaveOS's fee plus your partner markup: what the company pays on top of the deposit.
     const fee = BigInt(quote.fee) + BigInt(quote.partnerMarkup);
     totalEurc += BigInt(quote.receiveAmount);
     totalFee += fee;

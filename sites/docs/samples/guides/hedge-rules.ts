@@ -21,7 +21,7 @@ const rule = await certa.hedgeRules.create({
   hedgeBps: 7000, // hedge 70% of it
   cadence: { type: "monthly", dayOfMonth: 25, hourUtc: 9 }, // payday, UTC
   tenorSeconds: 30 * 86_400, // lock 30 days before each payday
-  execution: "managed", // sandbox: Certa signs with the customer's sandbox wallet
+  execution: "managed", // sandbox: WeaveOS signs with the customer's sandbox wallet
 });
 console.log(`${rule.id}: next payday ${rule.nextPaymentAt}, locks at ${rule.nextRunAt}`);
 // #endregion

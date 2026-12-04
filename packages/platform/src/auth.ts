@@ -95,7 +95,7 @@ export class Auth {
   /** A principal from an API key (`Authorization: Bearer sk_…`). */
   async apiKey(secret: string): Promise<Principal> {
     const mode = keyMode(secret);
-    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a Certa API key.");
+    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a WeaveOS API key.");
     if (mode !== this.mode) {
       throw new AuthError(
         "UNAUTHORIZED",
@@ -125,7 +125,7 @@ export class Auth {
    */
   async customerToken(secret: string, origin: string | undefined): Promise<Principal> {
     const mode = customerTokenMode(secret);
-    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a Certa customer token.");
+    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a WeaveOS customer token.");
     if (mode !== this.mode) {
       throw new AuthError(
         "UNAUTHORIZED",
@@ -202,7 +202,7 @@ export class Auth {
       if (!user.platformAdmin) {
         throw new AuthError(
           "FORBIDDEN",
-          "Only Certa platform admins can act for another organisation.",
+          "Only WeaveOS platform admins can act for another organisation.",
         );
       }
       const org = await this.d.db.organisation.findUnique({ where: { id: opts.onBehalfOf } });

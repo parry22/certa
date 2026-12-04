@@ -18,7 +18,7 @@ wait_until() { # wait_until PATH JQ_TEST
   done
 }
 
-# 1. A customer, with a test wallet Certa holds for them (sandbox only).
+# 1. A customer, with a test wallet WeaveOS holds for them (sandbox only).
 CUSTOMER=$(post /v1/customers '{"name":"Acme GmbH","country":"DE","managedWallet":true}' | jq -r .id)
 post "/v1/customers/$CUSTOMER/kyb" '{"company":"Acme GmbH","country":"DE"}' >/dev/null
 wait_until "/v1/customers/$CUSTOMER" '.kybStatus == "approved"'

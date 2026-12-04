@@ -1,6 +1,6 @@
 # Example: invoicing
 
-An invoice page where the customer locks the EUR amount of a USDC invoice with the Certa Lock
+An invoice page where the customer locks the EUR amount of a USDC invoice with the WeaveOS Lock
 button, and a webhook receiver that marks the invoice paid when the lock settles. One file,
 Node's `http` module, no framework. MIT licence.
 

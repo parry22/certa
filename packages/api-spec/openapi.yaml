@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Certa API
+  title: WeaveOS API
   version: 1.0.0
   summary: Guaranteed-rate FX locks between USDC and EURC on Arc.
   description: |
-    One versioned REST API for partner platforms and Certa's own apps.
+    One versioned REST API for partner platforms and WeaveOS's own apps.
 
     Conventions:
     - JSON over HTTPS at `/v1`.
@@ -36,7 +36,7 @@ tags:
   - name: Sandbox
     description: Tools for testing on Arc testnet. Anywhere else every route answers `422 NOT_AVAILABLE_IN_MODE` (never 404).
   - name: Site
-    description: Requests from Certa's website and apps. No credentials needed.
+    description: Requests from WeaveOS's website and apps. No credentials needed.
 paths:
   /v1/quotes:
     post:
@@ -95,7 +95,7 @@ paths:
       description: |
         `execution: unsigned` returns the transactions the customer's wallet signs (approve the
         deposit and fee, then `createLock`); the lock becomes `active` when the chain confirms it.
-        `execution: managed` signs with a Certa-held testnet wallet (sandbox only). Needs the
+        `execution: managed` signs with a WeaveOS-held testnet wallet (sandbox only). Needs the
         `lock` scope.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -257,7 +257,7 @@ paths:
       summary: Deliver funds and settle
       description: |
         Returns the customer's transactions (approve the delivery, then `settle`) or executes
-        them (`managed`). Certa also settles automatically at maturity when the customer has
+        them (`managed`). WeaveOS also settles automatically at maturity when the customer has
         approved and holds the delivery amount.
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -309,7 +309,7 @@ paths:
             schema: { $ref: "#/components/schemas/DrawdownRequest" }
       responses:
         "200":
-          description: The drawdown's amounts, what will be left, and what to sign or what Certa sent.
+          description: The drawdown's amounts, what will be left, and what to sign or what WeaveOS sent.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DrawdownResult" }
@@ -744,7 +744,7 @@ paths:
     post:
       tags: [Account]
       operationId: requestMagicLink
-      summary: Email a sign-in link (Certa's own apps)
+      summary: Email a sign-in link (WeaveOS's own apps)
       description: |
         Always answers 202, whether or not the address has an account. Google sign-in
         (`POST /v1/auth/google`) replaced it: this route and `POST /v1/auth/session` answer
@@ -834,7 +834,7 @@ paths:
     post:
       tags: [Account]
       operationId: createGoogleSession
-      summary: Exchange a Google ID token for a session cookie (Certa's own apps)
+      summary: Exchange a Google ID token for a session cookie (WeaveOS's own apps)
       description: |
         The app runs Google's OAuth code flow on its server and sends the `id_token` Google
         returned. The API checks Google's RS256 signature, the issuer, that the audience is one
@@ -1075,7 +1075,7 @@ paths:
       summary: Send test USDC (and EURC if asked) to a wallet
       description: |
         Sandbox only. Sends test USDC on Arc testnet to one of your customers' wallets (their
-        Certa-held sandbox wallet by default), and test EURC too when `eurc` is true (only
+        WeaveOS-held sandbox wallet by default), and test EURC too when `eurc` is true (only
         `buy_base` locks need EURC). The grant depends on the deployment: 5 USDC and 5 EURC in
         the hosted sandbox (15 of each by default); the answer says what was sent. Once per
         organisation every 24 hours (`429 RATE_LIMITED` with `nextAvailableAt` before then), and
@@ -1096,7 +1096,7 @@ paths:
               properties:
                 customerId: { $ref: "#/components/schemas/Uuid" }
                 wallet:
-                  description: One of the customer's wallets. Default the Certa-held sandbox wallet.
+                  description: One of the customer's wallets. Default the WeaveOS-held sandbox wallet.
                   $ref: "#/components/schemas/Address"
                 eurc:
                   type: boolean
@@ -1124,7 +1124,7 @@ paths:
       description: |
         Sandbox only. A quote with a markup above 0 needs your organisation's payout address
         active on FeeRouter (`PARTNER_NOT_ACTIVE` otherwise). This sets it on the sandbox's own
-        FeeRouter, with no share of Certa's fee, so markups work while you test. Payouts are test
+        FeeRouter, with no share of WeaveOS's fee, so markups work while you test. Payouts are test
         USDC with no value; by default they go back to the sandbox faucet. A sandbox sign-up is
         activated this way automatically. Needs the `admin` scope.
 
@@ -1159,7 +1159,7 @@ paths:
       summary: Time travel a lock to maturity or past its grace
       description: |
         Sandbox only. Moves the lock's maturity to now (`to: maturity`), so it can be settled
-        at once, or to before its default grace (`to: grace_end`), so Certa defaults it within
+        at once, or to before its default grace (`to: grace_end`), so WeaveOS defaults it within
         a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
         own contracts move the lock's maturity instead.
 
@@ -1182,7 +1182,7 @@ paths:
                 to: { type: string, enum: [maturity, grace_end, window_start, mid_window] }
       responses:
         "200":
-          description: The lock with its new maturity, and the transaction Certa sent.
+          description: The lock with its new maturity, and the transaction WeaveOS sent.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LockWithTransactions" }
@@ -1274,7 +1274,7 @@ paths:
         lock matures on the payment date. A refusal is recorded on the run and sent as
         `hedge_rule.failed`; it is never retried. A payment is never locked twice.
 
-        `execution: managed` locks from the customer's Certa-held sandbox wallet (sandbox only).
+        `execution: managed` locks from the customer's WeaveOS-held sandbox wallet (sandbox only).
         `execution: notify` makes no quote or lock: each run sends `hedge_rule.due`, and you
         lock as usual. Minute cadences are for sandbox demos. Needs the `lock` scope.
       parameters:
@@ -1586,7 +1586,7 @@ paths:
       summary: Join a waitlist or ask for a demo
       description: |
         Keeps a waitlist sign-up (`runway`, `pool`, `partners`) or a demo request (`demo`) from
-        Certa's website and apps. No credentials, and the same answer whether or not the email
+        WeaveOS's website and apps. No credentials, and the same answer whether or not the email
         was seen before. No email is sent. Works in every environment. At most 10 an hour from
         one address.
       security: []
@@ -1899,7 +1899,7 @@ components:
       type: apiKey
       in: cookie
       name: certa_session
-      description: Certa's own apps, after signing in with a magic link.
+      description: WeaveOS's own apps, after signing in with a magic link.
     sandboxOps:
       type: http
       scheme: bearer
@@ -1933,7 +1933,7 @@ components:
       in: header
       required: true
       description: |
-        `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+        `t=<unix seconds>,v1=<hex HMAC-SHA256>`: WeaveOS's signature of this delivery. Each `v1` is
         the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
         `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
         request body exactly as received. There is one `v1` per active secret: two during the
@@ -2031,7 +2031,7 @@ components:
       type: string
       enum: [owner, admin, developer, viewer]
     Execution:
-      description: "`unsigned`: return the transactions for the customer's wallet. `managed`: Certa signs with the customer's sandbox wallet (sandbox only)."
+      description: "`unsigned`: return the transactions for the customer's wallet. `managed`: WeaveOS signs with the customer's sandbox wallet (sandbox only)."
       type: string
       enum: [unsigned, managed]
     LockStatus:
@@ -2079,9 +2079,9 @@ components:
             IDEMPOTENCY_KEY_REUSED: "This `Idempotency-Key` was used before with a different request body. Use a new key for a new request."
             IDEMPOTENCY_KEY_IN_USE: "A request with this `Idempotency-Key` is still running. Wait, then retry with the same key to get its result."
             RATE_LIMITED: "Too many requests. Wait for the number of seconds in `Retry-After`, then retry; the SDKs do this for you."
-            TENOR_OUT_OF_RANGE: "The tenor or maturity is outside the range Certa quotes. The message gives the allowed range."
+            TENOR_OUT_OF_RANGE: "The tenor or maturity is outside the range WeaveOS quotes. The message gives the allowed range."
             STALE_PRICE: "The price feeds have not updated recently enough to quote safely. Retry in a few seconds."
-            FEEDS_DISAGREE: "The price feeds disagree by more than Certa allows, so it will not quote. Retry shortly."
+            FEEDS_DISAGREE: "The price feeds disagree by more than WeaveOS allows, so it will not quote. Retry shortly."
             LIMIT_EXCEEDED: "The lock would take the customer or your organisation over a limit. `detail.limit` says which limit; `GET /v1/limits` shows how much room is left."
             INSUFFICIENT_LIQUIDITY: "The pool cannot take this lock right now. Try a smaller amount or a shorter tenor, or retry later."
             KYB_REQUIRED: "The customer has not passed KYB. Start it with `POST /v1/customers/{id}/kyb` and wait for the `customer.kyb_updated` event with status `approved`."
@@ -2092,10 +2092,10 @@ components:
             NOT_AVAILABLE_IN_MODE: "This works only in another mode, for example sandbox tools or managed execution with a live key."
             PARTNER_NOT_ACTIVE: "A markup above 0 needs your organisation's payout address activated on-chain (FeeRouter) first, in any mode. In the sandbox (hosted or local), `POST /v1/sandbox/partner/activate` does it, free; otherwise quote with `markupBps: 0`."
             WALLET_SCREENING_FAILED: "Wallet screening refused one of the customer's wallets. Contact support with the `requestId`."
-            TRANSACTION_FAILED: "An on-chain transaction Certa sent for you (managed execution, or a sandbox tool) was refused by the chain. The message gives the chain's reason; nothing was recorded, and the lock is unchanged. Check the wallet holds enough USDC for gas and the amounts, then retry with a new `Idempotency-Key`."
+            TRANSACTION_FAILED: "An on-chain transaction WeaveOS sent for you (managed execution, or a sandbox tool) was refused by the chain. The message gives the chain's reason; nothing was recorded, and the lock is unchanged. Check the wallet holds enough USDC for gas and the amounts, then retry with a new `Idempotency-Key`."
             FAUCET_EMPTY: "The sandbox faucet is out of test funds. Try again later; we top it up by hand."
             UNAVAILABLE: "A dependency is down or not configured. Retry with backoff."
-            INTERNAL: "Something went wrong on Certa's side. It has been logged; contact support with the `requestId`."
+            INTERNAL: "Something went wrong on WeaveOS's side. It has been logged; contact support with the `requestId`."
           x-http-status:
             INVALID_REQUEST: 400
             UNAUTHORIZED: 401
@@ -2242,7 +2242,7 @@ components:
         execution: { $ref: "#/components/schemas/Execution" }
         reference: { $ref: "#/components/schemas/LockReference" }
     LockReference:
-      description: Your own label for the lock (for example "Payroll Jan 2027"), 1 to 100 printable characters, no leading or trailing spaces. Stored by Certa only, never on-chain; filter with `GET /v1/locks?reference=`.
+      description: Your own label for the lock (for example "Payroll Jan 2027"), 1 to 100 printable characters, no leading or trailing spaces. Stored by WeaveOS only, never on-chain; filter with `GET /v1/locks?reference=`.
       type: string
       minLength: 1
       maxLength: 100
@@ -2341,7 +2341,7 @@ components:
               type: array
               items: { $ref: "#/components/schemas/Transaction" }
             submitted:
-              description: For `managed`, the transactions Certa sent. Empty for `unsigned`.
+              description: For `managed`, the transactions WeaveOS sent. Empty for `unsigned`.
               type: array
               items: { $ref: "#/components/schemas/TxHash" }
     LockWindow:
@@ -2414,7 +2414,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Transaction" }
         submitted:
-          description: For `managed`, the transactions Certa sent. Empty for `unsigned`.
+          description: For `managed`, the transactions WeaveOS sent. Empty for `unsigned`.
           type: array
           items: { $ref: "#/components/schemas/TxHash" }
     Drawdown:
@@ -2513,7 +2513,7 @@ components:
           default: []
           items: { $ref: "#/components/schemas/Address" }
         managedWallet:
-          description: "Sandbox only. Certa creates a testnet wallet for the customer, for `execution: managed`."
+          description: "Sandbox only. WeaveOS creates a testnet wallet for the customer, for `execution: managed`."
           type: boolean
           default: false
     Customer:
@@ -2970,7 +2970,7 @@ components:
           type: integer
           minimum: 1
         execution:
-          description: "`managed` (default; sandbox only): Certa locks from the customer's sandbox wallet. `notify`: no lock, a `hedge_rule.due` event per payment."
+          description: "`managed` (default; sandbox only): WeaveOS locks from the customer's sandbox wallet. `notify`: no lock, a `hedge_rule.due` event per payment."
           type: string
           enum: [managed, notify]
         maxPerRunUsdc:
@@ -3108,7 +3108,7 @@ components:
           properties:
             data: { $ref: "#/components/schemas/HedgeRuleRun" }
     SignedAmount:
-      description: Signed integer minor units (6 decimals); positive is earned by Certa.
+      description: Signed integer minor units (6 decimals); positive is earned by WeaveOS.
       type: string
       pattern: "^-?(0|[1-9][0-9]{0,30})$"
     SandboxMarketOverlay:

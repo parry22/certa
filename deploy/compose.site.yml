@@ -11,7 +11,7 @@ services:
       dockerfile: deploy/Dockerfile
       target: web
       args:
-        CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+        CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-WeaveOS}
         # Inlined into the pages at build time: every link to the apps and the docs. Unset, a
         # link falls back to a localhost development port, so set every one for a real site.
         NEXT_PUBLIC_CERTA_WEB_URL: ${NEXT_PUBLIC_CERTA_WEB_URL:?the site's own public URL}
@@ -25,7 +25,7 @@ services:
         NEXT_PUBLIC_UMAMI_SRC: ${NEXT_PUBLIC_UMAMI_SRC:-}
         NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${NEXT_PUBLIC_UMAMI_WEBSITE_ID:-}
     environment:
-      CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-Certa}
+      CERTA_PRODUCT_NAME: ${CERTA_PRODUCT_NAME:-WeaveOS}
       # The sandbox API, server to server: the calculator (/api/indicative) and the forms.
       CERTA_API_URL: ${CERTA_API_URL:?sandbox API URL}
       # A sandbox-only sk_test_ key for /v1/rates (W4). Unset or refused: the calculator shows

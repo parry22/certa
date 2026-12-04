@@ -80,7 +80,7 @@ describe("guide samples", () => {
         expect(stmt, `${file}: ${stmt}`).toMatch(/fee/);
         expect(stmt, `${file}: ${stmt}`).toMatch(/deposit/);
         expect(stmt, `${file}: ${stmt}`).toMatch(/maturity/);
-        expect(stmt, `${file}: ${stmt}`).toMatch(/counterparty Certa/);
+        expect(stmt, `${file}: ${stmt}`).toMatch(/counterparty WeaveOS/);
       }
     }
   });

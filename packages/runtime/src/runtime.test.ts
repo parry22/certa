@@ -26,7 +26,7 @@ describe("runHealthChecks", () => {
       db: async () => true,
       redis: async () => true,
     });
-    expect(r).toMatchObject({ status: "ok", service: "api", env: "local", productName: "Certa" });
+    expect(r).toMatchObject({ status: "ok", service: "api", env: "local", productName: "WeaveOS" });
   });
 
   it("is degraded when a check fails or throws", async () => {

@@ -74,7 +74,7 @@ const app = buildApi({
     },
     db,
     limiter: new RedisRequestLimiter(limits),
-    docsBase: process.env.CERTA_DOCS_URL || "https://docs.certa.example",
+    docsBase: process.env.CERTA_DOCS_URL || "https://docs.weaveos.xyz",
     appUrl: process.env.CERTA_APP_URL || "http://localhost:3000",
     google: googleIds.length > 0 ? new GoogleIdTokens({ clientIds: googleIds }) : null,
     // Off unless asked for: Google sign-in replaced it, and nothing sends its email.
