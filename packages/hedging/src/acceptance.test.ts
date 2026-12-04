@@ -372,6 +372,8 @@ describe("acceptance: shocks are detected within 30 seconds", () => {
     expect(e.actions.paused).toBe(true);
     e.locks.upsert(lock("buy_base", 200_000n, e.clock.now()));
     await e.sweep();
-    expect((await e.hedger.state(PAIR)).position).toBe(-400_000n * USDC);
+    // Sized on the EURC legs: within the fills' slippage of the USDC notional.
+    const p = (await e.hedger.state(PAIR)).position;
+    expect(p > -400_010n * USDC && p < -399_990n * USDC, String(p)).toBe(true);
   });
 });

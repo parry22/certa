@@ -59,6 +59,12 @@ function fields(s) {
   return { props: s.properties ?? {}, required: new Set(s.required ?? []) };
 }
 
+const PY_KEYWORDS = new Set(
+  "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(
+    " ",
+  ),
+);
+
 const lines = [
   '"""Types of the Certa API, generated from its OpenAPI spec. Do not edit by hand."""',
   "",
@@ -81,14 +87,22 @@ for (const [name, s] of Object.entries(schemas)) {
     continue;
   }
   const { props, required } = fields(s);
+  const entries = Object.entries(props);
+  const field = (k, v) => (required.has(k) ? py(v) : `NotRequired[${py(v)}]`);
+  // A field named like a Python keyword (e.g. `pass`) cannot be a class attribute: use the
+  // functional TypedDict syntax for that type.
+  if (entries.some(([k]) => PY_KEYWORDS.has(k) || !/^[A-Za-z_]\w*$/.test(k))) {
+    lines.push("", "");
+    if (s.description) lines.push(`# ${s.description.replace(/\s+/g, " ").trim()}`);
+    lines.push(`${name} = TypedDict(`, `    "${name}",`, "    {");
+    for (const [k, v] of entries) lines.push(`        ${JSON.stringify(k)}: ${field(k, v)},`);
+    lines.push("    },", ")");
+    continue;
+  }
   lines.push("", "", `class ${name}(TypedDict):`);
   if (s.description) lines.push(`    """${s.description.replace(/\s+/g, " ").trim()}"""`, "");
-  const entries = Object.entries(props);
   if (entries.length === 0) lines.push("    pass");
-  for (const [k, v] of entries) {
-    const t = py(v);
-    lines.push(`    ${k}: ${required.has(k) ? t : `NotRequired[${t}]`}`);
-  }
+  for (const [k, v] of entries) lines.push(`    ${k}: ${field(k, v)}`);
 }
 writeFileSync(new URL("../certa/models.py", import.meta.url), lines.join("\n") + "\n");
 console.log(`certa/models.py: ${Object.keys(schemas).length} types`);

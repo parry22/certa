@@ -34,6 +34,24 @@ export function mul(a: bigint, b: bigint, mode: Rounding): bigint {
   return div(a * b, WAD, mode);
 }
 
+/** num / den for a numerator of either sign (den > 0): floor and ceil toward −∞ and +∞. */
+export function signedDiv(num: bigint, den: bigint, mode: "floor" | "ceil"): bigint {
+  if (den <= 0n) throw new PricingMathError("division by a non-positive number");
+  if (num >= 0n) return div(num, den, mode);
+  return -div(-num, den, mode === "floor" ? "ceil" : "floor");
+}
+
+/** a × b / WAD for factors of either sign, floor and ceil toward −∞ and +∞. */
+export function signedMul(a: bigint, b: bigint, mode: "floor" | "ceil"): bigint {
+  return signedDiv(a * b, WAD, mode);
+}
+
+/** Basis points of either sign (e.g. -150 or "0.5") → WAD fraction. */
+export function signedBps(value: string | number | bigint): bigint {
+  const s = String(value);
+  return s.startsWith("-") ? -bps(s.slice(1)) : bps(s);
+}
+
 /** "0.0403" → 0.0403 as WAD. Non-negative decimals with at most 18 places. */
 export function parseWad(input: string): bigint {
   if (!/^\d+(\.\d{1,18})?$/.test(input)) {

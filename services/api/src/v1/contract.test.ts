@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
 import { operations, type SpecOperation } from "@certa/api-spec";
 import { emit } from "@certa/platform";
-import { activateLock, conforms, harness, type Harness } from "./testing.js";
+import { ADMIN_TOKEN, activateLock, conforms, harness, type Harness } from "./testing.js";
 
 dotenv({ path: "../../.env", quiet: true });
 const url = process.env.DATABASE_URL;
@@ -28,7 +28,7 @@ interface Req {
 }
 
 /** Operations whose request has nothing a client could get wrong. */
-const NOTHING_TO_VALIDATE = ["getMe", "deleteSession"];
+const NOTHING_TO_VALIDATE = ["getMe", "deleteSession", "getSandboxMarket"];
 
 /** The same request made invalid in the way the operation allows: undefined when it cannot be. */
 function invalid(op: SpecOperation, r: Req): Req | undefined {
@@ -341,6 +341,21 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       method: "DELETE",
       url: `/v1/hedge-rules/${ruleId}`,
       headers: auth,
+    });
+
+    // The simulated hedging market (operators only for changes) and the hedge report.
+    await call("getSandboxMarket", { method: "GET", url: "/v1/sandbox/market", headers: {} });
+    await call("setSandboxMarket", {
+      method: "POST",
+      url: "/v1/sandbox/market",
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+      body: { kind: "shock", eurMoveBps: 100, ttlSeconds: 60, actor: "contract" },
+    });
+    await call("getSandboxHedge", { method: "GET", url: "/v1/sandbox/hedge?limit=5", headers: {} });
+    await call("getSandboxHedgeReport", {
+      method: "GET",
+      url: `/v1/sandbox/hedge/report?lock=${lockId}`,
+      headers: {},
     });
 
     // Webhooks and events.

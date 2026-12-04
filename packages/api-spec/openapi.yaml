@@ -1457,6 +1457,128 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/sandbox/market:
+    get:
+      tags: [Sandbox]
+      operationId: getSandboxMarket
+      summary: The simulated hedging market
+      description: |
+        Sandbox only. edgeX and Hibachi are not on Arc testnet yet, so the sandbox hedges at a
+        simulated venue whose price follows the live EUR/USD price (Coinbase's spot price, the
+        ECB reference rate when Coinbase is down), polled at most once a minute. An operator can
+        move EUR on top of it, shock it, or freeze it as stale (`POST /v1/sandbox/market`):
+        quotes, the on-chain stand-in feeds and the hedge fills all follow. Public: no key.
+        `422 NOT_AVAILABLE_IN_MODE` when the sandbox runs on the scripted mock prices instead.
+      security: []
+      responses:
+        "200":
+          description: The market now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxMarket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Sandbox]
+      operationId: setSandboxMarket
+      summary: Move, shock, freeze or reset the simulated market
+      description: |
+        Sandbox operators only: `Authorization: Bearer <ADMIN_API_TOKEN or SANDBOX_OPS_TOKEN>`,
+        not an API key. The simulated market is shared by every sandbox user, so a change
+        reaches every quote, the on-chain stand-in feeds and the hedger, and it ends by itself
+        after `ttlSeconds` (15 minutes unless set, at most an hour).
+
+        - `move`: EUR goes to `eurMoveBps` from the live price (+1000 is EUR 10% dearer), in a
+          straight line over `rampSeconds` (default 30).
+        - `shock`: the same at once.
+        - `stale`: the price freezes, dated two minutes back, so quotes refuse with
+          `503 STALE_PRICE` at once and the keeper stops pushing the on-chain feeds.
+        - `clear`: back to the live price.
+
+        `actor` says who set it (letters, digits, spaces, `.`, `_`, `-`; no email) and is shown
+        in `GET /v1/sandbox/market`.
+      security: [{ sandboxOps: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, actor]
+              properties:
+                kind: { type: string, enum: [move, shock, stale, clear] }
+                eurMoveBps: { type: integer, minimum: -3000, maximum: 3000 }
+                rampSeconds: { type: integer, minimum: 0, maximum: 600 }
+                ttlSeconds: { type: integer, minimum: 10, maximum: 3600, default: 900 }
+                actor: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9 ._-]+$" }
+      responses:
+        "200":
+          description: The market as it now stands.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxMarket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sandbox/hedge:
+    get:
+      tags: [Sandbox]
+      operationId: getSandboxHedge
+      summary: The sandbox's hedge at the simulated venue
+      description: |
+        Sandbox only. The hedger's latest positions at the simulated venue (snapshots, about
+        once a minute), its newest orders, and the market they trade at. Public: no key.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Positions, orders and the market.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxHedge" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/sandbox/hedge/report:
+    get:
+      tags: [Sandbox]
+      operationId: getSandboxHedgeReport
+      summary: Each lock's net result against the margin its quote priced in
+      description: |
+        Sandbox only. For one lock (`lock`, its id), or the newest locks the hedge demo made
+        (their `reference` starts `hedge-demo:`): the pool's side at settlement, the hedge's
+        slice for the lock, venue fees and funding, the net, and the margin the quote priced in
+        (fee + spread to the fair forward − priced hedge cost). `pass` when the net is within
+        0.05% of the notional of that margin. Amounts are USDC minor units, signed. Public: no
+        key; lock ids are not guessable, and only demo locks are listed.
+      security: []
+      parameters:
+        - name: lock
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/Uuid" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 8 }
+      responses:
+        "200":
+          description: The reports, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxHedgeReport" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/site/interest:
     post:
       tags: [Site]
@@ -1778,6 +1900,10 @@ components:
       in: cookie
       name: certa_session
       description: Certa's own apps, after signing in with a magic link.
+    sandboxOps:
+      type: http
+      scheme: bearer
+      description: "Sandbox operators: `Authorization: Bearer <ADMIN_API_TOKEN or SANDBOX_OPS_TOKEN>`."
   parameters:
     Id:
       name: id
@@ -2981,3 +3107,262 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/HedgeRuleRun" }
+    SignedAmount:
+      description: Signed integer minor units (6 decimals); positive is earned by Certa.
+      type: string
+      pattern: "^-?(0|[1-9][0-9]{0,30})$"
+    SandboxMarketOverlay:
+      type: object
+      additionalProperties: false
+      required: [kind, eurMoveBps, rampSeconds, setAt, expiresAt, setBy]
+      properties:
+        kind: { type: string, enum: [move, shock, stale] }
+        eurMoveBps: { type: integer }
+        rampSeconds: { type: integer }
+        setAt: { $ref: "#/components/schemas/Timestamp" }
+        expiresAt: { $ref: "#/components/schemas/Timestamp" }
+        setBy: { type: string }
+    SandboxMarket:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          label,
+          pair,
+          rate,
+          rateScaled,
+          eurUsd,
+          liveEurUsd,
+          source,
+          sourceStatus,
+          fetchedAt,
+          shiftBps,
+          stale,
+          updatedAt,
+          overlay,
+          venue,
+          history,
+        ]
+      properties:
+        label:
+          description: Shown wherever these results are.
+          type: string
+        pair: { $ref: "#/components/schemas/Pair" }
+        rate:
+          description: EURC per USDC the simulated market trades at now.
+          $ref: "#/components/schemas/DecimalString"
+        rateScaled:
+          description: The same with 18 decimals, as an integer.
+          type: string
+          pattern: "^[0-9]+$"
+        eurUsd:
+          description: EUR/USD now, with any move applied.
+          $ref: "#/components/schemas/DecimalString"
+        liveEurUsd:
+          description: The live EUR/USD price the market follows.
+          $ref: "#/components/schemas/DecimalString"
+        source:
+          description: Where the live price came from (coinbase, ecb-frankfurter, fixed or the fallback).
+          type: string
+        sourceStatus:
+          description: "`degraded`: the source has not answered lately, so the last price is kept."
+          type: string
+          enum: [live, fixed, degraded]
+        fetchedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        shiftBps:
+          description: The EUR move in force now, bps from the live price.
+          type: integer
+        stale: { type: boolean }
+        updatedAt:
+          description: When the price feeds say this price is from.
+          $ref: "#/components/schemas/Timestamp"
+        overlay:
+          oneOf: [{ $ref: "#/components/schemas/SandboxMarketOverlay" }, { type: "null" }]
+        venue:
+          type: object
+          additionalProperties: false
+          required: [name, feeBps, fundingBps]
+          properties:
+            name: { type: string }
+            feeBps:
+              description: Fee per fill, basis points of its size.
+              type: integer
+            fundingBps:
+              description: Annual funding, basis points (positive means longs pay).
+              type: integer
+        history:
+          description: The newest changes first (at most 10).
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [at, by, action, kind, eurMoveBps]
+            properties:
+              at: { $ref: "#/components/schemas/Timestamp" }
+              by: { type: string }
+              action: { type: string, enum: [set, clear] }
+              kind: { type: [string, "null"] }
+              eurMoveBps: { type: [integer, "null"] }
+    SandboxHedge:
+      type: object
+      additionalProperties: false
+      required: [label, market, positions, orders]
+      properties:
+        label: { type: string }
+        market: { $ref: "#/components/schemas/SandboxMarket" }
+        positions:
+          description: The newest snapshot per venue and pair.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [venue, pair, size, entryRate, margin, equity, takenAt]
+            properties:
+              venue: { type: string }
+              pair: { $ref: "#/components/schemas/Pair" }
+              size:
+                description: USDC, signed (negative is short USDC, that is long EUR).
+                $ref: "#/components/schemas/SignedAmount"
+              entryRate:
+                { oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }] }
+              margin: { $ref: "#/components/schemas/SignedAmount" }
+              equity: { $ref: "#/components/schemas/SignedAmount" }
+              takenAt: { $ref: "#/components/schemas/Timestamp" }
+        orders:
+          description: The hedger's newest orders first.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, venue, side, size, filled, avgRate, mid, fee, status, createdAt]
+            properties:
+              id: { $ref: "#/components/schemas/Uuid" }
+              venue: { type: string }
+              side: { type: string, enum: [buy, sell] }
+              size: { $ref: "#/components/schemas/Amount" }
+              filled: { $ref: "#/components/schemas/Amount" }
+              avgRate: { oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }] }
+              mid: { oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }] }
+              fee: { $ref: "#/components/schemas/Amount" }
+              status: { type: string }
+              createdAt: { $ref: "#/components/schemas/Timestamp" }
+    SandboxPricedMargin:
+      type: object
+      additionalProperties: false
+      required: [fee, spread, hedgeCost, total]
+      properties:
+        fee: { $ref: "#/components/schemas/SignedAmount" }
+        spread:
+          description: The rate's distance from the fair forward, in USDC.
+          $ref: "#/components/schemas/SignedAmount"
+        hedgeCost:
+          description: The venue fee, slippage and funding the quote allowed for.
+          $ref: "#/components/schemas/SignedAmount"
+        total: { $ref: "#/components/schemas/SignedAmount" }
+    SandboxLockHedge:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          lockId,
+          onchainId,
+          reference,
+          status,
+          side,
+          usdcNotional,
+          eurcAmount,
+          rate,
+          quote,
+          openedAt,
+          closedAt,
+          entryRate,
+          entryMid,
+          exitRate,
+          markMid,
+          basis,
+          fee,
+          lockPnl,
+          hedgePnl,
+          venueFees,
+          funding,
+          net,
+          pricedMargin,
+          deviation,
+          deviationBps,
+          tolerance,
+          pass,
+        ]
+      properties:
+        lockId: { $ref: "#/components/schemas/Uuid" }
+        onchainId: { type: [string, "null"] }
+        reference: { type: [string, "null"] }
+        status: { type: string }
+        side: { $ref: "#/components/schemas/Side" }
+        usdcNotional: { $ref: "#/components/schemas/Amount" }
+        eurcAmount:
+          description: The EURC leg (received on sell_base, delivered on buy_base).
+          $ref: "#/components/schemas/Amount"
+        rate: { $ref: "#/components/schemas/DecimalString" }
+        quote:
+          description: How the quote was priced (EURC per USDC; bps of the notional).
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [spot, forward, hedgeCostBps, bufferBps]
+              properties:
+                spot: { $ref: "#/components/schemas/DecimalString" }
+                forward: { $ref: "#/components/schemas/DecimalString" }
+                hedgeCostBps: { type: string }
+                bufferBps: { type: string }
+            - type: "null"
+        openedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        closedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        entryRate:
+          description: The hedge's entry fill for this lock.
+          oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }]
+        entryMid: { oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }] }
+        exitRate:
+          description: The fill that closed the slice; null while it is open.
+          oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }]
+        markMid:
+          description: Where the lock is marked (the mid at settlement, or now).
+          $ref: "#/components/schemas/DecimalString"
+        basis:
+          description: "`settled`: marked at the closing fill. `mark`: at the market now. `pending`: not on-chain yet."
+          type: string
+          enum: [settled, mark, pending]
+        fee: { $ref: "#/components/schemas/SignedAmount" }
+        lockPnl: { $ref: "#/components/schemas/SignedAmount" }
+        hedgePnl: { $ref: "#/components/schemas/SignedAmount" }
+        venueFees: { $ref: "#/components/schemas/SignedAmount" }
+        funding: { $ref: "#/components/schemas/SignedAmount" }
+        net: { $ref: "#/components/schemas/SignedAmount" }
+        pricedMargin:
+          oneOf: [{ $ref: "#/components/schemas/SandboxPricedMargin" }, { type: "null" }]
+        deviation: { oneOf: [{ $ref: "#/components/schemas/SignedAmount" }, { type: "null" }] }
+        deviationBps:
+          description: net − priced margin, basis points of the notional.
+          type: [number, "null"]
+        tolerance: { $ref: "#/components/schemas/Amount" }
+        pass: { type: [boolean, "null"] }
+    SandboxHedgeReport:
+      type: object
+      additionalProperties: false
+      required: [label, toleranceBps, locks, summary]
+      properties:
+        label: { type: string }
+        toleranceBps:
+          description: The target, basis points of the notional (5 is 0.05%).
+          type: integer
+        locks:
+          type: array
+          items: { $ref: "#/components/schemas/SandboxLockHedge" }
+        summary:
+          type: object
+          additionalProperties: false
+          required: [count, passed, failed, open]
+          properties:
+            count: { type: integer }
+            passed: { type: integer }
+            failed: { type: integer }
+            open: { type: integer }

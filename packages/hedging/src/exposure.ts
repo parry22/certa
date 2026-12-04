@@ -52,6 +52,21 @@ export function netExposure(locks: readonly LockView[], pair: Pair): bigint {
   return net;
 }
 
+/**
+ * The EURC the hedge must hold long to offset a set of locks on one pair, signed minor units:
+ * the pool delivers EURC on sell_base locks (so the hedge is long it) and receives it on
+ * buy_base. This is the leg that carries the FX risk, so the hedger sizes on it (decision
+ * 2026-12-04): a USDC-sized hedge differs from it by the rate's distance to the mid.
+ */
+export function eurcExposure(locks: readonly LockView[], pair: Pair): bigint {
+  let eurc = 0n;
+  for (const l of locks) {
+    if (l.pair !== pair || l.status !== "active") continue;
+    eurc += l.side === "sell_base" ? l.eurcAmount : -l.eurcAmount;
+  }
+  return eurc;
+}
+
 /** The hedge position (base minor units, positive = long USDC) that offsets `net`. */
 export function targetHedge(net: bigint): bigint {
   return -net;

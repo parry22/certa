@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { MockVenue } from "@certa/adapters";
 import { parseMoney } from "@certa/money";
-import { MemoryLockSource, netExposure, targetHedge } from "./exposure.js";
-import { Hedger } from "./hedger.js";
+import { MemoryLockSource, eurcExposure, netExposure, targetHedge } from "./exposure.js";
+import { Hedger, usdcGap } from "./hedger.js";
 import { BOOK_KEY, allocate, dayEntries, Ledger, secondsOpen } from "./ledger.js";
 import { MarginManager, MemoryMarginSource, VaultMarginSource } from "./margin.js";
 import { floorDiv, lockMark, PnlTracker } from "./pnl.js";
@@ -111,7 +111,11 @@ describe("hedger", () => {
     expect(r.orders.every((o) => o.side === "sell" && o.status === "filled")).toBe(true);
     const after = await h.hedger.state(PAIR);
     expect(after.position).toBe(-600_000n * USDC);
-    expect(after.gap).toBe(0n);
+    // Sized on the EURC leg: the fills' slippage leaves it a little short, well inside the
+    // threshold, so nothing more trades.
+    expect(after.gap).toBeLessThan(0n);
+    expect(after.gap).toBeGreaterThan(-100n * USDC);
+    expect((await h.hedger.rebalance(PAIR)).skipped).toBe("within_threshold");
     expect(await h.store.recordedPosition("alpha", PAIR)).toBe(-600_000n * USDC);
   });
 
@@ -147,7 +151,9 @@ describe("hedger", () => {
     expect(r.skipped).toBe("no_venue");
     h.clock.advanceMinutes(1);
     await h.hedger.rebalance(PAIR);
-    expect((await h.hedger.state(PAIR)).position).toBe(-150_000n * USDC);
+    const p = (await h.hedger.state(PAIR)).position;
+    // The unreachable venue's position counted at the mid: within a few USDC of the notional.
+    expect(p > -150_010n * USDC && p < -149_990n * USDC, String(p)).toBe(true);
   });
 
   it("stops at the slippage cap and leaves the rest for the next run", async () => {
@@ -159,7 +165,9 @@ describe("hedger", () => {
     const r = await h.hedger.rebalance(PAIR);
     // The cap is 15 bps and impact reaches 30 bps at 100K: half the depth fills.
     expect(r.orders.reduce((a, o) => a + o.filled, 0n)).toBe(50_000n * USDC);
-    expect((await h.hedger.state(PAIR)).gap).toBe(-150_000n * USDC);
+    // The rest, in USDC at the mid, of the EURC still to hold (the fills were below the mid).
+    const gap = (await h.hedger.state(PAIR)).gap;
+    expect(gap < -150_000n * USDC && gap > -150_100n * USDC, String(gap)).toBe(true);
   });
 
   it("runs one rebalance per pair at a time", async () => {
@@ -168,6 +176,36 @@ describe("hedger", () => {
     const [a, b] = await Promise.all([h.hedger.rebalance(PAIR), h.hedger.rebalance(PAIR)]);
     expect([a.skipped, b.skipped]).toContain("busy");
     expect((await h.hedger.state(PAIR)).position).toBe(-100_000n * USDC);
+  });
+
+  it("sizes the hedge on the EURC leg, the one that carries the FX risk", async () => {
+    // Decision 2026-12-04. A 100K sell_base lock at 1% under the mid owes 99% of 100K × mid in
+    // EURC: the hedge holds that much EURC, 99K USDC at the mid, not 100K.
+    const h = hedgerSetup();
+    const l = lock("sell_base", 100_000n, T0, {
+      eurcAmount: (100_000n * USDC * MID0 * 99n) / (100n * 10n ** 18n),
+    });
+    h.locks.upsert(l);
+    expect(eurcExposure([l], PAIR)).toBe(l.eurcAmount);
+    const r = await h.hedger.rebalance(PAIR);
+    expect(r.target).toBe(-99_000n * USDC);
+    // Closing at settlement buys back exactly what was sold, whatever the mid by then.
+    h.locks.close(l.key, "settled", T0);
+    await h.hedger.rebalance(PAIR);
+    expect((await h.hedger.state(PAIR)).position).toBe(0n);
+  });
+
+  it("trades USDC for EURC at the mid to open, at the position's entry to close", () => {
+    const WAD = 10n ** 18n;
+    const m = (9n * WAD) / 10n; // 0.9 EURC per USDC
+    // Open: hold 900 EURC more → sell 1,000 USDC.
+    expect(usdcGap(900n, 0n, 0n, m)).toBe(-1_000n);
+    // Close a short 1,000 USDC opened at 0.8 (holding 800 EURC): buy back 1,000, not 889.
+    expect(usdcGap(-800n, -1_000n, 800n, m)).toBe(1_000n);
+    expect(usdcGap(-400n, -1_000n, 800n, m)).toBe(500n);
+    // Through zero: close all 1,000, then open the rest at the mid.
+    expect(usdcGap(-1_250n, -1_000n, 800n, m)).toBe(1_500n);
+    expect(usdcGap(0n, -1_000n, 800n, m)).toBe(0n);
   });
 
   it("records a refused order as failed", async () => {

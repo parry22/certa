@@ -119,15 +119,26 @@ describe("POST /quotes", () => {
     expect((await get(q.quoteId, "another-key-02")).statusCode).toBe(404);
   });
 
-  it("charges the venue's funding on the hedge only when the hedge pays it", async () => {
+  it("charges the venue's funding net of the forward points, either way (decision 2026-12-04)", async () => {
     // The mock venue's funding is -1.5%/year: shorts pay longs. A sell_base lock is hedged
-    // short USDC, so it pays; a buy_base hedge is long and receives, which is not passed on.
+    // short USDC, so it pays 150 bps a year; a buy_base hedge is long and earns it. The forward
+    // points are worth about 158.5 bps a year (SOFR 4.03% − €STR 2.445%), so over 30 days each
+    // side is left with the difference, about 0.7 bps: a credit to sell_base, a cost to buy_base.
     const { post } = setup();
     const sell = (await post(body)).json();
-    // 150 bps × (30 days + the 30-second quote window) / 365 days, rounded up
-    expect(sell.components.fundingBps).toBe("12.32891");
     const buy = (await post({ ...body, side: "buy_base" })).json();
-    expect(buy.components.fundingBps).toBe("0");
+    for (const q of [sell, buy]) expect(q.components.venueFundingBpsPerYear).toBe("-150");
+    expect(Number(sell.components.fundingBps)).toBeCloseTo(-0.67, 1);
+    expect(Number(buy.components.fundingBps)).toBeCloseTo(0.7, 1);
+    // Both price off what the hedge locks: spot / (1 ± funding × t), less the two fills.
+    for (const [q, sign] of [
+      [sell, -1],
+      [buy, 1],
+    ] as const) {
+      const c = q.components;
+      const keep = (2 * Number(c.venueFeeBps) + Number(c.slippageBps) + Number(c.bufferBps)) / 1e4;
+      expect(Number(q.rate)).toBeCloseTo(Number(c.hedgeForward) * (1 + sign * keep), 9);
+    }
   });
 
   it("prices weekend and intraday locks and an exact maturity date", async () => {

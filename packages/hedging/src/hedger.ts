@@ -1,6 +1,8 @@
 /**
- * The hedger: keep each pair's venue position at −(net exposure), trading only when the gap
- * is above the threshold. Orders are immediate-or-cancel limits at mid ± the slippage cap,
+ * The hedger: keep each pair's venue position holding the EURC the pool owes net (the leg
+ * that carries the FX risk; decision 2026-12-04), trading only when the gap, in USDC, is above
+ * the threshold. `target` is the USDC position that does it: about −(net exposure), less the
+ * locks' spread to the mid. Orders are immediate-or-cancel limits at mid ± the slippage cap,
  * split into child orders and routed across venues, reducing open venue positions first. A partial fill leaves a gap that the
  * next run (the next lock event or the 10-second sweep) picks up.
  */
@@ -8,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { Clock, FxVenue, VenueSide } from "@certa/adapters";
 import { divRound, money } from "@certa/money";
 import type { Pair } from "@certa/types";
-import { abs, netExposure, targetHedge, type LockSource } from "./exposure.js";
+import { abs, eurcExposure, netExposure, targetHedge, type LockSource } from "./exposure.js";
 import { routeReducingFirst, type VenueQuote } from "./router.js";
 import type { HedgeStore, OrderRecord } from "./stores.js";
 
@@ -49,32 +51,80 @@ export interface HedgerDeps {
   options: HedgerOptions;
 }
 
+const WAD = 10n ** 18n;
+
+/**
+ * The USDC to trade (positive: buy) to change the EURC the hedge holds by `eurcGap` (positive:
+ * hold more EURC long). Closing part of a position moves its EURC at the position's own entry
+ * (`|held| / |position|` per USDC); opening moves it at the mid.
+ */
+export function usdcGap(eurcGap: bigint, position: bigint, held: bigint, mid: bigint): bigint {
+  if (eurcGap === 0n) return 0n;
+  const want = abs(eurcGap);
+  // Selling USDC adds EURC: it closes a long-USDC position, buying closes a short one.
+  const sell = eurcGap > 0n;
+  const closing = position !== 0n && sell === position > 0n;
+  let usdc: bigint;
+  if (closing && held !== 0n) {
+    const closable = abs(held);
+    usdc =
+      want <= closable
+        ? (abs(position) * want) / closable
+        : abs(position) + ((want - closable) * WAD) / mid;
+  } else {
+    usdc = (want * WAD) / mid;
+  }
+  return sell ? -usdc : usdc;
+}
+
 export class Hedger {
   readonly #busy = new Set<Pair>();
   constructor(private readonly d: HedgerDeps) {}
 
   /** Exposure, target and the position across venues, without trading. */
   async state(pair: Pair): Promise<HedgeState> {
-    const net = netExposure(await this.d.locks.active(pair), pair);
-    const target = targetHedge(net);
+    const active = await this.d.locks.active(pair);
+    const net = netExposure(active, pair);
+    const eurcNet = eurcExposure(active, pair);
     const venues: VenuePositionView[] = [];
+    // The EURC the open positions hold (long positive): −size × entry at each venue.
+    let eurcHeld = 0n;
+    let unpriced = 0n;
     for (const v of this.d.venues) {
       try {
-        venues.push({
-          venue: v.name,
-          sizeMinor: (await v.getPosition(pair)).sizeMinor,
-          reachable: true,
-        });
+        const p = await v.getPosition(pair);
+        venues.push({ venue: v.name, sizeMinor: p.sizeMinor, reachable: true });
+        if (p.entryRate) eurcHeld -= (p.sizeMinor * p.entryRate.scaled) / WAD;
+        else unpriced += p.sizeMinor;
       } catch {
-        venues.push({
-          venue: v.name,
-          sizeMinor: await this.d.store.recordedPosition(v.name, pair),
-          reachable: false,
-        });
+        const sizeMinor = await this.d.store.recordedPosition(v.name, pair);
+        venues.push({ venue: v.name, sizeMinor, reachable: false });
+        unpriced += sizeMinor;
       }
     }
     const position = venues.reduce((a, v) => a + v.sizeMinor, 0n);
-    return { pair, net, target, position, gap: target - position, venues };
+    const mid = await this.#mid(pair);
+    if (mid === null) {
+      // No venue prices the pair: size on the USDC legs (nothing trades without a quote anyway).
+      const target = targetHedge(net);
+      return { pair, net, target, position, gap: target - position, venues };
+    }
+    // A position without an entry rate (a venue that did not answer) counts at the mid.
+    eurcHeld -= (unpriced * mid) / WAD;
+    const gap = usdcGap(eurcNet - eurcHeld, position, eurcHeld, mid);
+    return { pair, net, target: position + gap, position, gap, venues };
+  }
+
+  /** The first venue's mid, or null when none answers. */
+  async #mid(pair: Pair): Promise<bigint | null> {
+    for (const v of this.d.venues) {
+      try {
+        return (await v.getMid(pair)).scaled;
+      } catch {
+        // try the next venue
+      }
+    }
+    return null;
   }
 
   /** Close the gap on `pair` if it is above the threshold. One run per pair at a time. */
@@ -167,6 +217,8 @@ export class Hedger {
       target: state.target.toString(),
       position: state.position.toString(),
       gap: state.gap.toString(),
+      // The venue's mid when the order went out: per-lock attribution marks locks at it.
+      mid: mid.toString(),
     };
     const at = this.d.clock.now();
     let record: OrderRecord;

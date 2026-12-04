@@ -1,6 +1,6 @@
 import { Queue } from "bullmq";
 import { loadConfig } from "@certa/config";
-import { createAdapters } from "@certa/adapters";
+import { RedisMarketState, createAdapters, simOptionsFromEnv, systemClock } from "@certa/adapters";
 import { createDb, pingDb, requireAppRole } from "@certa/db";
 import { PrismaReconciliationStore } from "@certa/hedging";
 import {
@@ -29,10 +29,13 @@ const limits = createRedis(config.redisUrl);
 // of the case id the keeper polls.
 const mockKybDelay =
   process.env.CERTA_MOCK_KYB_DELAY_SECONDS || (config.env === "sandbox" ? "5" : undefined);
-const adapters = createAdapters(
-  config,
-  mockKybDelay ? { mockKybApproveAfterMs: Number(mockKybDelay) * 1000 } : {},
-);
+// The simulated hedging market (sim adapters, sandbox only) is shared through Redis with the
+// keeper and the hedger, so quotes, on-chain pushes and hedge fills see one market.
+const sim = config.adapters.priceFeed === "sim" ? simOptionsFromEnv(process.env) : null;
+const adapters = createAdapters(config, {
+  ...(mockKybDelay ? { mockKybApproveAfterMs: Number(mockKybDelay) * 1000 } : {}),
+  ...(sim ? { sim: { ...sim, state: new RedisMarketState(limits, systemClock) } } : {}),
+});
 const quoting = quotingFromEnv(config, adapters, db, limits);
 // Google sign-in for the apps: the OAuth client ids whose ID tokens are accepted.
 const googleIds = googleClientIds(process.env.GOOGLE_CLIENT_IDS);
@@ -53,7 +56,21 @@ const app = buildApi({
     return job.id ?? "";
   },
   ...(process.env.ADMIN_API_TOKEN ? { adminToken: process.env.ADMIN_API_TOKEN } : {}),
+  market: adapters.market,
   v1: {
+    sandboxMarket: {
+      market: adapters.market,
+      venue: {
+        name: adapters.fxVenue.name,
+        feeBps: Number(sim?.venue.feeBps ?? 0n),
+        fundingBps: sim?.venue.fundingBps ?? 0,
+      },
+      // Operators only: the market is shared by every sandbox user.
+      tokens: {
+        admin: process.env.ADMIN_API_TOKEN || undefined,
+        ops: process.env.SANDBOX_OPS_TOKEN || undefined,
+      },
+    },
     db,
     limiter: new RedisRequestLimiter(limits),
     docsBase: process.env.CERTA_DOCS_URL || "https://docs.certa.example",
