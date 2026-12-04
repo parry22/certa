@@ -196,3 +196,61 @@ describe("fixed point", () => {
     expect(() => parseWad("1e5")).toThrow();
   });
 });
+
+describe("window locks (2026-12-04): the worst forward across the window", () => {
+  const mkt = {
+    spot: parseWad("0.918"),
+    volatility: parseWad("0.08"),
+    depthMinor: 10_000_000_000_000n,
+    netExposureMinor: 0n,
+  };
+  const DAY = 86_400n;
+  const req = (side: Side, windowStartSeconds?: bigint) => ({
+    side,
+    notionalMinor: 10_000_000_000n,
+    tenorSeconds: 90n * DAY,
+    ...(windowStartSeconds === undefined ? {} : { windowStartSeconds }),
+  });
+
+  it("USD rates above EUR rates: F falls with t, so a seller of USDC gets F(maturity)", () => {
+    const plain = priceLock(req("sell_base"), mkt, DEFAULT_PARAMS);
+    const window = priceLock(req("sell_base", 30n * DAY), mkt, DEFAULT_PARAMS);
+    expect(window.window!.forwardAtStart > window.window!.forwardAtMaturity).toBe(true);
+    expect(window.forward).toBe(window.window!.forwardAtMaturity);
+    // Same forward as the plain lock to maturity, so the same rate.
+    expect(window.rate).toBe(plain.rate);
+  });
+
+  it("a buyer of USDC pays F(windowStart), the higher end: never better than the plain lock", () => {
+    const plain = priceLock(req("buy_base"), mkt, DEFAULT_PARAMS);
+    const window = priceLock(req("buy_base", 30n * DAY), mkt, DEFAULT_PARAMS);
+    expect(window.forward).toBe(window.window!.forwardAtStart);
+    expect(window.rate > plain.rate).toBe(true);
+    expect(window.deliverMinor > plain.deliverMinor).toBe(true);
+    // A window open from now: F(0) is spot.
+    const fromNow = priceLock(req("buy_base", 0n), mkt, DEFAULT_PARAMS);
+    expect(fromNow.window!.forwardAtStart).toBe(mkt.spot);
+    expect(fromNow.forward).toBe(mkt.spot);
+  });
+
+  it("with EUR rates above USD rates the ends swap", () => {
+    const p = { ...DEFAULT_PARAMS, rateBase: parseWad("0.01"), rateQuote: parseWad("0.04") };
+    const sell = priceLock(req("sell_base", 30n * DAY), mkt, p);
+    expect(sell.forward).toBe(sell.window!.forwardAtStart);
+    const buy = priceLock(req("buy_base", 30n * DAY), mkt, p);
+    expect(buy.forward).toBe(buy.window!.forwardAtMaturity);
+  });
+
+  it("the fee, deposit and buffer are those of the full notional and tenor", () => {
+    const plain = priceLock(req("sell_base"), mkt, DEFAULT_PARAMS);
+    const window = priceLock(req("sell_base", 45n * DAY), mkt, DEFAULT_PARAMS);
+    expect(window.feeMinor).toBe(plain.feeMinor);
+    expect(window.depositMinor).toBe(plain.depositMinor);
+    expect(window.buffer).toBe(plain.buffer);
+  });
+
+  it("refuses a window that opens at or after maturity", () => {
+    expect(() => priceLock(req("sell_base", 90n * DAY), mkt, DEFAULT_PARAMS)).toThrow(PricingError);
+    expect(() => priceLock(req("sell_base", -1n), mkt, DEFAULT_PARAMS)).toThrow(PricingError);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Address } from "viem";
+import { verifyTypedData, type Address } from "viem";
 import { loadConfig } from "@certa/config";
 import { MockVenue, SimClock, createAdapters } from "@certa/adapters";
 import { parseMoney } from "@certa/money";
@@ -14,6 +14,9 @@ import {
   defaultParams,
   hashKey,
   indicativeRates,
+  WINDOW_QUOTE_TYPES,
+  pairIdOf,
+  windowQuoteDomain,
   type EngineDeps,
 } from "./index.js";
 
@@ -176,5 +179,75 @@ describe("reading the market for a quote", () => {
     await expect(createQuote(limited, "k", body)).rejects.toMatchObject({
       code: "LIMIT_EXCEEDED",
     });
+  });
+});
+
+describe("window quotes (2026-12-04)", () => {
+  const WLM = "0x5FbDB2315678afecb367f032d93F642f64180aa3" as Address;
+  const windowDeps = () => {
+    const d = deps();
+    d.signer = createSigner(KEY, config.chain.id, LOCK_MANAGER, WLM);
+    return d;
+  };
+  const t0 = Math.floor(T0.getTime() / 1000);
+
+  it("signs a WindowQuote under WindowLockManager's domain and stores the window", async () => {
+    const d = windowDeps();
+    const windowStart = t0 + 10 * 86400;
+    const q = await createQuote(d, "k", { ...body, windowStart });
+    expect(q.windowStart).toBe(windowStart);
+    expect(d.quotes.quotes.get(q.quoteId)!.windowStart).toEqual(new Date(windowStart * 1000));
+    const message = {
+      customer: q.customer as Address,
+      receiver: q.receiver as Address,
+      pairId: pairIdOf("USDC/EURC"),
+      side: 0,
+      deliverAmount: BigInt(q.deliverAmount),
+      receiveAmount: BigInt(q.receiveAmount),
+      rate: BigInt(q.rateScaled),
+      fee: BigInt(q.fee.amount),
+      partnerMarkup: BigInt(q.partnerMarkup),
+      deposit: BigInt(q.deposit),
+      windowStart: BigInt(windowStart),
+      maturity: BigInt(q.maturity),
+      expiry: BigInt(q.expiry),
+      nonce: BigInt(q.nonce),
+      partnerId: q.partnerId as `0x${string}`,
+    };
+    const ok = await verifyTypedData({
+      address: d.signer.address,
+      domain: windowQuoteDomain(config.chain.id, WLM),
+      types: WINDOW_QUOTE_TYPES,
+      primaryType: "WindowQuote",
+      message,
+      signature: q.eip712.signature as `0x${string}`,
+    });
+    expect(ok).toBe(true);
+    expect(q.components).toMatchObject({ windowStart: String(windowStart) });
+    expect(["window_start", "maturity"]).toContain(q.components.windowWorstEnd);
+  });
+
+  it("prices a buyer of USDC at the worse end: never below the plain lock", async () => {
+    const plain = await createQuote(windowDeps(), "k", { ...body, side: "buy_base" });
+    const window = await createQuote(windowDeps(), "k", {
+      ...body,
+      side: "buy_base",
+      windowStart: t0,
+    });
+    expect(BigInt(window.rateScaled) >= BigInt(plain.rateScaled)).toBe(true);
+    expect(window.fee).toEqual(plain.fee);
+    expect(window.deposit).toBe(plain.deposit);
+  });
+
+  it("refuses a window after maturity, and window quotes where no WindowLockManager is", async () => {
+    await expect(
+      createQuote(windowDeps(), "k", { ...body, windowStart: t0 + 31 * 86400 }),
+    ).rejects.toMatchObject({ code: "INVALID_REQUEST", status: 400 });
+    await expect(createQuote(deps(), "k", { ...body, windowStart: t0 })).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+      status: 503,
+    });
+    // A regular quote has no window.
+    expect((await createQuote(windowDeps(), "k", body)).windowStart).toBeNull();
   });
 });

@@ -83,6 +83,8 @@ export interface StoredQuote {
   expiry: Date;
   nonce: bigint;
   partnerId: string;
+  /** Window locks (2026-12-04): when drawdowns may start. Null or absent: a regular lock. */
+  windowStart?: Date | null;
   components: Record<string, string | boolean | number>;
   paramsVersion: number;
   digest: string;
