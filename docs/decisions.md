@@ -1097,3 +1097,38 @@ Proposed: run the sandbox with plain `docker compose` behind TryPost's Caddy rat
 install Coolify. Adding a site block and `caddy reload` does not interrupt TryPost; Coolify
 would need 80/443 (its own proxy) and 8000, and about 2 GB more disk and 1 GB of memory.
 Waiting for the owner's choice.
+
+### Hosting the apps on Vercel (2026-12-04)
+
+Owner: host what the VPS does not need to run on Vercel. Website, Runway, Partners and Pool are
+Vercel projects (`certa-web`, `certa-runway`, `certa-partners`, `certa-pool`, team
+`parry22s-projects`), root directory `apps/<name>`, built with
+`pnpm turbo run build --filter=@certa/<name>...`, and they call the hosted sandbox API from
+their servers:
+
+| App      | URL                                                 |
+| -------- | --------------------------------------------------- |
+| Website  | `https://certa-web-two.vercel.app`                  |
+| Runway   | `https://certa-runway.vercel.app`                   |
+| Partners | `https://certa-partners.vercel.app`                 |
+| Pool     | `https://certa-pool.vercel.app`                     |
+| Docs     | `https://sandbox-docs.13-140-25-211.sslip.io` (VPS) |
+| API      | `https://sandbox-api.13-140-25-211.sslip.io` (VPS)  |
+
+The Admin console is not hosted: it reads the database and Redis directly and is for operators
+only. Google sign-in stays off on the hosted apps until the client secret is set. The website's
+`CERTA_SITE_API_KEY` is a sandbox key made through the hosted sign-up, stored only as an
+encrypted Vercel variable. Deploys go from a clean `git archive`, and `.vercelignore` keeps
+`.env` files out of any CLI upload.
+
+**Faucet kept low (owner):** 5 USDC and 5 EURC a grant, at most 50 USDC a day
+(`SANDBOX_FAUCET_*_MINOR` on the VPS).
+
+**Hackathons:** see `docs/hackathons.md`.
+
+**Hosted end-to-end check (2026-12-04):** the quickstart ran against the hosted API: a 3 USDC
+lock at 0.9178, time travel to maturity, settled, `lock.settled` received. The first runs failed
+with `TRANSACTION_FAILED` because the stand-in price feeds were stale: Arc's public RPC
+rate-limits per IP, and the indexer's 2-second polling used up the limit, so the keeper's
+price pushes failed every minute. The indexer now polls every 15 s on the VPS
+(`INDEXER_POLL_MS`); both run without rate-limit errors.
