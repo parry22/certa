@@ -11,57 +11,46 @@ Done since the first version: D1–D8 answered (see `docs/decisions.md`, "Owner 
 the review"), Google client created, npm org `certa-fx` and `NPM_TOKEN` set, GitHub environment
 `pypi` created, deployer funded, sandbox contracts deployed and funded.
 
-## 1. Hosting choice (answer in chat)
+## 1. Hosting (done)
 
-The VPS already serves TryPost: its Caddy container owns ports 80 and 443. Claude proposes
-running the sandbox with plain `docker compose` behind that Caddy (one new site block and a
-`caddy reload`, which does not interrupt TryPost), not Coolify. Answer one of:
+Sandbox API and docs on the VPS behind TryPost's Caddy; website, Runway, Partners and Pool on
+Vercel. URLs in `docs/decisions.md`, "Hosting the apps on Vercel".
 
-- "Plain compose behind Caddy" (recommended), or
-- "Install Coolify" (TryPost then moves behind Coolify's proxy: a short TryPost outage).
+## 2. Testnet funds (done)
 
-Also say which hostnames to use: `parry.work` subdomains (then add the A records below at
-Namecheap) or `<name>.13.140.25.211.sslip.io` (nothing to set up).
-
-| Record (A) at Namecheap → `13.140.25.211` | For              |
-| ----------------------------------------- | ---------------- |
-| `sandbox-api.parry.work`                  | Sandbox API      |
-| `sandbox-docs.parry.work`                 | Docs and sign-up |
-| `certa.parry.work`                        | Website (later)  |
-| `analytics.parry.work`                    | Umami (optional) |
-
-## 2. Testnet funds (Circle faucet, has a CAPTCHA)
-
-At https://faucet.circle.com, network **Arc Testnet**, send USDC and EURC to the sandbox
-**faucet wallet** `0x3Ed3613483bb2e45A7E7a4Ccae4A366ab508Ba9c`. It holds 30 USDC and 20 EURC now
-and hands out 15 USDC per grant, so top it up a few times (20 per asset every 2 hours). The
-sandbox pool `0x11A5A112EBFfa7B5A64DeF3D854eB2E71BdbbBfA` already holds 40 USDC; no action.
-
-**Hand back:** "funded".
+No more faucet requests: the sandbox faucet hands out 5 USDC a grant, at most 50 a day.
 
 ## 3. npm and PyPI
 
-1. Reset the npm and PyPI passwords (vault).
-2. **PyPI:** https://pypi.org → Your account → Publishing → Add a new pending publisher: project
-   `certa`, owner `parry22`, repository `certa`, workflow `release.yml`, environment `pypi`.
-3. When #9 is merged, say "publish 0.2.0": Claude pushes the tag `v0.2.0`.
-4. **After the first publish**, on https://www.npmjs.com, for each of `@certa-fx/sdk` and
-   `@certa-fx/widget`: package → Settings → Trusted publishing → GitHub Actions: user
-   `parry22`, repository `certa`, workflow filename `release.yml`, environment empty. Then
-   delete the `NPM_TOKEN` secret at https://github.com/parry22/certa/settings/secrets/actions
-   (npm revokes bypass-2FA tokens from January 2027 anyway).
+No password reset is needed now. npm publishes with the `NPM_TOKEN` secret already in GitHub
+(valid to 2027-03-04). PyPI is switched off in `release.yml` until its trusted publisher exists
+(repository variable `PUBLISH_PYPI`), so the `v0.2.0` release ships the npm packages only.
+Later, when convenient: sign in to PyPI (that needs the password), add the pending publisher
+(project `certa`, owner `parry22`, repository `certa`, workflow `release.yml`, environment
+`pypi`), set `PUBLISH_PYPI` to `true`, and set npm trusted publishers so `NPM_TOKEN` can go
+before npm revokes such tokens in January 2027.
 
-**Hand back:** "PyPI publisher added", later "trusted publishers set, NPM_TOKEN deleted".
+## 4. Google sign-in (browser task)
 
-## 4. Google sign-in
+1. https://console.cloud.google.com/ → project `certa-516619` → APIs & Services →
+   Credentials → OAuth 2.0 Client IDs → **Certa web**.
+2. Click **Reset secret** (the old one was seen on screen once). Copy the new secret.
+3. Authorised redirect URIs: keep the two localhost ones and add
+   `https://certa-runway.vercel.app/auth/google/callback` and
+   `https://certa-partners.vercel.app/auth/google/callback`. Save.
+4. Authorised JavaScript origins (if the page shows them): add
+   `https://certa-runway.vercel.app` and `https://certa-partners.vercel.app`.
+5. OAuth consent screen → Audience / Test users: confirm your Google address is a test user
+   (the app stays in Testing).
+6. Put the secret in two places, never in a chat:
+   - https://vercel.com/parry22s-projects/certa-runway/settings/environment-variables and
+     https://vercel.com/parry22s-projects/certa-partners/settings/environment-variables:
+     add `GOOGLE_CLIENT_SECRET` (Sensitive, Production and Preview) = the secret, and
+     `GOOGLE_CLIENT_ID` = `640992079691-paqt84rja4cve3v63oqce3ldelnin300.apps.googleusercontent.com`.
+   - Your local `.env`: `GOOGLE_CLIENT_SECRET=` the secret.
 
-1. Put the client secret in your local `.env` as `GOOGLE_CLIENT_SECRET=` (the line is there,
-   empty). It was shown on screen once to a helper; rotating it in Google Cloud Console
-   (Credentials → "Certa web" → Reset secret) is cheap and recommended.
-2. Once hosted URLs exist, add `https://<runway host>/auth/google/callback` and
-   `https://<partners host>/auth/google/callback` as redirect URIs on "Certa web".
-
-**Hand back:** "secret in .env".
+**Hand back:** "Google secret set in Vercel and .env". Claude then redeploys both apps and
+checks the Google button.
 
 ## 5. After the sandbox is hosted
 

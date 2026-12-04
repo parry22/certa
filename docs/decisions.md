@@ -1125,3 +1125,10 @@ encrypted Vercel variable. Deploys go from a clean `git archive`, and `.vercelig
 (`SANDBOX_FAUCET_*_MINOR` on the VPS).
 
 **Hackathons:** see `docs/hackathons.md`.
+
+**Hosted end-to-end check (2026-12-04):** the quickstart ran against the hosted API: a 3 USDC
+lock at 0.9178, time travel to maturity, settled, `lock.settled` received. The first runs failed
+with `TRANSACTION_FAILED` because the stand-in price feeds were stale: Arc's public RPC
+rate-limits per IP, and the indexer's 2-second polling used up the limit, so the keeper's
+price pushes failed every minute. The indexer now polls every 15 s on the VPS
+(`INDEXER_POLL_MS`); both run without rate-limit errors.
