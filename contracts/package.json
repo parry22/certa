@@ -14,6 +14,9 @@
     "e2e:hedge": "sh ./scripts/e2e.sh hedge",
     "coverage": "arc-forge coverage --no-match-coverage '(test|script)/' --report summary && arc-forge build --force >/dev/null",
     "deploy:sandbox:local": "arc-forge script script/DeploySandbox.s.sol --rpc-url local --broadcast --with-gas-price 40gwei --priority-gas-price 1gwei",
-    "deploy:sandbox:testnet": "sh ./scripts/deploy-testnet.sh script/DeploySandbox.s.sol"
+    "deploy:sandbox:testnet": "sh ./scripts/deploy-testnet.sh script/DeploySandbox.s.sol",
+    "deploy:window:local": "arc-forge script script/DeployWindowLocks.s.sol --rpc-url local --broadcast --with-gas-price 40gwei --priority-gas-price 1gwei",
+    "deploy:window:sandbox:local": "arc-forge script script/DeploySandboxWindowLocks.s.sol --rpc-url local --broadcast --with-gas-price 40gwei --priority-gas-price 1gwei",
+    "deploy:window:sandbox:testnet": "sh ./scripts/deploy-testnet.sh script/DeploySandboxWindowLocks.s.sol"
   }
 }
