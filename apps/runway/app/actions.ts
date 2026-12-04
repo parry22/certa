@@ -27,8 +27,10 @@ import { appError, attempt, fail, toUserError } from "../lib/errors";
 import { isAmount, movedCost } from "../lib/exit";
 import { faucetBody } from "../lib/faucet";
 import { checkReference } from "../lib/reference";
+import { checkDrawdown, isWindowChoice, windowStartFor } from "../lib/window";
 import type {
   ActionResult,
+  DrawdownView,
   ExitPrice,
   ExitResult,
   FaucetView,
@@ -231,6 +233,7 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
       );
     }
     let tenor: { tenorSeconds: number } | { maturity: string };
+    let maturityMs: number;
     if (typeof input.tenorSeconds === "number") {
       const s = input.tenorSeconds;
       if (!Number.isInteger(s) || s < limits.minTenorSeconds || s > limits.maxTenorSeconds) {
@@ -241,6 +244,7 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
         );
       }
       tenor = { tenorSeconds: s };
+      maturityMs = Date.now() + s * 1000;
     } else {
       const at = Date.parse(String(input.maturity ?? ""));
       if (!Number.isFinite(at))
@@ -254,7 +258,14 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
         );
       }
       tenor = { maturity: new Date(at).toISOString() };
+      maturityMs = at;
     }
+    const choice = input.window ?? "none";
+    if (!isWindowChoice(choice)) {
+      fail("INVALID_REQUEST", "Pick when you can use the rate", "Choose a window.");
+    }
+    const w = windowStartFor(choice, Date.now(), maturityMs);
+    if (w.error) fail("INVALID_WINDOW", "Check the window", w.error);
 
     const certa = await signedIn();
     const company = await findCompany(certa, { remember: true });
@@ -290,6 +301,7 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
       customerId: company.id,
       wallet: company.managedWallet,
       ...tenor,
+      ...(w.windowStart ? { windowStart: w.windowStart } : {}),
     });
     return {
       id: q.id,
@@ -302,6 +314,7 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
       partnerMarkup: q.partnerMarkup,
       deposit: q.deposit,
       maturity: q.maturity,
+      windowStart: q.windowStart ?? null,
       expiresAt: q.expiresAt,
       wallet: q.wallet,
       serverNow: new Date().toISOString(),
@@ -370,7 +383,8 @@ export async function priceEarlyExit(lockId: string): Promise<ActionResult<ExitP
     const certa = await signedIn();
     const lock = await certa.locks.get(id);
     const c = await certa.locks.cancel(id, { previewOnly: true });
-    return exitView(c, BigInt(lock.deposit));
+    // A window lock cancels what is left: the deposit still held for it.
+    return exitView(c, BigInt(lock.window?.remaining.deposit ?? lock.deposit));
   });
 }
 
@@ -392,7 +406,8 @@ export async function confirmEarlyExit(input: {
       fail("INVALID_REQUEST", "Invalid request", "The confirmed exit price is not valid.");
     }
     const certa = await signedIn();
-    const deposit = BigInt((await certa.locks.get(id)).deposit);
+    const lock = await certa.locks.get(id);
+    const deposit = BigInt(lock.window?.remaining.deposit ?? lock.deposit);
     try {
       const c = await certa.locks.cancel(id, { execution: "managed", maxCost }, { idempotencyKey });
       return { kind: "done" as const, price: exitView(c, deposit) };
@@ -418,16 +433,70 @@ export async function confirmEarlyExit(input: {
     : { ok: false, error: r.data.error, moved: r.data.moved };
 }
 
-export async function advanceToMaturity(input: {
+const ADVANCE_TARGETS = ["maturity", "window_start", "mid_window"] as const;
+export type AdvanceTarget = (typeof ADVANCE_TARGETS)[number];
+
+/**
+ * Sandbox time travel: the lock's maturity to now, or (window locks) its window open now or
+ * now halfway through it. The window keeps its length.
+ */
+export async function advanceLock(input: {
   lockId: string;
   idempotencyKey: string;
+  to?: AdvanceTarget;
 }): Promise<ActionResult<{ maturity: string; submitted: string[] }>> {
   return attempt(async () => {
     const id = checkId(input?.lockId, "lock");
     const idempotencyKey = checkKey(input?.idempotencyKey);
+    const to = input?.to ?? "maturity";
+    if (!ADVANCE_TARGETS.includes(to)) {
+      fail("INVALID_REQUEST", "Invalid request", "That time travel target is not valid.");
+    }
     const certa = await signedIn();
-    const l = await certa.sandbox.advance(id, "maturity", { idempotencyKey });
+    const l = await certa.sandbox.advance(id, to, { idempotencyKey });
     return { maturity: l.maturity, submitted: l.submitted };
+  });
+}
+
+export async function advanceToMaturity(input: {
+  lockId: string;
+  idempotencyKey: string;
+}): Promise<ActionResult<{ maturity: string; submitted: string[] }>> {
+  return advanceLock({ ...input, to: "maturity" });
+}
+
+/**
+ * Use part of a window lock's rate now: Certa sends the drawdown from the sandbox wallet. The
+ * amount is checked against what is left before anything is sent; the key makes a retry safe.
+ */
+export async function drawDown(input: {
+  lockId: string;
+  idempotencyKey: string;
+  amount: string;
+}): Promise<ActionResult<DrawdownView>> {
+  return attempt(async () => {
+    const id = checkId(input?.lockId, "lock");
+    const idempotencyKey = checkKey(input?.idempotencyKey);
+    const certa = await signedIn();
+    const lock = await certa.locks.get(id);
+    if (!lock.window) {
+      fail("WRONG_STATE", "Not a window lock", "This lock settles at maturity only.");
+    }
+    const amount = checkDrawdown(String(input?.amount ?? ""), lock.window.remaining.usdcNotional);
+    if (!amount.ok) fail("INVALID_AMOUNT", "Check the amount", amount.message);
+    const d = await certa.locks.drawdown(
+      id,
+      { usdcAmount: amount.minor.toString(), execution: "managed" },
+      { idempotencyKey },
+    );
+    return {
+      usdcAmount: d.usdcAmount,
+      deliverAmount: d.deliverAmount,
+      receiveAmount: d.receiveAmount,
+      depositReleased: d.depositReleased,
+      remaining: d.remaining,
+      submitted: d.submitted,
+    };
   });
 }
 

@@ -12,6 +12,8 @@ import { useIsClient } from "../../../components/use-is-client";
 import { upfrontMinor, usdc } from "../../../lib/format";
 import { checkReference } from "../../../lib/reference";
 import { describeTenor, type TenorPreset } from "../../../lib/tenor";
+import { WINDOW_CHOICES, type WindowChoice } from "../../../lib/window";
+import { LocalTime } from "../../../components/local-time";
 import type { AppLimits, QuoteView, Side, UserError } from "../../../lib/types";
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
@@ -61,6 +63,7 @@ export function NewLockForm({
   const [date, setDate] = useState("");
   const [hour, setHour] = useState(9);
   const [label, setLabel] = useState("");
+  const [windowChoice, setWindowChoice] = useState<WindowChoice>("none");
   const labelCheck = checkReference(label);
 
   const [quote, setQuote] = useState<QuoteView | null>(null);
@@ -98,7 +101,7 @@ export function NewLockForm({
       tenor = { maturity: at.toISOString() };
     }
     startQuote(async () => {
-      const r = await requestQuote({ side, amount, ...tenor });
+      const r = await requestQuote({ side, amount, ...tenor, window: windowChoice });
       if (r.ok) {
         setSkew(skewOf(r.data.serverNow));
         setQuote(r.data);
@@ -293,6 +296,35 @@ export function NewLockForm({
           )}
         </fieldset>
 
+        <fieldset className="flex flex-col gap-2">
+          <legend className="eyebrow mb-2">When you can use the rate</legend>
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Window">
+            {WINDOW_CHOICES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                aria-checked={windowChoice === c.id}
+                className={choiceClass(windowChoice === c.id)}
+                onClick={() => {
+                  setWindowChoice(c.id);
+                  changed();
+                }}
+              >
+                <span className="block">{c.label}</span>
+                <span className="mt-0.5 block text-[12px] text-ink-dim">{c.detail}</span>
+              </button>
+            ))}
+          </div>
+          {windowChoice !== "none" ? (
+            <p className="text-[12px] text-ink-dim">
+              A window lock: draw down any part at the locked rate inside the window, as often as
+              you like; the rest settles at maturity. Priced at the worse end of the window for you,
+              so the rate can differ slightly from a lock at maturity only.
+            </p>
+          ) : null}
+        </fieldset>
+
         {error ? <ErrorNote error={error} /> : null}
 
         <div>
@@ -310,6 +342,16 @@ export function NewLockForm({
               eyebrow={`Firm quote · ${left > 0 ? "valid" : "expired"}`}
               counterparty={quote.counterparty}
               note="The deposit and fee are paid in USDC from your sandbox wallet when the lock is created. The deposit comes back at settlement."
+              extra={
+                quote.windowStart
+                  ? [
+                      {
+                        label: "Use the rate from",
+                        value: <LocalTime iso={quote.windowStart} />,
+                      },
+                    ]
+                  : []
+              }
             />
             <div className="fyn-card rounded-card p-5">
               <Countdown seconds={left} total={limits.quoteTtlSeconds} />

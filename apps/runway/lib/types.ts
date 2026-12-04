@@ -40,6 +40,8 @@ export interface QuoteView {
   partnerMarkup: string;
   deposit: string;
   maturity: string;
+  /** Window locks: when drawdowns may start; null for a regular lock. */
+  windowStart: string | null;
   expiresAt: string;
   wallet: string;
   /** The server's clock when the quote came back, to correct the countdown for skew. */
@@ -55,6 +57,23 @@ export interface QuoteInput {
   tenorSeconds?: number;
   /** ISO timestamp. */
   maturity?: string;
+  /** Window locks: when the rate can start being used in parts. Default "none". */
+  window?: import("./window").WindowChoice;
+}
+
+/** A drawdown Certa sent for the sandbox wallet: what moves, and what will be left. */
+export interface DrawdownView {
+  usdcAmount: string;
+  deliverAmount: string;
+  receiveAmount: string;
+  depositReleased: string;
+  remaining: {
+    usdcNotional: string;
+    deliverAmount: string;
+    receiveAmount: string;
+    deposit: string;
+  };
+  submitted: string[];
 }
 
 /** An early-exit price: what cancelling costs and where the money comes from. */
