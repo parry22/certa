@@ -344,6 +344,43 @@ describe.skipIf(!url)("/v1 window locks", { timeout: 60_000 }, () => {
     });
   });
 
+  it("sizes a drawdown from the chain when the mirror trails one the indexer has not seen", async () => {
+    const q = await windowQuote({ windowStart: h.clock.now().toISOString() });
+    const created = await h.post("/v1/locks", { quoteId: q.id }, p.auth);
+    expect(created.statusCode, created.body).toBe(201);
+    const l = conforms("createLock", created);
+    await activateLock(h, l.id);
+    // On the chain, 600 of the 1,000 USDC were drawn a moment ago; the mirror still has 1,000.
+    const rate = parseWad(q.rate);
+    const left = {
+      usdcNotional: 400_000_000n,
+      deliverAmount: 400_000_000n,
+      receiveAmount: BigInt(q.receiveAmount) - (600_000_000n * rate) / 10n ** 18n,
+      deposit: BigInt(q.deposit) - (BigInt(q.deposit) * 3n) / 5n,
+      rate,
+    };
+    h.chain.windowRemainder = async () => left;
+    try {
+      const res = conforms(
+        "createDrawdown",
+        await h.post(`/v1/locks/${l.id}/drawdowns`, { usdcAmount: "100000000" }, p.auth),
+      );
+      expect(res.depositReleased).toBe(((left.deposit * 100_000_000n) / 400_000_000n).toString());
+      expect(res.remaining.usdcNotional).toBe("300000000");
+      const tooMuch = await h.post(
+        `/v1/locks/${l.id}/drawdowns`,
+        { usdcAmount: "400000001" },
+        p.auth,
+      );
+      expect(tooMuch.statusCode).toBe(422);
+      h.chain.windowRemainder = async () => ({ ...left, usdcNotional: 0n });
+      const none = await h.post(`/v1/locks/${l.id}/drawdowns`, { usdcAmount: "1" }, p.auth);
+      expect(none.statusCode).toBe(409);
+    } finally {
+      delete h.chain.windowRemainder;
+    }
+  });
+
   it("refuses drawdowns and window travel on a regular lock, and windows after maturity", async () => {
     const r = await h.post(
       "/v1/quotes",

@@ -29,7 +29,7 @@ import {
 } from "@certa/quoting";
 import { systemClock } from "@certa/adapters";
 import type { QuotingDeps } from "./quotes.js";
-import type { LockChain } from "./locks.js";
+import { WINDOW_LOCK_ABI, type LockChain } from "./locks.js";
 import {
   faucetAmountsFromEnv,
   faucetFloorsFromEnv,
@@ -146,6 +146,25 @@ export function lockChainFromConfig(config: CertaConfig): LockChain | null {
     async time() {
       return (await client.getBlock({ blockTag: "latest" })).timestamp;
     },
+    ...(windowLockManager
+      ? {
+          async windowRemainder(onchainId: bigint) {
+            const l = await client.readContract({
+              address: windowLockManager,
+              abi: WINDOW_LOCK_ABI,
+              functionName: "getLock",
+              args: [onchainId],
+            });
+            return {
+              usdcNotional: l.usdcNotional,
+              deliverAmount: l.deliverAmount,
+              receiveAmount: l.receiveAmount,
+              deposit: l.deposit,
+              rate: l.rate,
+            };
+          },
+        }
+      : {}),
     // Each manager has its own nonces: a quote is used once either has taken it.
     quoteNonceUsed: async (nonce) =>
       (await nonceUsed(lockManager, nonce)) ||

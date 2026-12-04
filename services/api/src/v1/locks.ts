@@ -46,7 +46,18 @@ export const WINDOW_LOCK_ABI = parseAbi([
   "struct WindowQuote { address customer; address receiver; bytes32 pairId; uint8 side; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 fee; uint256 partnerMarkup; uint256 deposit; uint64 windowStart; uint64 maturity; uint64 expiry; uint256 nonce; bytes32 partnerId; }",
   "function createLock(WindowQuote q, bytes signature) returns (uint256)",
   "function drawdown(uint256 lockId, uint256 usdcAmount)",
+  "struct Lock { address customer; address receiver; bytes32 pairId; uint8 side; uint8 status; uint64 createdAt; uint64 maturity; address deliverToken; address receiveToken; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 usdcNotional; uint256 deposit; uint256 reserve; bytes32 partnerId; }",
+  "function getLock(uint256 lockId) view returns (Lock)",
 ]);
+
+/** What is still to settle on a window lock, as WindowLockManager.getLock has it now. */
+export interface WindowRemainder {
+  usdcNotional: bigint;
+  deliverAmount: bigint;
+  receiveAmount: bigint;
+  deposit: bigint;
+  rate: bigint;
+}
 
 export interface TxCall {
   to: Address;
@@ -70,6 +81,11 @@ export interface LockChain {
   windowSettlement?: Address;
   /** The chain's clock (latest block, unix seconds), for the window checks. */
   time?(): Promise<bigint>;
+  /**
+   * The remainder of a window lock read from the chain: the mirror can trail a drawdown
+   * confirmed moments ago (the indexer has not seen it yet), so drawdowns size from this.
+   */
+  windowRemainder?(onchainId: bigint): Promise<WindowRemainder>;
 }
 
 export interface LockDeps {

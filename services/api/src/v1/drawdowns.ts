@@ -125,14 +125,20 @@ export function registerDrawdowns(r: V1Router, d: LockDeps): void {
           "This lock has matured: settle what is left (POST /v1/locks/{id}/settle) instead.",
         );
       }
+      // Sized from the chain where it can be read: the mirror trails a drawdown the indexer
+      // has not seen yet, and the contract computes from its own state.
+      const onchain = chain.windowRemainder ? await chain.windowRemainder(big(m.onchainId)) : null;
       const remainder: Remainder = {
         side: q.side as Remainder["side"],
-        rate: big(m.rate),
-        usdcNotional: big(m.usdcNotional),
-        deliverAmount: big(m.deliverAmount),
-        receiveAmount: big(m.receiveAmount),
-        deposit: big(m.deposit),
+        rate: onchain?.rate ?? big(m.rate),
+        usdcNotional: onchain?.usdcNotional ?? big(m.usdcNotional),
+        deliverAmount: onchain?.deliverAmount ?? big(m.deliverAmount),
+        receiveAmount: onchain?.receiveAmount ?? big(m.receiveAmount),
+        deposit: onchain?.deposit ?? big(m.deposit),
       };
+      if (remainder.usdcNotional === 0n) {
+        throw wrongState("Everything on this lock has been drawn down; it is settled.");
+      }
       const usdcAmount = BigInt(c.body.usdcAmount);
       const amounts = drawdownAmounts(remainder, usdcAmount);
       if (!amounts) {
