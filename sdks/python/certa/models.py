@@ -440,3 +440,83 @@ class Scenario(TypedDict):
     bps: int
     expiresAt: "Timestamp"
     createdAt: "Timestamp"
+
+SignedAmount = str
+
+
+class SandboxMarketOverlay(TypedDict):
+    kind: Literal["move", "shock", "stale"]
+    eurMoveBps: int
+    rampSeconds: int
+    setAt: "Timestamp"
+    expiresAt: "Timestamp"
+    setBy: str
+
+
+class SandboxMarket(TypedDict):
+    label: str
+    pair: "Pair"
+    rate: "DecimalString"
+    rateScaled: str
+    eurUsd: "DecimalString"
+    liveEurUsd: "DecimalString"
+    source: str
+    sourceStatus: Literal["live", "fixed", "degraded"]
+    fetchedAt: Union["Timestamp", None]
+    shiftBps: int
+    stale: bool
+    updatedAt: "Timestamp"
+    overlay: Union["SandboxMarketOverlay", None]
+    venue: Dict[str, Any]
+    history: List[Dict[str, Any]]
+
+
+class SandboxHedge(TypedDict):
+    label: str
+    market: "SandboxMarket"
+    positions: List[Dict[str, Any]]
+    orders: List[Dict[str, Any]]
+
+
+class SandboxPricedMargin(TypedDict):
+    fee: "SignedAmount"
+    spread: "SignedAmount"
+    hedgeCost: "SignedAmount"
+    total: "SignedAmount"
+
+
+class SandboxLockHedge(TypedDict):
+    lockId: "Uuid"
+    onchainId: Optional[str]
+    reference: Optional[str]
+    status: str
+    side: "Side"
+    usdcNotional: "Amount"
+    eurcAmount: "Amount"
+    rate: "DecimalString"
+    quote: Union[Dict[str, Any], None]
+    openedAt: Union["Timestamp", None]
+    closedAt: Union["Timestamp", None]
+    entryRate: Union["DecimalString", None]
+    entryMid: Union["DecimalString", None]
+    exitRate: Union["DecimalString", None]
+    markMid: "DecimalString"
+    basis: Literal["settled", "mark", "pending"]
+    fee: "SignedAmount"
+    lockPnl: "SignedAmount"
+    hedgePnl: "SignedAmount"
+    venueFees: "SignedAmount"
+    funding: "SignedAmount"
+    net: "SignedAmount"
+    pricedMargin: Union["SandboxPricedMargin", None]
+    deviation: Union["SignedAmount", None]
+    deviationBps: Optional[float]
+    tolerance: "Amount"
+    pass: Optional[bool]
+
+
+class SandboxHedgeReport(TypedDict):
+    label: str
+    toleranceBps: int
+    locks: List["SandboxLockHedge"]
+    summary: Dict[str, Any]

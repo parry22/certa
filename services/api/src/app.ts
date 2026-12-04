@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { CertaConfig } from "@certa/config";
-import { adapterKinds, type Adapters } from "@certa/adapters";
+import { adapterKinds, type Adapters, type SimMarket } from "@certa/adapters";
 import type { ReconciliationReviews, ReviewedRun } from "@certa/hedging";
 import { runHealthChecks, type HealthCheck } from "@certa/runtime";
 import { registerV1, type V1Deps } from "./v1/index.js";
@@ -16,6 +16,11 @@ export interface ApiDeps {
   adapters: Adapters;
   checks: Record<string, HealthCheck>;
   logger?: boolean;
+  /**
+   * The simulated hedging market (sim adapters). /health reports its live price source: degraded
+   * when the public EUR/USD source has not answered lately (the last price is kept).
+   */
+  market?: SimMarket | null;
   /** Reconciliation runs for the admin review endpoints. Unset: those endpoints answer 503. */
   reviews?: ReconciliationReviews;
   /** Bearer token for /admin (ADMIN_API_TOKEN). Unset: every /admin call answers 503. */
@@ -126,6 +131,7 @@ export function buildApi({
   requestReconciliation,
   now = () => new Date(),
   trustProxy = false,
+  market = null,
   v1,
 }: ApiDeps): FastifyInstance {
   const app = Fastify({
@@ -248,9 +254,22 @@ export function buildApi({
       Object.entries(kinds).map(([name, kind]) => [`adapter:${name}`, async () => kind !== "stub"]),
     );
     const report = await runHealthChecks("api", config, { ...checks, ...adapterChecks });
+    // Reported, never failed on: the simulated market keeps quoting on its last price.
+    const h = market ? await market.health().catch(() => null) : null;
+    const sim = market
+      ? {
+          market: {
+            kind: "sim",
+            status: h?.status ?? "degraded",
+            source: h?.source ?? "unreadable",
+            fetchedAt: h?.fetchedAt ? new Date(h.fetchedAt).toISOString() : null,
+            lastError: h ? h.lastError : "the shared market state could not be read",
+          },
+        }
+      : {};
     return reply
       .code(report.status === "ok" ? 200 : 503)
-      .send({ ...report, adapters: kinds, chainId: config.chain.id });
+      .send({ ...report, adapters: kinds, chainId: config.chain.id, ...sim });
   });
 
   return app;

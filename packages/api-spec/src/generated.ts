@@ -658,6 +658,94 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/sandbox/market": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The simulated hedging market
+     * @description Sandbox only. edgeX and Hibachi are not on Arc testnet yet, so the sandbox hedges at a
+     *     simulated venue whose price follows the live EUR/USD price (Coinbase's spot price, the
+     *     ECB reference rate when Coinbase is down), polled at most once a minute. An operator can
+     *     move EUR on top of it, shock it, or freeze it as stale (`POST /v1/sandbox/market`):
+     *     quotes, the on-chain stand-in feeds and the hedge fills all follow. Public: no key.
+     *     `422 NOT_AVAILABLE_IN_MODE` when the sandbox runs on the scripted mock prices instead.
+     */
+    get: operations["getSandboxMarket"];
+    put?: never;
+    /**
+     * Move, shock, freeze or reset the simulated market
+     * @description Sandbox operators only: `Authorization: Bearer <ADMIN_API_TOKEN or SANDBOX_OPS_TOKEN>`,
+     *     not an API key. The simulated market is shared by every sandbox user, so a change
+     *     reaches every quote, the on-chain stand-in feeds and the hedger, and it ends by itself
+     *     after `ttlSeconds` (15 minutes unless set, at most an hour).
+     *
+     *     - `move`: EUR goes to `eurMoveBps` from the live price (+1000 is EUR 10% dearer), in a
+     *       straight line over `rampSeconds` (default 30).
+     *     - `shock`: the same at once.
+     *     - `stale`: the price freezes, dated two minutes back, so quotes refuse with
+     *       `503 STALE_PRICE` at once and the keeper stops pushing the on-chain feeds.
+     *     - `clear`: back to the live price.
+     *
+     *     `actor` says who set it (letters, digits, spaces, `.`, `_`, `-`; no email) and is shown
+     *     in `GET /v1/sandbox/market`.
+     */
+    post: operations["setSandboxMarket"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/hedge": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The sandbox's hedge at the simulated venue
+     * @description Sandbox only. The hedger's latest positions at the simulated venue (snapshots, about
+     *     once a minute), its newest orders, and the market they trade at. Public: no key.
+     */
+    get: operations["getSandboxHedge"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/hedge/report": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Each lock's net result against the margin its quote priced in
+     * @description Sandbox only. For one lock (`lock`, its id), or the newest locks the hedge demo made
+     *     (their `reference` starts `hedge-demo:`): the pool's side at settlement, the hedge's
+     *     slice for the lock, venue fees and funding, the net, and the margin the quote priced in
+     *     (fee + spread to the fair forward − priced hedge cost). `pass` when the net is within
+     *     0.05% of the notional of that margin. Amounts are USDC minor units, signed. Public: no
+     *     key; lock ids are not guessable, and only demo locks are listed.
+     */
+    get: operations["getSandboxHedgeReport"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/site/interest": {
     parameters: {
       query?: never;
@@ -1263,6 +1351,153 @@ export interface components {
       bps: number;
       expiresAt: components["schemas"]["Timestamp"];
       createdAt: components["schemas"]["Timestamp"];
+    };
+    /** @description Signed integer minor units (6 decimals); positive is earned by Certa. */
+    SignedAmount: string;
+    SandboxMarketOverlay: {
+      /** @enum {string} */
+      kind: "move" | "shock" | "stale";
+      eurMoveBps: number;
+      rampSeconds: number;
+      setAt: components["schemas"]["Timestamp"];
+      expiresAt: components["schemas"]["Timestamp"];
+      setBy: string;
+    };
+    SandboxMarket: {
+      /** @description Shown wherever these results are. */
+      label: string;
+      pair: components["schemas"]["Pair"];
+      /** @description EURC per USDC the simulated market trades at now. */
+      rate: components["schemas"]["DecimalString"];
+      /** @description The same with 18 decimals, as an integer. */
+      rateScaled: string;
+      /** @description EUR/USD now, with any move applied. */
+      eurUsd: components["schemas"]["DecimalString"];
+      /** @description The live EUR/USD price the market follows. */
+      liveEurUsd: components["schemas"]["DecimalString"];
+      /** @description Where the live price came from (coinbase, ecb-frankfurter, fixed or the fallback). */
+      source: string;
+      /**
+       * @description `degraded`: the source has not answered lately, so the last price is kept.
+       * @enum {string}
+       */
+      sourceStatus: "live" | "fixed" | "degraded";
+      fetchedAt: components["schemas"]["Timestamp"] | null;
+      /** @description The EUR move in force now, bps from the live price. */
+      shiftBps: number;
+      stale: boolean;
+      /** @description When the price feeds say this price is from. */
+      updatedAt: components["schemas"]["Timestamp"];
+      overlay: components["schemas"]["SandboxMarketOverlay"] | null;
+      venue: {
+        name: string;
+        /** @description Fee per fill, basis points of its size. */
+        feeBps: number;
+        /** @description Annual funding, basis points (positive means longs pay). */
+        fundingBps: number;
+      };
+      /** @description The newest changes first (at most 10). */
+      history: {
+        at: components["schemas"]["Timestamp"];
+        by: string;
+        /** @enum {string} */
+        action: "set" | "clear";
+        kind: string | null;
+        eurMoveBps: number | null;
+      }[];
+    };
+    SandboxHedge: {
+      label: string;
+      market: components["schemas"]["SandboxMarket"];
+      /** @description The newest snapshot per venue and pair. */
+      positions: {
+        venue: string;
+        pair: components["schemas"]["Pair"];
+        /** @description USDC, signed (negative is short USDC, that is long EUR). */
+        size: components["schemas"]["SignedAmount"];
+        entryRate: components["schemas"]["DecimalString"] | null;
+        margin: components["schemas"]["SignedAmount"];
+        equity: components["schemas"]["SignedAmount"];
+        takenAt: components["schemas"]["Timestamp"];
+      }[];
+      /** @description The hedger's newest orders first. */
+      orders: {
+        id: components["schemas"]["Uuid"];
+        venue: string;
+        /** @enum {string} */
+        side: "buy" | "sell";
+        size: components["schemas"]["Amount"];
+        filled: components["schemas"]["Amount"];
+        avgRate: components["schemas"]["DecimalString"] | null;
+        mid: components["schemas"]["DecimalString"] | null;
+        fee: components["schemas"]["Amount"];
+        status: string;
+        createdAt: components["schemas"]["Timestamp"];
+      }[];
+    };
+    SandboxPricedMargin: {
+      fee: components["schemas"]["SignedAmount"];
+      /** @description The rate's distance from the fair forward, in USDC. */
+      spread: components["schemas"]["SignedAmount"];
+      /** @description The venue fee, slippage and funding the quote allowed for. */
+      hedgeCost: components["schemas"]["SignedAmount"];
+      total: components["schemas"]["SignedAmount"];
+    };
+    SandboxLockHedge: {
+      lockId: components["schemas"]["Uuid"];
+      onchainId: string | null;
+      reference: string | null;
+      status: string;
+      side: components["schemas"]["Side"];
+      usdcNotional: components["schemas"]["Amount"];
+      /** @description The EURC leg (received on sell_base, delivered on buy_base). */
+      eurcAmount: components["schemas"]["Amount"];
+      rate: components["schemas"]["DecimalString"];
+      /** @description How the quote was priced (EURC per USDC; bps of the notional). */
+      quote: {
+        spot: components["schemas"]["DecimalString"];
+        forward: components["schemas"]["DecimalString"];
+        hedgeCostBps: string;
+        bufferBps: string;
+      } | null;
+      openedAt: components["schemas"]["Timestamp"] | null;
+      closedAt: components["schemas"]["Timestamp"] | null;
+      /** @description The hedge's entry fill for this lock. */
+      entryRate: components["schemas"]["DecimalString"] | null;
+      entryMid: components["schemas"]["DecimalString"] | null;
+      /** @description The fill that closed the slice; null while it is open. */
+      exitRate: components["schemas"]["DecimalString"] | null;
+      /** @description Where the lock is marked (the mid at settlement, or now). */
+      markMid: components["schemas"]["DecimalString"];
+      /**
+       * @description `settled`: marked at the closing fill. `mark`: at the market now. `pending`: not on-chain yet.
+       * @enum {string}
+       */
+      basis: "settled" | "mark" | "pending";
+      fee: components["schemas"]["SignedAmount"];
+      lockPnl: components["schemas"]["SignedAmount"];
+      hedgePnl: components["schemas"]["SignedAmount"];
+      venueFees: components["schemas"]["SignedAmount"];
+      funding: components["schemas"]["SignedAmount"];
+      net: components["schemas"]["SignedAmount"];
+      pricedMargin: components["schemas"]["SandboxPricedMargin"] | null;
+      deviation: components["schemas"]["SignedAmount"] | null;
+      /** @description net − priced margin, basis points of the notional. */
+      deviationBps: number | null;
+      tolerance: components["schemas"]["Amount"];
+      pass: boolean | null;
+    };
+    SandboxHedgeReport: {
+      label: string;
+      /** @description The target, basis points of the notional (5 is 0.05%). */
+      toleranceBps: number;
+      locks: components["schemas"]["SandboxLockHedge"][];
+      summary: {
+        count: number;
+        passed: number;
+        failed: number;
+        open: number;
+      };
     };
   };
   responses: {
@@ -2657,6 +2892,123 @@ export interface operations {
       422: components["responses"]["Unprocessable"];
       429: components["responses"]["RateLimited"];
       503: components["responses"]["Unavailable"];
+    };
+  };
+  getSandboxMarket: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The market now. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxMarket"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  setSandboxMarket: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @enum {string} */
+          kind: "move" | "shock" | "stale" | "clear";
+          eurMoveBps?: number;
+          rampSeconds?: number;
+          /** @default 900 */
+          ttlSeconds?: number;
+          actor: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The market as it now stands. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxMarket"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
+  getSandboxHedge: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Positions, orders and the market. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxHedge"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  getSandboxHedgeReport: {
+    parameters: {
+      query?: {
+        lock?: components["schemas"]["Uuid"];
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The reports, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxHedgeReport"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      404: components["responses"]["NotFound"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
     };
   };
   createSiteInterest: {

@@ -5,7 +5,7 @@
  * mock venue's state lives in this process, and the daily reconciliation (chain, mirror,
  * exposure and pool reserves; the venue check is skipped for mocks).
  */
-import { systemClock } from "@certa/adapters";
+import { RedisMarketState, systemClock } from "@certa/adapters";
 import { loadConfig } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
 import { dailyReconciliation, wireEngine } from "@certa/hedging";
@@ -17,7 +17,10 @@ const config = loadConfig();
 const db = createDb(config.databaseUrl);
 await requireAppRole(db, config.env);
 const redis = createRedis(config.redisUrl);
-const engine = wireEngine(config, db, systemClock);
+// The simulated market's overlay and live price are shared with the API and keeper (sim only).
+const engine = wireEngine(config, db, systemClock, process.env, {
+  market: new RedisMarketState(redis, systemClock),
+});
 
 const hedge = engine.hedgeLoop(new RedisPairLock(redis), createLogger("hedger", config));
 /** Set while this process runs the daily reconciliation (mock venues). */

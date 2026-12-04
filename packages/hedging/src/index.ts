@@ -17,4 +17,5 @@ export * from "./loops.js";
 export * from "./wiring.js";
 export * from "./indexer.js";
 export * from "./attribution.js";
+export * from "./attribution-db.js";
 export * from "./scenario-runner.js";

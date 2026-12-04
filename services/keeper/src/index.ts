@@ -10,7 +10,7 @@
  * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03).
  */
 import type { Hex } from "viem";
-import { createAdapters, systemClock } from "@certa/adapters";
+import { RedisMarketState, createAdapters, simOptionsFromEnv, systemClock } from "@certa/adapters";
 import { loadConfig, mockPricesAllowed } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
 import {
@@ -22,7 +22,7 @@ import {
   urlPolicyFor,
 } from "@certa/platform";
 import { PrismaParamsStore, defaultParams, readSpot } from "@certa/quoting";
-import { startWorker } from "@certa/runtime";
+import { createRedis, startWorker } from "@certa/runtime";
 import { feedChain, keeperChain, kybApprover } from "./chain.js";
 import {
   expireQuotes,
@@ -40,7 +40,15 @@ const config = loadConfig();
 const env = process.env;
 const db = createDb(config.databaseUrl);
 await requireAppRole(db, config.env);
-const adapters = createAdapters(config);
+// The simulated market (sandbox, sim adapters) is shared through Redis with the API and the
+// hedger, so the price pushed on-chain is the one they quote and fill at.
+const redis = config.adapters.priceFeed === "sim" ? createRedis(config.redisUrl) : null;
+const adapters = createAdapters(
+  config,
+  redis
+    ? { sim: { ...simOptionsFromEnv(env), state: new RedisMarketState(redis, systemClock) } }
+    : {},
+);
 const secretBox = secretBoxFor(config.env, env.CERTA_ENCRYPTION_KEY);
 const keyOf = (name: string) =>
   (env[name] || (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
@@ -135,7 +143,11 @@ if (chain) {
 
 // Mock prices on chain: only where the API may quote on them (local runs and the sandbox
 // deployment on Arc testnet). Elsewhere the stand-in feeds are someone else's to feed.
-if (config.adapters.priceFeed === "mock" && mockPricesAllowed(config)) {
+// The simulated market follows the live EUR/USD price, so a move or shock set on it reaches the
+// stand-in feeds within a pass: PushedPriceFeed has no jump or heartbeat limit, and the keeper
+// pushes both feeds together (OracleAdapter refuses prices in the seconds between the two).
+const scriptedPrices = config.adapters.priceFeed === "mock" || config.adapters.priceFeed === "sim";
+if (scriptedPrices && mockPricesAllowed(config)) {
   const feederKey = keyOf("FEEDER_PRIVATE_KEY");
   const feeds = feederKey ? feedChain(config, feederKey) : null;
   if (feeds) {
@@ -152,4 +164,5 @@ if (config.adapters.priceFeed === "mock" && mockPricesAllowed(config)) {
 
 onClose(async () => {
   await db.$disconnect();
+  redis?.disconnect();
 });

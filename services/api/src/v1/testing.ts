@@ -8,7 +8,17 @@ import { decodeFunctionData, type Address, type Hex } from "viem";
 import { expect } from "vitest";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { loadConfig, type CertaConfig } from "@certa/config";
-import { MockVenue, SimClock, createAdapters, type EmailMessage } from "@certa/adapters";
+import {
+  MemoryMarketState,
+  MockVenue,
+  SimClock,
+  SimMarket,
+  SimPriceFeed,
+  SimVenue,
+  createAdapters,
+  decimalToWad,
+  type EmailMessage,
+} from "@certa/adapters";
 import { parseMoney } from "@certa/money";
 import { createDb, type PrismaClient } from "@certa/db";
 import { specValidator } from "@certa/api-spec";
@@ -48,6 +58,8 @@ export function conforms(opId: string, res: LightMyRequestResponse) {
 export const LOCK_MANAGER = "0xC02E072328C2469Dee00E07AF5585E76322bd2b4" as Address;
 /** The /admin bearer token the harness's API accepts. */
 export const ADMIN_TOKEN = "a".repeat(40);
+/** The sandbox operator token (SANDBOX_OPS_TOKEN) the harness's API accepts. */
+export const OPS_TOKEN = "o".repeat(40);
 /** The Google OAuth client id the harness's API accepts ID tokens for. */
 export const GOOGLE_CLIENT = "certa-test.apps.googleusercontent.com";
 /** A local RSA key standing in for Google's: the harness's API trusts only its public half. */
@@ -67,6 +79,8 @@ export interface Harness {
   config: CertaConfig;
   clock: SimClock;
   risk: MemoryRiskReader;
+  /** The simulated hedging market (fixed EUR/USD 1.08, in memory). */
+  market: SimMarket;
   sent: EmailMessage[];
   /** How many more sandbox sign-ups the limiter allows. */
   setSignupsLeft(n: number): void;
@@ -110,6 +124,8 @@ export function harness(
     env?: "local" | "production";
     /** false: run without Google sign-in configured (GOOGLE_CLIENT_IDS unset). */
     google?: boolean;
+    /** true: quotes are priced on the simulated market (as with sim adapters), not mock feeds. */
+    simQuotes?: boolean;
     /**
      * false: magic-link sign-in off, as deployed without CERTA_MAGIC_LINK=1. On by default:
      * `signIn` (and so `partner`) signs in through it.
@@ -196,14 +212,26 @@ export function harness(
       faucetAlerts.sent.push({ subject, text });
     },
   };
+  const market = new SimMarket({
+    state: new MemoryMarketState(clock),
+    clock,
+    reference: { kind: "fixed", eurUsd: decimalToWad("1.08") },
+    cacheMs: 0,
+  });
+  const simFeeds = [
+    new SimPriceFeed("sim-primary", market),
+    new SimPriceFeed("sim-secondary", market),
+  ];
   const quoting: QuotingDeps = {
     engine: {
       config,
       clock,
-      priceFeeds: adapters.priceFeeds,
-      venue: new MockVenue(adapters.scenario, adapters.priceFeeds[0]!, {
-        depth: parseMoney("2000000", "USDC"),
-      }),
+      priceFeeds: opts.simQuotes ? simFeeds : adapters.priceFeeds,
+      venue: opts.simQuotes
+        ? new SimVenue(adapters.scenario, simFeeds[0]!)
+        : new MockVenue(adapters.scenario, adapters.priceFeeds[0]!, {
+            depth: parseMoney("2000000", "USDC"),
+          }),
       risk,
       signer: createSigner(KEY, config.chain.id, LOCK_MANAGER),
       limiter: new MemoryRateLimiter(opts.quotesPerMinute ?? 10_000),
@@ -231,6 +259,11 @@ export function harness(
       sandbox,
       faucetAlerts,
       corsOrigins: ["https://docs.test"],
+      sandboxMarket: {
+        market,
+        venue: { name: "sim-venue", feeBps: 2, fundingBps: 0 },
+        tokens: { admin: ADMIN_TOKEN, ops: OPS_TOKEN },
+      },
       signups: { take: () => signupsLeft-- > 0 },
       magicLink: opts.magicLink ?? true,
       google:
@@ -297,6 +330,7 @@ export function harness(
     config,
     clock,
     risk,
+    market,
     sent,
     partners,
     sends,
