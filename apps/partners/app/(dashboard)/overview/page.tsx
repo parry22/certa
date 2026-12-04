@@ -9,7 +9,7 @@ import { PageHead, Section } from "../../../components/page-head";
 import { LockStatusBadge, lockStatusLabel, LOCK_STATUSES } from "../../../components/status";
 import { call, collect, requireSession, sessionMode } from "../../../lib/certa";
 import { FACTS } from "../../../lib/facts";
-import { formatUtc, legs, summariseLocks } from "../../../lib/format";
+import { formatUtc, legs, markupEarnedNote, summariseLocks } from "../../../lib/format";
 
 export const metadata: Metadata = { title: "Overview" };
 
@@ -67,7 +67,7 @@ export default async function Overview() {
           value={
             summary ? <Money value={money(summary.markupMinor, "USDC")} display="code" /> : "—"
           }
-          note="Sum of your markup on locks created on-chain."
+          note={markupEarnedNote(locks.ok ? locks.data.complete : true)}
         />
         <Stat
           label="Customers"

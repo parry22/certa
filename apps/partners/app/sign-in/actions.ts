@@ -1,10 +1,13 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { Certa } from "@certa-fx/sdk";
 import { apiUrl, clientFor, storeKey } from "../../lib/certa";
 import { explainError, formError, type UiError } from "../../lib/errors";
 import { keyInfo, safeNext } from "../../lib/format";
+import { visitorIp } from "../../lib/google";
+import { sandboxSignup } from "../../lib/signup";
 
 export interface SignInState {
   error: UiError | null;
@@ -59,7 +62,11 @@ export interface SignUpState {
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Create a sandbox organisation and key (POST /v1/sandbox/signup), then sign in with it. */
+/**
+ * Create a sandbox organisation and key (POST /v1/sandbox/signup), then sign in with it. The
+ * visitor's address goes with it, so the API's per-address limit counts visitors, not this
+ * server.
+ */
 export async function signUp(_prev: SignUpState, form: FormData): Promise<SignUpState> {
   const email = String(form.get("email") ?? "").trim();
   const company = String(form.get("company") ?? "").trim();
@@ -69,7 +76,11 @@ export async function signUp(_prev: SignUpState, form: FormData): Promise<SignUp
   if (company.length > 120)
     return fail(formError("Keep the company name under 120 characters.", "company"));
   try {
-    const account = await Certa.signup(apiUrl(), { email, organisationName: company });
+    const account = await sandboxSignup(
+      apiUrl(),
+      { email, organisationName: company },
+      { idempotencyKey: randomUUID(), forwardedFor: visitorIp(await headers()) },
+    );
     const secret = account.apiKey.secret;
     if (!secret) {
       return fail(formError("The sandbox did not return a key. Create the sandbox account again."));

@@ -10,18 +10,20 @@ import { redirect } from "next/navigation";
 import { Certa, CertaError, type Me, type Page, type PageParams } from "@certa-fx/sdk";
 import { explainError, type Result } from "./errors";
 import { keyInfo, type Mode } from "./format";
+import { configuredUrl } from "./hosting";
 import { KEY_COOKIE, KEY_MAX_AGE_SECONDS, ORG_COOKIE, SESSION_COOKIE } from "./session-cookie";
 
 /** The sandbox API the dashboard talks to. */
 export function apiUrl(): string {
-  return (process.env.CERTA_API_URL || "http://localhost:4000").replace(/\/+$/, "");
+  return configuredUrl("CERTA_API_URL", process.env.CERTA_API_URL, "http://localhost:4000");
 }
 
 /** This app's own origin, for Google's redirect URI and redirects (never the Host header). */
 export function appOrigin(): string {
-  return (process.env.NEXT_PUBLIC_CERTA_PARTNERS_URL || "http://localhost:3003").replace(
-    /\/+$/,
-    "",
+  return configuredUrl(
+    "NEXT_PUBLIC_CERTA_PARTNERS_URL",
+    process.env.NEXT_PUBLIC_CERTA_PARTNERS_URL,
+    "http://localhost:3003",
   );
 }
 

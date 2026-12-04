@@ -6,6 +6,7 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { Certa, CertaError, type Me } from "@certa-fx/sdk";
+import { configuredUrl } from "./hosting";
 
 export const KEY_COOKIE = "certa_app_key";
 /** The API's session token from Google sign-in, and the organisation it acts in. */
@@ -16,12 +17,16 @@ export const CUSTOMER_COOKIE = "certa_app_customer";
 const WEEK_SECONDS = 7 * 24 * 3600;
 
 export function apiUrl(): string {
-  return (process.env.CERTA_API_URL || "http://localhost:4000").replace(/\/+$/, "");
+  return configuredUrl("CERTA_API_URL", process.env.CERTA_API_URL, "http://localhost:4000");
 }
 
 /** This app's own origin, for Google's redirect URI and redirects (never the Host header). */
 export function appOrigin(): string {
-  return (process.env.NEXT_PUBLIC_CERTA_RUNWAY_URL || "http://localhost:3001").replace(/\/+$/, "");
+  return configuredUrl(
+    "NEXT_PUBLIC_CERTA_RUNWAY_URL",
+    process.env.NEXT_PUBLIC_CERTA_RUNWAY_URL,
+    "http://localhost:3001",
+  );
 }
 
 export function clientFor(apiKey: string): Certa {

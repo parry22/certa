@@ -79,6 +79,47 @@ export function requestPayout(previewRedeemNow: bigint, assetsAtRequest: bigint)
   return previewRedeemNow < assetsAtRequest ? previewRedeemNow : assetsAtRequest;
 }
 
+/** An open withdrawal request as CertaPool stores it (`requests(id)`). */
+export interface PoolRequest {
+  shares: bigint;
+  assetsAtRequest: bigint;
+}
+
+/**
+ * What `CertaPool.claim(id, shares)` pays, exactly as the contract computes it:
+ * min(previewRedeem(shares), floor(assetsAtRequest × shares / requestShares)).
+ */
+export function claimPayout(shares: bigint, r: PoolRequest, t: PoolTotals): bigint {
+  if (shares <= 0n || r.shares <= 0n) return 0n;
+  const cap = (r.assetsAtRequest * shares) / r.shares;
+  return requestPayout(sharesToAssets(shares, t, "floor"), cap);
+}
+
+/**
+ * Shares `CertaPool.cancelWithdrawal` hands back. When the queued shares gained value, the
+ * contract returns only enough of them to be worth the value at request and burns the rest
+ * (v1.2): b = floor(v × (S + 10^6 − s) / (A + 1 − v)). Otherwise every share comes back.
+ * `t` must include the queued shares in totalSupply, as the chain does.
+ */
+export function cancelReturnShares(r: PoolRequest, t: PoolTotals): bigint {
+  if (sharesToAssets(r.shares, t, "floor") <= r.assetsAtRequest) return r.shares;
+  const others = t.totalSupply + VIRTUAL_SHARES - r.shares;
+  const a = t.totalAssets + VIRTUAL_ASSETS;
+  return (r.assetsAtRequest * others) / (a - r.assetsAtRequest);
+}
+
+/**
+ * USDC (minor units) kept back by "Max" and refused by the deposit check: Arc charges gas in
+ * USDC from the same balance the ERC-20 shows, and a deposit takes two transactions (approve,
+ * then deposit). 0.10 USDC covers both at many times today's fees.
+ */
+export const GAS_RESERVE_USDC_MINOR = 100_000n;
+
+/** The most a wallet holding `balance` can deposit and still pay gas for approve and deposit. */
+export function depositableBalance(balance: bigint, reserve = GAS_RESERVE_USDC_MINOR): bigint {
+  return balance > reserve ? balance - reserve : 0n;
+}
+
 /**
  * The most shares of a request that can be claimed when only `available` USDC may leave.
  * `payoutAll` is what claiming all `requestShares` pays. Uses payoutAll + 1 so the floors in

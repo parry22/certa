@@ -63,7 +63,7 @@ export function explainRevert(name: string, args: readonly unknown[] = []): stri
 }
 
 /** One sentence describing why a wallet request or transaction failed. */
-export function explainError(err: unknown): string {
+export function explainError(err: unknown, chainName = "Arc Testnet"): string {
   if (err instanceof BaseError) {
     if (err.walk((e) => e instanceof UserRejectedRequestError)) {
       return "You declined the request in your wallet. Nothing was sent.";
@@ -73,7 +73,7 @@ export function explainError(err: unknown): string {
     );
     if (rejectedCode) return "You declined the request in your wallet. Nothing was sent.";
     if (err.walk((e) => e instanceof ChainMismatchError)) {
-      return "Your wallet is on another network. Switch to Arc Testnet and try again.";
+      return `Your wallet is on another network. Switch to ${chainName} and try again.`;
     }
     if (err.walk((e) => e instanceof InsufficientFundsError)) {
       return "Your wallet does not hold enough USDC to pay for gas.";

@@ -9,7 +9,7 @@
     },
     "build": {
       "dependsOn": ["^build"],
-      "env": ["CERTA_PRODUCT_NAME", "NEXT_PUBLIC_*"],
+      "env": ["CERTA_PRODUCT_NAME", "NEXT_PUBLIC_*", "VERCEL"],
       "passThroughEnv": ["NEXT_BUILD_CPUS", "NODE_OPTIONS"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**", "out/**"]
     },

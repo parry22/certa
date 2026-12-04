@@ -5,7 +5,7 @@ import { PublicShell } from "../../../components/app-shell";
 import { SubmitButton } from "../../../components/submit-button";
 import { googleSession } from "../../../lib/certa";
 import { COUNTRIES } from "../../../lib/company";
-import { safeNext } from "../../../lib/next-path";
+import { nextFromQuery } from "../../../lib/next-path";
 import { chooseOrganisation } from "./actions";
 import { NewOrganisationForm } from "./forms";
 
@@ -21,7 +21,7 @@ export default async function ChooseOrganisationPage({
   const g = await googleSession();
   if (!g) redirect("/sign-in?reason=expired");
   const sp = await searchParams;
-  const next = safeNext(typeof sp.next === "string" ? sp.next : null);
+  const next = nextFromQuery(sp.next);
   const orgs = g.me.organisations;
   return (
     <PublicShell>

@@ -32,6 +32,18 @@ describe("csvCell", () => {
     expect(csvCell("\rx")).toBe(`"'\rx"`);
   });
 
+  it.each(["\uff1d1+1", "\uff0b1", "\uff0d1", "\uff20SUM(A1)"])(
+    "prefixes the full-width formula start %j too",
+    (v) => {
+      expect(csvCell(v)).toBe(`'${v}`);
+    },
+  );
+
+  it("quotes a semicolon, so Excel with a ';' list separator cannot split out a formula", () => {
+    expect(csvCell("a;=1+1")).toBe('"a;=1+1"');
+    expect(csvRow(["x;@SUM(A1)", "ok"])).toBe('"x;@SUM(A1)",ok\r\n');
+  });
+
   it("does not touch the characters later in the cell", () => {
     expect(csvCell("a=b")).toBe("a=b");
     expect(csvCell("x@y.com")).toBe("x@y.com");

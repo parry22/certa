@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { apiUrl, call, requireSession } from "../../../lib/certa";
 import { formError, type UiError } from "../../../lib/errors";
 import { FACTS } from "../../../lib/facts";
-import { widgetScript, widgetSnippet } from "../../../lib/format";
+import { faucetSentLine, widgetScript, widgetSnippet } from "../../../lib/format";
 import { isAddress, isUuid, parseCountry, parseOrigin, parseTtl } from "../../../lib/validate";
 
 export interface FormState {
@@ -69,14 +69,18 @@ export async function startKyb(_prev: FormState, form: FormData): Promise<FormSt
   return { error: null, done: `Checks started: ${r.data.status.replace("_", " ")}.` };
 }
 
-/** POST /v1/sandbox/faucet: test USDC and EURC for the customer's wallet. */
+/**
+ * POST /v1/sandbox/faucet: test USDC for the customer's wallet, and test EURC only when asked
+ * (only buy_base locks deliver EURC). The line says what the faucet actually sent.
+ */
 export async function fundWallet(_prev: FormState, form: FormData): Promise<FormState> {
   const id = field(form, "customerId");
+  const eurc = form.get("eurc") === "on";
   if (!isUuid(id)) return { error: formError("Unknown customer.") };
   const { certa } = await requireSession();
-  const r = await call(() => certa.sandbox.faucet({ customerId: id }));
+  const r = await call(() => certa.sandbox.faucet({ customerId: id, ...(eurc ? { eurc } : {}) }));
   if (!r.ok) return { error: r.error };
-  return { error: null, done: "Test USDC and EURC sent to the customer's wallet." };
+  return { error: null, done: faucetSentLine(r.data) };
 }
 
 export interface TokenState {

@@ -29,3 +29,13 @@ export function safeNext(next: unknown, fallback = "/locks"): string {
   if (url.pathname.startsWith("/sign-in")) return fallback;
   return url.pathname + url.search + url.hash;
 }
+
+/**
+ * `?next=` from a page's search params, checked once on the server. Every use on the page (the
+ * hidden form field, the Google link, the link after sign-up) gets the checked value, never the
+ * raw one: the sign-up answer used to link to the raw value after a weaker "one leading slash"
+ * test, which `/\evil.com` passes and browsers read as `//evil.com`.
+ */
+export function nextFromQuery(value: string | string[] | undefined, fallback = "/locks"): string {
+  return safeNext(typeof value === "string" ? value : null, fallback);
+}

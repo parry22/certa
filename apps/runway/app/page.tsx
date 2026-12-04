@@ -9,7 +9,7 @@ import { hasSession } from "../lib/certa";
 const FEATURES = [
   {
     title: "Exposure map",
-    body: "Every lock by maturity month: what you deliver in USDC, what you receive in euros, and the deposits held.",
+    body: "What your wallet holds, and every lock by maturity month: what you deliver and what you receive in each token, and the deposits held.",
   },
   {
     title: "Lock a whole schedule",

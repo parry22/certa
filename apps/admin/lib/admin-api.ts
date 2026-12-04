@@ -16,6 +16,31 @@ export function apiBaseUrl(): string {
   return (process.env.CERTA_API_URL || DEFAULT_API_URL).replace(/\/+$/, "");
 }
 
+const LOOPBACK_HOST = /^(localhost|.+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+
+/**
+ * Why the console will not send the admin token to `url`, or null when it may. The token is
+ * the API's master key: it goes only over HTTPS, or plain HTTP to this machine (local runs).
+ * `CERTA_ADMIN_ALLOW_HTTP=1` allows plain HTTP elsewhere, for a private network you trust.
+ */
+export function apiUrlProblem(url: string, allowHttp = false): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return `CERTA_API_URL is not a URL (${url}). Set it to the API's address, for example https://api.example.com.`;
+  }
+  if (parsed.username || parsed.password) {
+    return "CERTA_API_URL must not carry a user name or password.";
+  }
+  if (parsed.protocol === "https:") return null;
+  if (parsed.protocol !== "http:") {
+    return `CERTA_API_URL must be an http or https URL, not ${parsed.protocol}`;
+  }
+  if (allowHttp || LOOPBACK_HOST.test(parsed.hostname)) return null;
+  return `CERTA_API_URL (${parsed.origin}) is plain HTTP to another machine: the admin token would cross the network unencrypted. Use https, or set CERTA_ADMIN_ALLOW_HTTP=1 for a private network you trust.`;
+}
+
 export type ProblemReason =
   "unauthorized" | "disabled" | "unreachable" | "missing" | "rejected" | "failed";
 
@@ -58,7 +83,15 @@ interface CallOptions {
 }
 
 async function call<T>(token: string, path: string, opts: CallOptions = {}): Promise<ApiResult<T>> {
-  const url = `${apiBaseUrl()}${path}`;
+  const base = apiBaseUrl();
+  const refused = apiUrlProblem(base, process.env.CERTA_ADMIN_ALLOW_HTTP === "1");
+  if (refused) {
+    return {
+      ok: false,
+      error: { reason: "failed", status: null, code: null, message: refused, requestId: null },
+    };
+  }
+  const url = `${base}${path}`;
   let res: Response;
   try {
     res = await fetch(url, {

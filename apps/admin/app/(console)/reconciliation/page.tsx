@@ -6,6 +6,7 @@ import { Notice } from "../../../components/notice";
 import { listUnreviewedRuns } from "../../../lib/admin-api";
 import { formatCount, formatDateTime, minorDifference, minorMoney } from "../../../lib/format";
 import { describeMismatch } from "../../../lib/mismatch";
+import { confirmedReview } from "../../../lib/review";
 import { EXPIRED_PATH, requireSession } from "../../../lib/session";
 import type { Mismatch, ReconciliationRun } from "../../../lib/types";
 import { ReviewForm } from "./review-form";
@@ -145,9 +146,9 @@ export default async function ReconciliationPage({
 }) {
   const { token, actor } = await requireSession();
   const sp = await searchParams;
-  const reviewed = typeof sp.reviewed === "string" ? sp.reviewed : null;
   const res = await listUnreviewedRuns(token);
   if (!res.ok && res.error.reason === "unauthorized") redirect(EXPIRED_PATH);
+  const reviewed = confirmedReview(sp.reviewed, res.ok ? res.data : null);
 
   return (
     <div className="flex flex-col gap-8">

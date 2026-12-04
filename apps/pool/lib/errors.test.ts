@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   BaseError,
+  ChainMismatchError,
   ContractFunctionRevertedError,
   UserRejectedRequestError,
   encodeErrorResult,
@@ -29,6 +30,16 @@ describe("explainError", () => {
     const wrapped = new BaseError("call failed", { cause: revert });
     expect(explainError(wrapped)).toBe(
       "Paying $2.00 would push pool utilisation over its cap. Up to $1.50 can leave now; claim part, or wait for locks to settle.",
+    );
+  });
+
+  it("names the configured network on a chain mismatch", () => {
+    const err = new ChainMismatchError({
+      chain: { id: 5042, name: "Arc" } as never,
+      currentChainId: 1,
+    });
+    expect(explainError(err, "Arc")).toBe(
+      "Your wallet is on another network. Switch to Arc and try again.",
     );
   });
 

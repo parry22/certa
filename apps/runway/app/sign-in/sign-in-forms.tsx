@@ -7,6 +7,7 @@ import { CopyButton } from "../../components/copy-button";
 import { ErrorNote } from "../../components/error-note";
 import { SubmitButton } from "../../components/submit-button";
 import { KybBadge } from "../../components/status";
+import { safeNext } from "../../lib/next-path";
 
 const selectClass =
   "h-11 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
@@ -55,10 +56,7 @@ export function SignInForms({
             </span>
           </Link>
           {next !== "/locks" ? (
-            <Link
-              href={next.startsWith("/") && !next.startsWith("//") ? next : "/locks"}
-              className="fyn-pill-dark"
-            >
+            <Link href={safeNext(next)} className="fyn-pill-dark">
               Back to where you were
             </Link>
           ) : null}
