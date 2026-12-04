@@ -19,7 +19,7 @@ import {
 import { PrismaQuoteStore } from "@certa/quoting";
 import { apiKeyView } from "./account.js";
 import { ApiError, notFound, wrongState } from "./errors.js";
-import { loadLock, lockView } from "./locks.js";
+import { loadLock, lockView, notMirroredYet } from "./locks.js";
 import { customerOf, ownCustomer, quoteView, type QuotingDeps } from "./quotes.js";
 import type { V1Router } from "./router.js";
 
@@ -549,9 +549,10 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
       }
       const p = c.principal;
       const { a, q, m } = await loadLock(c.db, p, c.params.id);
-      if (a.status !== "active" || !m) {
+      if (a.status !== "active") {
         throw wrongState(`Only an active lock can time travel; this one is ${a.status}.`);
       }
+      if (!m) throw notMirroredYet();
       const now = await d.chain.time();
       const createdAt = BigInt(Math.floor(m.openedAt.getTime() / 1000));
       const target = c.body.to === "maturity" ? now : now - (await d.chain.graceFor(createdAt));

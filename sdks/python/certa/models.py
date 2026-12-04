@@ -129,6 +129,7 @@ class Lock(TypedDict):
     maturity: "Timestamp"
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
+    confirmedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
     chain: Dict[str, Any]
 
@@ -154,6 +155,7 @@ class LockFields(TypedDict):
     maturity: "Timestamp"
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
+    confirmedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
     chain: Dict[str, Any]
 
@@ -179,6 +181,7 @@ class LockWithTransactions(TypedDict):
     maturity: "Timestamp"
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
+    confirmedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
     chain: Dict[str, Any]
     transactions: List["Transaction"]
@@ -305,6 +308,34 @@ class WebhookRequest(TypedDict):
     url: str
     events: List["EventType"]
     description: NotRequired[str]
+
+DeliveryStatus = Literal["pending", "succeeded", "failed", "cancelled"]
+
+
+class WebhookDelivery(TypedDict):
+    id: "Uuid"
+    eventId: "Uuid"
+    eventType: "EventType"
+    endpointId: "Uuid"
+    status: "DeliveryStatus"
+    attempts: int
+    nextAttemptAt: "Timestamp"
+    lastStatusCode: Optional[int]
+    lastError: Optional[str]
+    replayOf: Union["Uuid", None]
+    createdAt: "Timestamp"
+    updatedAt: "Timestamp"
+    log: List["DeliveryAttempt"]
+
+
+class DeliveryAttempt(TypedDict):
+    attempt: int
+    outcome: Literal["delivered", "failed"]
+    httpStatus: Optional[int]
+    error: Optional[str]
+    startedAt: "Timestamp"
+    finishedAt: "Timestamp"
+    durationMs: int
 
 
 class Webhook(TypedDict):

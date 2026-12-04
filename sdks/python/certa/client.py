@@ -51,6 +51,7 @@ from .models import (
     Scenario,
     SettlementPreview,
     Webhook,
+    WebhookDelivery,
     WebhookWithSecret,
 )
 from .models import (
@@ -298,6 +299,10 @@ class Webhooks(_Resource):
     def delete(self, webhook_id: str) -> None:
         self._c.request("DELETE", f"/v1/webhooks/{webhook_id}")
 
+    def deliveries(self, webhook_id: str, **query: Any) -> Page:
+        """The endpoint's delivery log: each delivery, newest first, with every HTTP attempt."""
+        return self._c.request("GET", f"/v1/webhooks/{webhook_id}/deliveries", query=query)
+
     def rotate_secret(
         self, webhook_id: str, *, idempotency_key: str | None = None
     ) -> WebhookWithSecret:
@@ -315,6 +320,10 @@ class Events(_Resource):
 
     def get(self, event_id: str) -> Event:
         return self._c.request("GET", f"/v1/events/{event_id}")
+
+    def deliveries(self, event_id: str) -> dict[str, builtins.list[WebhookDelivery]]:
+        """Every delivery of the event to your endpoints, with each HTTP attempt."""
+        return self._c.request("GET", f"/v1/events/{event_id}/deliveries")
 
     def replay(self, event_id: str, *, idempotency_key: str | None = None) -> Any:
         return self._c.request(

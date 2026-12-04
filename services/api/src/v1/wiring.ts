@@ -5,6 +5,7 @@
 import {
   createPublicClient,
   createWalletClient,
+  decodeEventLog,
   defineChain,
   encodeFunctionData,
   http,
@@ -13,7 +14,7 @@ import {
   type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { alerterFromEnv, publicClient, type TxSigner } from "@certa/hedging";
+import { LOCK_MANAGER_EVENTS, alerterFromEnv, publicClient, type TxSigner } from "@certa/hedging";
 import { mockPricesAllowed, type CertaConfig } from "@certa/config";
 import type { Adapters, EmailSender } from "@certa/adapters";
 import type { PrismaClient } from "@certa/db";
@@ -133,7 +134,37 @@ export function lockChainFromConfig(config: CertaConfig): LockChain | null {
         functionName: "quoteNonceUsed",
         args: [nonce],
       }),
+    async lockCreatedIn(tx, nonce) {
+      const receipt = await client.getTransactionReceipt({ hash: tx });
+      if (receipt.status !== "success") return null;
+      const created = lockCreatedLog(receipt.logs, lockManager, nonce);
+      if (!created) return null;
+      const block = await client.getBlock({ blockHash: receipt.blockHash });
+      return { onchainId: created, confirmedAt: new Date(Number(block.timestamp) * 1000) };
+    },
   };
+}
+
+/** LockManager's id for the lock created from quote `nonce` among `logs`, or null. */
+export function lockCreatedLog(
+  logs: ReadonlyArray<{ address: Address; data: Hex; topics: readonly Hex[] }>,
+  lockManager: Address,
+  nonce: bigint,
+): bigint | null {
+  for (const l of logs) {
+    if (l.address.toLowerCase() !== lockManager.toLowerCase()) continue;
+    try {
+      const ev = decodeEventLog({
+        abi: LOCK_MANAGER_EVENTS,
+        data: l.data,
+        topics: l.topics as [Hex, ...Hex[]],
+      });
+      if (ev.eventName === "LockCreated" && ev.args.quoteNonce === nonce) return ev.args.lockId;
+    } catch {
+      // Another LockManager event, or not one at all.
+    }
+  }
+  return null;
 }
 
 const SANDBOX_ABI = parseAbi([

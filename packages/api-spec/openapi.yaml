@@ -529,6 +529,43 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/webhooks/{id}/deliveries:
+    get:
+      tags: [Webhooks and events]
+      operationId: listWebhookDeliveries
+      summary: Delivery log of an endpoint
+      description: >-
+        Every delivery to this endpoint, newest first, with each HTTP attempt: its outcome,
+        the status your receiver answered, the error and when it started and ended. A delivery
+        is `pending` until it succeeds, `failed` once retries stop (24 hours after the event)
+        and `cancelled` if the endpoint was disabled first.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/DeliveryStatus" }
+      responses:
+        "200":
+          description: A page of deliveries, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/WebhookDelivery" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/events:
     get:
       tags: [Webhooks and events]
@@ -604,6 +641,34 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/events/{id}/deliveries:
+    get:
+      tags: [Webhooks and events]
+      operationId: listEventDeliveries
+      summary: Deliveries of one event
+      description: >-
+        Every delivery of this event to your webhook endpoints (replays included), with each
+        HTTP attempt. An event no endpoint wanted has none.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The event's deliveries, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/WebhookDelivery" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /v1/auth/magic-link:
     post:
@@ -1740,6 +1805,13 @@ components:
         maturity: { $ref: "#/components/schemas/Timestamp" }
         createdAt: { $ref: "#/components/schemas/Timestamp" }
         openedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        confirmedAt:
+          description: >-
+            When the chain confirmed the lock (the block time of its creation), or null while
+            pending. For a `managed` lock the API sets it, and `status: active`, from the
+            transaction's receipt before it answers; for an `unsigned` lock it is set when the
+            chain is next read (within about 15 seconds in the hosted sandbox).
+          oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }]
         closedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
         chain:
           type: object
@@ -1976,6 +2048,64 @@ components:
           uniqueItems: true
           items: { $ref: "#/components/schemas/EventType" }
         description: { type: string, maxLength: 200 }
+    DeliveryStatus:
+      type: string
+      enum: [pending, succeeded, failed, cancelled]
+    WebhookDelivery:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - eventId
+        - eventType
+        - endpointId
+        - status
+        - attempts
+        - nextAttemptAt
+        - lastStatusCode
+        - lastError
+        - replayOf
+        - createdAt
+        - updatedAt
+        - log
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        eventId: { $ref: "#/components/schemas/Uuid" }
+        eventType: { $ref: "#/components/schemas/EventType" }
+        endpointId: { $ref: "#/components/schemas/Uuid" }
+        status: { $ref: "#/components/schemas/DeliveryStatus" }
+        attempts: { type: integer, minimum: 0 }
+        nextAttemptAt:
+          description: When a pending delivery is next tried; for a finished one, when it finished.
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+        lastStatusCode: { type: [integer, "null"] }
+        lastError: { type: [string, "null"] }
+        replayOf:
+          description: The event id, when this delivery is a replay of it.
+          oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }]
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+        log:
+          description: Each HTTP attempt, first to last.
+          type: array
+          items: { $ref: "#/components/schemas/DeliveryAttempt" }
+    DeliveryAttempt:
+      type: object
+      additionalProperties: false
+      required: [attempt, outcome, httpStatus, error, startedAt, finishedAt, durationMs]
+      properties:
+        attempt: { type: integer, minimum: 1 }
+        outcome:
+          type: string
+          enum: [delivered, failed]
+          description: "`delivered`: your receiver answered 2xx."
+        httpStatus:
+          description: What your receiver answered; null when no answer came (timeout, refused).
+          type: [integer, "null"]
+        error: { type: [string, "null"] }
+        startedAt: { $ref: "#/components/schemas/Timestamp" }
+        finishedAt: { $ref: "#/components/schemas/Timestamp" }
+        durationMs: { type: integer, minimum: 0 }
     Webhook:
       allOf: [{ $ref: "#/components/schemas/WebhookFields" }]
       unevaluatedProperties: false

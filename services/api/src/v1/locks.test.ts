@@ -179,6 +179,82 @@ describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
     expect(conforms("createLock", wrong).field).toBe("execution");
   });
 
+  it("marks a managed lock active from its receipt; the indexer keeps that confirmedAt", async () => {
+    const q = await quote({ customerId: managed.id, wallet: managed.wallet });
+    const confirmedAt = new Date(h.clock.now().getTime() + 1_000);
+    h.chain.confirmAt = confirmedAt;
+    let res;
+    try {
+      res = await h.post("/v1/locks", { quoteId: q.id, execution: "managed" }, p.auth);
+    } finally {
+      h.chain.confirmAt = null;
+    }
+    expect(res.statusCode).toBe(201);
+    const l = conforms("createLock", res);
+    expect(l).toMatchObject({
+      status: "active",
+      confirmedAt: confirmedAt.toISOString(),
+      openedAt: null,
+      chain: { lockId: null },
+    });
+    expect(conforms("getLock", await h.get(`/v1/locks/${l.id}`, p.auth))).toMatchObject({
+      status: "active",
+      confirmedAt: confirmedAt.toISOString(),
+    });
+    // Confirmed, but not mirrored yet: routes that need LockManager's id say to retry shortly.
+    h.clock.advance(4_000_000);
+    const early = await h.post(`/v1/locks/${l.id}/settle`, {}, p.auth);
+    expect(early.statusCode).toBe(409);
+    expect(conforms("settleLock", early).message).toMatch(/being indexed/);
+
+    // The indexer then links the mirror row: still active, same confirmedAt, one lock.created.
+    const row = await h.db.quote.findUniqueOrThrow({ where: { id: q.id } });
+    const mirror = await h.db.lock.create({
+      data: {
+        chainId: h.config.chain.id,
+        onchainId: String(Math.floor(Math.random() * 1e12)),
+        customer: row.customer,
+        receiver: row.receiver,
+        pair: row.pair,
+        side: row.side,
+        status: "active",
+        usdcNotional: row.usdcNotional,
+        deliverAmount: row.deliverAmount,
+        receiveAmount: row.receiveAmount,
+        rate: row.rate,
+        deposit: row.deposit,
+        reserve: "1",
+        fee: row.fee,
+        partnerMarkup: row.partnerMarkup,
+        partnerId: row.partnerId,
+        openedAt: new Date(confirmedAt.getTime() + 15_000),
+        maturity: row.maturity,
+        createTx: `0x${"cf".repeat(32)}`,
+      },
+    });
+    await linkLockChange(
+      h.db,
+      { kind: "created", mirrorId: mirror.id, quoteNonce: BigInt(row.nonce.toFixed()) },
+      h.clock.now(),
+    );
+    const linked = conforms("getLock", await h.get(`/v1/locks/${l.id}`, p.auth));
+    expect(linked).toMatchObject({
+      status: "active",
+      confirmedAt: confirmedAt.toISOString(),
+      chain: { lockId: mirror.onchainId.toFixed() },
+    });
+    const created = await h.db.event.findMany({
+      where: { organisationId: p.orgId, type: "lock.created" },
+    });
+    expect(created.filter((e) => (e.data as { id: string }).id === l.id)).toHaveLength(1);
+  });
+
+  it("leaves a managed lock pending when its receipt shows no LockCreated", async () => {
+    const q = await quote({ customerId: managed.id, wallet: managed.wallet });
+    const res = await h.post("/v1/locks", { quoteId: q.id, execution: "managed" }, p.auth);
+    expect(conforms("createLock", res)).toMatchObject({ status: "pending", confirmedAt: null });
+  });
+
   it("never sends a managed lock twice when the database fails after the send", async () => {
     const q = await quote({ customerId: managed.id, wallet: managed.wallet });
     const send = h.chain.send;

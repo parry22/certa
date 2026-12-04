@@ -7,7 +7,8 @@
  * - deposit.low at 80% of the deposit, re-armed below 60% (decision P7);
  * - settlement at maturity, defaults after grace outside production (decision P8);
  * - expired idempotency keys;
- * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03).
+ * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03);
+ * - sandbox and local only: payouts owed to Certa-held wallets, claimed once the float has them.
  */
 import type { Hex } from "viem";
 import { createAdapters, systemClock } from "@certa/adapters";
@@ -23,7 +24,8 @@ import {
 } from "@certa/platform";
 import { PrismaParamsStore, defaultParams, readSpot } from "@certa/quoting";
 import { startWorker } from "@certa/runtime";
-import { feedChain, keeperChain, kybApprover } from "./chain.js";
+import { feedChain, keeperChain, kybApprover, payoutChain } from "./chain.js";
+import { claimOwedPayouts } from "./payouts.js";
 import {
   expireQuotes,
   markDeposits,
@@ -130,6 +132,15 @@ if (chain) {
   log.warn(
     {},
     "No LockManager/Settlement or KEEPER_PRIVATE_KEY: quote expiry and settlement are off.",
+  );
+}
+
+// Payouts owed to Certa-held sandbox wallets (Settlement's float was short at settlement):
+// claimed into the wallet once the float covers them. Managed wallets exist only here.
+const payouts = config.env === "local" || config.env === "sandbox" ? payoutChain(config) : null;
+if (payouts) {
+  every("payouts", seconds("KEEPER_CLAIM_INTERVAL_S", 120), () =>
+    claimOwedPayouts(db, payouts, (cipher) => secretBox.open(cipher) as Hex, log),
   );
 }
 

@@ -20,6 +20,7 @@ import {
 } from "./sandbox.js";
 import { memoryIpLimiter, registerSite, type IpLimiter } from "./site.js";
 import { registerWebhooks } from "./webhooks.js";
+import { registerDeliveries } from "./deliveries.js";
 import { ApiError, errorBody } from "./errors.js";
 import { V1Router } from "./router.js";
 
@@ -146,6 +147,7 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
   registerCancel(router, lockDeps);
   registerLimits(router, lockDeps);
   registerWebhooks(router, { env: d.env, secretBox: d.secretBox });
+  registerDeliveries(router);
   registerSandbox(router, {
     env: d.env,
     chain: d.sandbox ?? null,

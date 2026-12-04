@@ -303,6 +303,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/webhooks/{id}/deliveries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Delivery log of an endpoint
+     * @description Every delivery to this endpoint, newest first, with each HTTP attempt: its outcome, the status your receiver answered, the error and when it started and ended. A delivery is `pending` until it succeeds, `failed` once retries stop (24 hours after the event) and `cancelled` if the endpoint was disabled first.
+     */
+    get: operations["listWebhookDeliveries"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/events": {
     parameters: {
       query?: never;
@@ -348,6 +368,26 @@ export interface paths {
     put?: never;
     /** Send an event to the webhook endpoints again */
     post: operations["replayEvent"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/events/{id}/deliveries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Deliveries of one event
+     * @description Every delivery of this event to your webhook endpoints (replays included), with each HTTP attempt. An event no endpoint wanted has none.
+     */
+    get: operations["listEventDeliveries"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1006,6 +1046,8 @@ export interface components {
       maturity: components["schemas"]["Timestamp"];
       createdAt: components["schemas"]["Timestamp"];
       openedAt?: components["schemas"]["Timestamp"] | null;
+      /** @description When the chain confirmed the lock (the block time of its creation), or null while pending. For a `managed` lock the API sets it, and `status: active`, from the transaction's receipt before it answers; for an `unsigned` lock it is set when the chain is next read (within about 15 seconds in the hosted sandbox). */
+      confirmedAt?: components["schemas"]["Timestamp"] | null;
       closedAt?: components["schemas"]["Timestamp"] | null;
       chain: {
         chainId: number;
@@ -1155,6 +1197,40 @@ export interface components {
       url: string;
       events: components["schemas"]["EventType"][];
       description?: string;
+    };
+    /** @enum {string} */
+    DeliveryStatus: "pending" | "succeeded" | "failed" | "cancelled";
+    WebhookDelivery: {
+      id: components["schemas"]["Uuid"];
+      eventId: components["schemas"]["Uuid"];
+      eventType: components["schemas"]["EventType"];
+      endpointId: components["schemas"]["Uuid"];
+      status: components["schemas"]["DeliveryStatus"];
+      attempts: number;
+      /** @description When a pending delivery is next tried; for a finished one, when it finished. */
+      nextAttemptAt: components["schemas"]["Timestamp"];
+      lastStatusCode: number | null;
+      lastError: string | null;
+      /** @description The event id, when this delivery is a replay of it. */
+      replayOf: components["schemas"]["Uuid"] | null;
+      createdAt: components["schemas"]["Timestamp"];
+      updatedAt: components["schemas"]["Timestamp"];
+      /** @description Each HTTP attempt, first to last. */
+      log: components["schemas"]["DeliveryAttempt"][];
+    };
+    DeliveryAttempt: {
+      attempt: number;
+      /**
+       * @description `delivered`: your receiver answered 2xx.
+       * @enum {string}
+       */
+      outcome: "delivered" | "failed";
+      /** @description What your receiver answered; null when no answer came (timeout, refused). */
+      httpStatus: number | null;
+      error: string | null;
+      startedAt: components["schemas"]["Timestamp"];
+      finishedAt: components["schemas"]["Timestamp"];
+      durationMs: number;
     };
     Webhook: components["schemas"]["WebhookFields"];
     WebhookFields: {
@@ -1993,6 +2069,42 @@ export interface operations {
       429: components["responses"]["RateLimited"];
     };
   };
+  listWebhookDeliveries: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+        startingAfter?: components["parameters"]["StartingAfter"];
+        status?: components["schemas"]["DeliveryStatus"];
+      };
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of deliveries, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page"] & {
+            data: components["schemas"]["WebhookDelivery"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
   listEvents: {
     parameters: {
       query?: {
@@ -2090,6 +2202,38 @@ export interface operations {
       404: components["responses"]["NotFound"];
       409: components["responses"]["Conflict"];
       422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  listEventDeliveries: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The event's deliveries, oldest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            data: components["schemas"]["WebhookDelivery"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
       429: components["responses"]["RateLimited"];
     };
   };

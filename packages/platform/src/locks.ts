@@ -19,6 +19,8 @@ export type ApiLockRow = {
   /** The partner's own label (off-chain only). */
   reference: string | null;
   createdAt: Date;
+  /** When the chain confirmed the lock; rows read without it count as not yet confirmed. */
+  confirmedAt?: Date | null;
 };
 
 export type LockQuoteRow = {
@@ -70,6 +72,8 @@ export function lockData(a: ApiLockRow, q: LockQuoteRow, m: LockMirrorRow | null
     maturity: (m?.maturity ?? q.maturity).toISOString(),
     createdAt: a.createdAt.toISOString(),
     openedAt: m?.openedAt.toISOString() ?? null,
+    // From a managed lock's receipt, the API knows this before the indexer mirrors the lock.
+    confirmedAt: (a.confirmedAt ?? m?.openedAt)?.toISOString() ?? null,
     closedAt: m?.closedAt?.toISOString() ?? null,
     chain: {
       chainId: m?.chainId ?? chainId,
@@ -113,7 +117,12 @@ export async function linkLockChange(
     const a = existing
       ? await tx.apiLock.update({
           where: { id: existing.id },
-          data: { status: "active", lockId: m.id },
+          // The API may have confirmed it first, from the receipt of a lock it sent (managed).
+          data: {
+            status: "active",
+            lockId: m.id,
+            confirmedAt: existing.confirmedAt ?? m.openedAt,
+          },
         })
       : await tx.apiLock.create({
           data: {
@@ -126,6 +135,7 @@ export async function linkLockChange(
             execution: "unsigned",
             status: "active",
             lockId: m.id,
+            confirmedAt: m.openedAt,
             createdAt: now,
           },
         });

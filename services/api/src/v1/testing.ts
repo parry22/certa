@@ -77,7 +77,12 @@ export interface Harness {
   /** What managed execution sent, by wallet key; set `failSends` to make the chain refuse. */
   sends: Array<{ key: string; calls: TxCall[] }>;
   /** `usedNonces`: quote nonces LockManager has seen, from createLock calls sent. */
-  chain: LockChain & { failSends: boolean; usedNonces: Set<bigint> };
+  chain: LockChain & {
+    failSends: boolean;
+    usedNonces: Set<bigint>;
+    /** Set: managed locks are confirmed from their receipts at this time (the fast path). */
+    confirmAt: Date | null;
+  };
   /** The sandbox chain: time travel calls and faucet sends are recorded; set the balances. */
   sandbox: SandboxChain & {
     advanced: Array<{ onchainId: bigint; maturity: bigint }>;
@@ -137,6 +142,11 @@ export function harness(
     eurc: config.tokens.EURC.address as Address,
     failSends: false,
     usedNonces: new Set(),
+    confirmAt: null,
+    async lockCreatedIn(_tx, nonce) {
+      if (!chain.confirmAt || !chain.usedNonces.has(nonce)) return null;
+      return { onchainId: nonce, confirmedAt: chain.confirmAt };
+    },
     async quoteNonceUsed(nonce) {
       return chain.usedNonces.has(nonce);
     },

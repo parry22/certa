@@ -451,6 +451,9 @@ model ApiLock {
   status          String
   /// The mirror row, once the chain has the lock.
   lockId          String?  @unique @map("lock_id") @db.Uuid
+  /// When the chain confirmed the lock (the block time of LockCreated). Set by the API from the
+  /// receipt of a lock it sent itself (managed), or by the indexer, whichever comes first.
+  confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz(3)
   /// Transactions Certa sent for managed execution.
   submittedTxs    String[] @default([]) @map("submitted_txs")
   /// The last warnings sent, so a reminder or deposit.low goes out once.
@@ -518,7 +521,28 @@ model WebhookDelivery {
 
   @@index([status, nextAttemptAt])
   @@index([eventId])
+  @@index([endpointId, createdAt])
   @@map("webhook_delivery")
+}
+
+/// One HTTP attempt of a webhook delivery: the delivery log (GET /v1/webhooks/{id}/deliveries).
+/// Append-only, written by the delivery worker after each send.
+model WebhookDeliveryAttempt {
+  id          String   @id @default(uuid()) @db.Uuid
+  deliveryId  String   @map("delivery_id") @db.Uuid
+  /// 1 for the first attempt; the delivery's `attempts` when it was claimed.
+  attempt     Int
+  /// delivered (a 2xx answer) | failed
+  outcome     String
+  /// The receiver's HTTP status; null when no answer came (timeout, refused address).
+  httpStatus  Int?     @map("http_status")
+  error       String?
+  startedAt   DateTime @map("started_at") @db.Timestamptz(3)
+  finishedAt  DateTime @map("finished_at") @db.Timestamptz(3)
+  durationMs  Int      @map("duration_ms")
+
+  @@unique([deliveryId, attempt])
+  @@map("webhook_delivery_attempt")
 }
 
 /// Idempotency-Key records, kept 24 hours.
