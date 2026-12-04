@@ -8,4 +8,10 @@ if [ -n "$bad" ]; then
   echo "SandboxLockManager is referenced outside the sandbox: $bad" >&2
   exit 1
 fi
+# The same for window locks' time travel (2026-12-04).
+bad=$(grep -rl "SandboxWindowLockManager" src script | grep -v -e '^src/sandbox/' -e '^script/DeploySandboxWindowLocks.s.sol$' || true)
+if [ -n "$bad" ]; then
+  echo "SandboxWindowLockManager is referenced outside the sandbox: $bad" >&2
+  exit 1
+fi
 echo "sandbox isolation ok"

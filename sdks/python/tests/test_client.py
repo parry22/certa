@@ -224,6 +224,46 @@ def test_lock_reference_max_cost_and_partner_activation():
     assert json.loads(calls[4].content) == {"payout": "0x02"}
 
 
+def test_hedge_rules_create_run_next_pause_and_archive():
+    calls = []
+    rule = {"id": "r1", "status": "active"}
+    certa = make(
+        [
+            httpx.Response(201, json=rule),
+            httpx.Response(200, json={"id": "run1", "outcome": "ok", "lockId": "l1"}),
+            httpx.Response(200, json={"data": [], "hasMore": False, "nextCursor": None}),
+            httpx.Response(200, json={**rule, "status": "paused"}),
+            httpx.Response(200, json={**rule, "status": "archived"}),
+        ],
+        calls,
+    )
+    created = certa.hedge_rules.create(
+        customerId="c1",
+        name="Payroll",
+        pair="USDC/EURC",
+        side="sell_base",
+        amount="10000000",
+        amountCurrency="EURC",
+        hedgeBps=7000,
+        cadence={"type": "monthly", "dayOfMonth": 25},
+        tenorSeconds=2592000,
+    )
+    assert created["id"] == "r1"
+    assert str(calls[0].url) == "http://api.test/v1/hedge-rules"
+    assert json.loads(calls[0].content)["hedgeBps"] == 7000
+    assert calls[0].headers["Idempotency-Key"]
+    run = certa.sandbox.run_hedge_rule_next("r1")
+    assert run["outcome"] == "ok"
+    assert str(calls[1].url) == "http://api.test/v1/sandbox/hedge-rules/r1/run-next"
+    certa.hedge_rules.runs("r1", limit=5)
+    assert calls[2].url.path == "/v1/hedge-rules/r1/runs"
+    assert calls[2].url.params["limit"] == "5"
+    assert certa.hedge_rules.pause("r1")["status"] == "paused"
+    assert json.loads(calls[3].content) == {"status": "paused"}
+    assert certa.hedge_rules.archive("r1")["status"] == "archived"
+    assert calls[4].method == "DELETE"
+
+
 def test_sign_in_with_google_returns_the_session_from_set_cookie():
     calls = []
     me = {"id": "u1", "email": "a@example.com", "platformAdmin": False, "organisations": []}
@@ -301,3 +341,36 @@ def test_on_behalf_of_header_only_when_given():
     certa.request("GET", "/v1/limits")
     assert calls[0].headers["certa-on-behalf-of"] == "org_123"
     assert "certa-on-behalf-of" not in calls[1].headers
+
+
+def test_window_lock_drawdowns_and_time_travel():
+    calls = []
+    page = {"data": [{"id": "d1", "seq": 1}], "hasMore": False, "nextCursor": None}
+    certa = make(
+        [
+            httpx.Response(200, json={"id": "l1", "window": {"windowStart": "t"}}),
+            httpx.Response(200, json={"lockId": "l1", "usdcAmount": "250000000"}),
+            httpx.Response(200, json=page),
+        ],
+        calls,
+    )
+    certa.sandbox.advance("l1", "window_start")
+    assert json.loads(calls[0].content) == {"to": "window_start"}
+    d = certa.locks.drawdown("l1", "250000000", execution="managed")
+    assert d["usdcAmount"] == "250000000"
+    assert str(calls[1].url) == "http://api.test/v1/locks/l1/drawdowns"
+    assert json.loads(calls[1].content) == {"usdcAmount": "250000000", "execution": "managed"}
+    assert calls[1].headers["idempotency-key"]
+    assert certa.locks.drawdowns("l1", limit=5)["data"][0]["seq"] == 1
+    assert calls[2].method == "GET"
+    assert calls[2].url.params["limit"] == "5"
+
+
+def test_delivery_log_reads():
+    calls = []
+    page = {"data": [], "hasMore": False, "nextCursor": None}
+    certa = make([httpx.Response(200, json=page), httpx.Response(200, json={"data": []})], calls)
+    assert certa.webhooks.deliveries("we_1", status="failed", limit=10) == page
+    assert certa.events.deliveries("ev_1") == {"data": []}
+    assert str(calls[0].url) == "http://api.test/v1/webhooks/we_1/deliveries?status=failed&limit=10"
+    assert str(calls[1].url) == "http://api.test/v1/events/ev_1/deliveries"

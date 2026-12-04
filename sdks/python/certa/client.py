@@ -36,8 +36,11 @@ from .models import (
     Cancellation,
     Customer,
     CustomerToken,
+    DrawdownResult,
     Event,
     FaucetGrant,
+    HedgeRule,
+    HedgeRuleRun,
     Kyb,
     Limits,
     Lock,
@@ -51,6 +54,7 @@ from .models import (
     Scenario,
     SettlementPreview,
     Webhook,
+    WebhookDelivery,
     WebhookWithSecret,
 )
 from .models import (
@@ -182,6 +186,29 @@ class Locks(_Resource):
             "GET", f"/v1/locks/{lock_id}/preview", query={"marketRate": market_rate}
         )
 
+    def drawdown(
+        self,
+        lock_id: str,
+        usdc_amount: str,
+        *,
+        execution: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> DrawdownResult:
+        """Window locks: settle usdc_amount (USDC minor units) of the USDC leg now, at the
+        locked rate, inside the window. Returns the amounts, what will be left, and the
+        transactions to sign (unsigned) or those Certa sent (managed)."""
+        body = _clean({"usdcAmount": usdc_amount, "execution": execution})
+        return self._c.request(
+            "POST",
+            f"/v1/locks/{lock_id}/drawdowns",
+            body=body,
+            idempotency_key=idempotency_key,
+        )
+
+    def drawdowns(self, lock_id: str, **query: Any) -> Page:
+        """A window lock's confirmed drawdowns, newest first (limit, startingAfter)."""
+        return self._c.request("GET", f"/v1/locks/{lock_id}/drawdowns", query=query)
+
     def wait_for(
         self,
         lock_id: str,
@@ -298,6 +325,10 @@ class Webhooks(_Resource):
     def delete(self, webhook_id: str) -> None:
         self._c.request("DELETE", f"/v1/webhooks/{webhook_id}")
 
+    def deliveries(self, webhook_id: str, **query: Any) -> Page:
+        """The endpoint's delivery log: each delivery, newest first, with every HTTP attempt."""
+        return self._c.request("GET", f"/v1/webhooks/{webhook_id}/deliveries", query=query)
+
     def rotate_secret(
         self, webhook_id: str, *, idempotency_key: str | None = None
     ) -> WebhookWithSecret:
@@ -315,6 +346,10 @@ class Events(_Resource):
 
     def get(self, event_id: str) -> Event:
         return self._c.request("GET", f"/v1/events/{event_id}")
+
+    def deliveries(self, event_id: str) -> dict[str, builtins.list[WebhookDelivery]]:
+        """Every delivery of the event to your endpoints, with each HTTP attempt."""
+        return self._c.request("GET", f"/v1/events/{event_id}/deliveries")
 
     def replay(self, event_id: str, *, idempotency_key: str | None = None) -> Any:
         return self._c.request(
@@ -363,7 +398,9 @@ class Sandbox(_Resource):
     def advance(
         self, lock_id: str, to: str = "maturity", *, idempotency_key: str | None = None
     ) -> LockWithTransactions:
-        """Move a lock's maturity to now (to="maturity") or past its grace (to="grace_end")."""
+        """Move a lock's maturity to now (to="maturity") or past its grace (to="grace_end").
+        A window lock moves its window too, and can go to "window_start" (the window opens
+        now) or "mid_window" (now is halfway through it)."""
         return self._c.request(
             "POST",
             f"/v1/sandbox/locks/{lock_id}/advance",
@@ -398,6 +435,49 @@ class Sandbox(_Resource):
             body=_clean({"payout": payout}),
             idempotency_key=idempotency_key,
         )
+
+    def run_hedge_rule_next(self, rule_id: str) -> HedgeRuleRun:
+        """Run a hedge rule's next payment now instead of waiting for its schedule."""
+        return self._c.request("POST", f"/v1/sandbox/hedge-rules/{rule_id}/run-next")
+
+
+class HedgeRules(_Resource):
+    """Standing rules ("hedge 70% of monthly euro payroll") the scheduler quotes and locks."""
+
+    def create(self, *, idempotency_key: str | None = None, **body: Any) -> HedgeRule:
+        """Fields as in the API (camelCase): customerId, name, pair, side, amount,
+        amountCurrency, hedgeBps, cadence, tenorSeconds, execution, maxPerRunUsdc."""
+        return self._c.request(
+            "POST", "/v1/hedge-rules", body=body, idempotency_key=idempotency_key
+        )
+
+    def get(self, rule_id: str) -> HedgeRule:
+        return self._c.request("GET", f"/v1/hedge-rules/{rule_id}")
+
+    def list(self, **query: Any) -> Page:
+        """Filters as in the API: customerId, status."""
+        return self._c.request("GET", "/v1/hedge-rules", query=query)
+
+    def update(self, rule_id: str, *, idempotency_key: str | None = None, **body: Any) -> HedgeRule:
+        """Change name, amount, hedgeBps, maxPerRunUsdc or status (active, paused)."""
+        return self._c.request(
+            "POST", f"/v1/hedge-rules/{rule_id}", body=body, idempotency_key=idempotency_key
+        )
+
+    def pause(self, rule_id: str) -> HedgeRule:
+        return self.update(rule_id, status="paused")
+
+    def resume(self, rule_id: str) -> HedgeRule:
+        """Active again from the next payment that is still far enough away to lock."""
+        return self.update(rule_id, status="active")
+
+    def archive(self, rule_id: str) -> HedgeRule:
+        """Stop the rule for good; it and its runs stay readable."""
+        return self._c.request("DELETE", f"/v1/hedge-rules/{rule_id}")
+
+    def runs(self, rule_id: str, **query: Any) -> Page:
+        """The rule's runs, newest first: one per payment it reached."""
+        return self._c.request("GET", f"/v1/hedge-rules/{rule_id}/runs", query=query)
 
 
 class Account(_Resource):
@@ -479,6 +559,7 @@ class Certa:
         self.webhooks = Webhooks(self)
         self.events = Events(self)
         self.sandbox = Sandbox(self)
+        self.hedge_rules = HedgeRules(self)
         self.account = Account(self)
         self.api_keys = ApiKeys(self)
 

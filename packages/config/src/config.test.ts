@@ -202,3 +202,60 @@ describe("mockPricesAllowed (decision 2026-12-03: mock prices in the sandbox onl
     expect(mockPricesAllowed({ ...c, chain: { ...c.chain, id: 5042 } })).toBe(false);
   });
 });
+
+describe("the simulated hedging market (decision 2026-12-04)", () => {
+  const base = { DATABASE_URL: "postgres://x", REDIS_URL: "redis://x" };
+  const sim = { CERTA_ADAPTER_PRICE_FEED: "sim", CERTA_ADAPTER_FX_VENUE: "sim" };
+  it("is allowed locally and in the sandbox deployment on Arc testnet", () => {
+    expect(loadConfig({ ...base, ...sim }).adapters.fxVenue).toBe("sim");
+    const c = loadConfig(
+      { ...base, ...sim, CERTA_ENV: "sandbox", CERTA_DEPLOYMENT: "sandbox" },
+      { localDeploymentsFile: null },
+    );
+    expect(c.adapters.priceFeed).toBe("sim");
+  });
+  it("is refused on the main deployment and in staging", () => {
+    expect(() =>
+      loadConfig({ ...base, ...sim, CERTA_ENV: "sandbox" }, { localDeploymentsFile: null }),
+    ).toThrow(/sandbox only/);
+    expect(() =>
+      loadConfig(
+        { ...base, ...sim, CERTA_ENV: "staging", CERTA_DEPLOYMENT: "sandbox" },
+        { localDeploymentsFile: null },
+      ),
+    ).toThrow(/sandbox only/);
+  });
+  it("needs the feed and the venue together, and nothing else", () => {
+    expect(() => loadConfig({ ...base, CERTA_ADAPTER_PRICE_FEED: "sim" })).toThrow(/both/);
+    expect(() => loadConfig({ ...base, CERTA_ADAPTER_FX_VENUE: "sim" })).toThrow(/both/);
+    expect(() => loadConfig({ ...base, ...sim, CERTA_ADAPTER_KYB: "sim" })).toThrow(/only for/);
+  });
+});
+
+describe("HEDGE_MIN_NOTIONAL_MINOR", () => {
+  const base = { DATABASE_URL: "postgres://x", REDIS_URL: "redis://x" };
+  it("keeps the approved $5K when unset or empty", () => {
+    expect(loadConfig(base).hedging.rebalanceThresholdUsdcMinor).toBe("5000000000");
+    expect(
+      loadConfig({ ...base, HEDGE_MIN_NOTIONAL_MINOR: "" }).hedging.rebalanceThresholdUsdcMinor,
+    ).toBe("5000000000");
+  });
+  it("lowers the threshold so the sandbox hedges small locks", () => {
+    const c = loadConfig({ ...base, HEDGE_MIN_NOTIONAL_MINOR: "100000" });
+    expect(c.hedging.rebalanceThresholdUsdcMinor).toBe("100000");
+  });
+  it("refuses a value that is not whole minor units", () => {
+    expect(() => loadConfig({ ...base, HEDGE_MIN_NOTIONAL_MINOR: "0.5" })).toThrow(/whole/);
+    expect(() => loadConfig({ ...base, HEDGE_MIN_NOTIONAL_MINOR: "-1" })).toThrow(/whole/);
+  });
+  it("is refused in production", () => {
+    expect(() =>
+      loadConfig({
+        ...base,
+        CERTA_ENV: "production",
+        ALLOW_MAINNET: "true",
+        HEDGE_MIN_NOTIONAL_MINOR: "1",
+      }),
+    ).toThrow(/production/);
+  });
+});

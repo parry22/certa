@@ -12,6 +12,9 @@ import {
   parseWad,
   priceLock,
   reducesExposure,
+  signedBps,
+  signedDiv,
+  signedMul,
   sqrtWad,
   type PricingParams,
   type Side,
@@ -32,9 +35,9 @@ function readExamples(): Row[] {
   return lines.map((l) => Object.fromEntries(l.split(",").map((v, i) => [cols[i]!, v])));
 }
 
-describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2 at the on-chain caps", () => {
+describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2 at the on-chain caps, 2 with venue funding", () => {
   const rows = readExamples();
-  it("has 22 rows", () => expect(rows).toHaveLength(22));
+  it("has 24 rows", () => expect(rows).toHaveLength(24));
 
   for (const r of rows) {
     it(r.name!, () => {
@@ -42,7 +45,7 @@ describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2
         ...DEFAULT_PARAMS,
         feeBps: BigInt(r.fee_bps!),
         depositBps: BigInt(r.deposit_bps!),
-        fundingPerYear: bps(r.funding_bps_per_year!),
+        fundingPerYear: signedBps(r.funding_bps_per_year!),
       };
       const out = priceLock(
         {
@@ -73,9 +76,8 @@ describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2
       expect(out.depositMinor).toBe(minor(r.deposit!));
       expect(out.markupMinor).toBe(minor(r.markup!));
       expect(String(out.reducesExposure)).toBe(r.reduces_exposure!.toLowerCase());
-      expect(formatWad((out.hedgeCost * 10_000n) / 1n, 6).slice(0, 6)).toBe(
-        formatWad(bps(r.hedge_bps!) * 10_000n, 6).slice(0, 6),
-      );
+      // Signed: funding net of the forward points can make the hedge cost negative.
+      expect(Number(formatWad(out.hedgeCost * 10_000n, 6))).toBeCloseTo(Number(r.hedge_bps!), 5);
     });
   }
 });
@@ -160,6 +162,42 @@ describe("priceLock rules", () => {
     ).toThrow(/costs exceed/);
   });
 
+  it("prices off what the perp hedge locks: the rate leaves fees, slippage and buffer at any tenor", () => {
+    // Decision 2026-12-04: a hedge struck at spot that pays funding φ locks H = S / (1 ± φt). The
+    // quote charges funding net of the forward points, so N·(1 − R/H) (sell) or N·(R/H − 1)
+    // (buy) is the venue fee twice, the slippage and the buffer, whatever the carry.
+    for (const side of ["sell_base", "buy_base"] as const) {
+      for (const days of [1n, 30n, 180n, 365n]) {
+        for (const fundingBps of [0, 150, -150, 400]) {
+          const out = priceLock(
+            { side, notionalMinor: minor("50000"), tenorSeconds: days * 86400n },
+            base,
+            { ...DEFAULT_PARAMS, fundingPerYear: signedBps(fundingBps) },
+          );
+          const kept =
+            side === "sell_base"
+              ? WAD - div(out.rate * WAD, out.hedgeForward, "halfEven")
+              : div(out.rate * WAD, out.hedgeForward, "halfEven") - WAD;
+          const meant = 2n * DEFAULT_PARAMS.venueFee + out.slippage + out.buffer;
+          // Exact but for rounding to 18 decimals.
+          const gap = kept > meant ? kept - meant : meant - kept;
+          expect(gap, `${side} ${days}d funding ${fundingBps}`).toBeLessThan(10n ** 6n);
+          // Reported the old way too: rate = F × (1 ∓ (hedge cost + buffer)).
+          expect(out.hedgeCost - out.funding - out.slippage).toBe(2n * DEFAULT_PARAMS.venueFee);
+        }
+      }
+    }
+  });
+
+  it("charges the venue fee for both the hedge's fills", () => {
+    const out = priceLock(
+      { side: "sell_base", notionalMinor: minor("1000"), tenorSeconds: 3600n },
+      base,
+      DEFAULT_PARAMS,
+    );
+    expect(out.hedgeCost - out.funding - out.slippage).toBe(2n * DEFAULT_PARAMS.venueFee);
+  });
+
   it("reducesExposure", () => {
     expect(reducesExposure("sell_base", 10n, -20n)).toBe(true);
     expect(reducesExposure("sell_base", 50n, -20n)).toBe(false);
@@ -194,5 +232,109 @@ describe("fixed point", () => {
     expect(formatWad(-WAD, 2)).toBe("-1");
     expect(() => parseWad("-1")).toThrow();
     expect(() => parseWad("1e5")).toThrow();
+    expect(signedBps(-150)).toBe(-150n * BP);
+    expect(signedBps("0.5")).toBe(BP / 2n);
+  });
+  it("signed division rounds toward −∞ (floor) and +∞ (ceil)", () => {
+    expect(signedDiv(-7n, 2n, "floor")).toBe(-4n);
+    expect(signedDiv(-7n, 2n, "ceil")).toBe(-3n);
+    expect(signedDiv(7n, 2n, "ceil")).toBe(4n);
+    expect(signedMul(-WAD, 3n, "floor")).toBe(-3n);
+  });
+});
+
+describe("window locks (2026-12-04): the worst forward across the window", () => {
+  const mkt = {
+    spot: parseWad("0.918"),
+    volatility: parseWad("0.08"),
+    depthMinor: 10_000_000_000_000n,
+    netExposureMinor: 0n,
+  };
+  const DAY = 86_400n;
+  const req = (side: Side, windowStartSeconds?: bigint) => ({
+    side,
+    notionalMinor: 10_000_000_000n,
+    tenorSeconds: 90n * DAY,
+    ...(windowStartSeconds === undefined ? {} : { windowStartSeconds }),
+  });
+  // The hedge earns funding (negative φ): what it locks improves with time for a seller of
+  // USDC and worsens for a buyer, so the window start is the worse end for both.
+  const earns = { ...DEFAULT_PARAMS, fundingPerYear: -parseWad("0.02") };
+  // The hedge pays funding: maturity is the worse end for both.
+  const pays = { ...DEFAULT_PARAMS, fundingPerYear: parseWad("0.02") };
+
+  it("no funding: H is spot at both ends, so the rate is the plain lock's; F names the end", () => {
+    for (const side of ["sell_base", "buy_base"] as const) {
+      const plain = priceLock(req(side), mkt, DEFAULT_PARAMS);
+      const window = priceLock(req(side, 30n * DAY), mkt, DEFAULT_PARAMS);
+      expect(window.window!.hedgeForwardAtStart).toBe(window.window!.hedgeForwardAtMaturity);
+      expect(window.rate).toBe(plain.rate);
+    }
+    // USD rates above EUR rates: F falls with t; the seller's worse F is at maturity.
+    const sell = priceLock(req("sell_base", 30n * DAY), mkt, DEFAULT_PARAMS);
+    expect(sell.window!.forwardAtStart > sell.window!.forwardAtMaturity).toBe(true);
+    expect(sell.window!.worstEnd).toBe("maturity");
+    expect(sell.forward).toBe(sell.window!.forwardAtMaturity);
+    const buy = priceLock(req("buy_base", 30n * DAY), mkt, DEFAULT_PARAMS);
+    expect(buy.window!.worstEnd).toBe("window_start");
+    expect(buy.forward).toBe(buy.window!.forwardAtStart);
+  });
+
+  it("the hedge earns funding: the rate is built on H(windowStart), never better than the plain lock", () => {
+    const sellPlain = priceLock(req("sell_base"), mkt, earns);
+    const sell = priceLock(req("sell_base", 30n * DAY), mkt, earns);
+    expect(sell.window!.worstEnd).toBe("window_start");
+    expect(sell.hedgeForward).toBe(sell.window!.hedgeForwardAtStart);
+    expect(sell.forward).toBe(sell.window!.forwardAtStart);
+    expect(sell.rate < sellPlain.rate).toBe(true);
+    expect(sell.receiveMinor < sellPlain.receiveMinor).toBe(true);
+    const buyPlain = priceLock(req("buy_base"), mkt, earns);
+    const buy = priceLock(req("buy_base", 30n * DAY), mkt, earns);
+    expect(buy.window!.worstEnd).toBe("window_start");
+    expect(buy.rate > buyPlain.rate).toBe(true);
+    expect(buy.deliverMinor > buyPlain.deliverMinor).toBe(true);
+    // A window open from now: H(0) and F(0) are spot.
+    const fromNow = priceLock(req("buy_base", 0n), mkt, earns);
+    expect(fromNow.window!.hedgeForwardAtStart).toBe(mkt.spot);
+    expect(fromNow.window!.forwardAtStart).toBe(mkt.spot);
+    expect(fromNow.hedgeForward).toBe(mkt.spot);
+  });
+
+  it("the hedge pays funding: maturity is the worse end, so the window costs nothing extra", () => {
+    for (const side of ["sell_base", "buy_base"] as const) {
+      const plain = priceLock(req(side), mkt, pays);
+      const window = priceLock(req(side, 30n * DAY), mkt, pays);
+      expect(window.window!.worstEnd).toBe("maturity");
+      expect(window.rate).toBe(plain.rate);
+      expect(window.hedgeCost).toBe(plain.hedgeCost);
+    }
+  });
+
+  it("with EUR rates above USD rates the fair-forward ends swap (no funding)", () => {
+    const p = { ...DEFAULT_PARAMS, rateBase: parseWad("0.01"), rateQuote: parseWad("0.04") };
+    const sell = priceLock(req("sell_base", 30n * DAY), mkt, p);
+    expect(sell.forward).toBe(sell.window!.forwardAtStart);
+    const buy = priceLock(req("buy_base", 30n * DAY), mkt, p);
+    expect(buy.forward).toBe(buy.window!.forwardAtMaturity);
+  });
+
+  it("the round-trip venue fee and the hedge cost read against F at the chosen end", () => {
+    const w = priceLock(req("buy_base", 30n * DAY), mkt, earns);
+    const costs = 2n * earns.venueFee + w.slippage;
+    expect(w.hedgeCost).toBe(costs + w.funding);
+    expect(w.adjustment).toBe(w.hedgeCost + w.buffer);
+  });
+
+  it("the fee, deposit and buffer are those of the full notional and tenor", () => {
+    const plain = priceLock(req("sell_base"), mkt, DEFAULT_PARAMS);
+    const window = priceLock(req("sell_base", 45n * DAY), mkt, DEFAULT_PARAMS);
+    expect(window.feeMinor).toBe(plain.feeMinor);
+    expect(window.depositMinor).toBe(plain.depositMinor);
+    expect(window.buffer).toBe(plain.buffer);
+  });
+
+  it("refuses a window that opens at or after maturity", () => {
+    expect(() => priceLock(req("sell_base", 90n * DAY), mkt, DEFAULT_PARAMS)).toThrow(PricingError);
+    expect(() => priceLock(req("sell_base", -1n), mkt, DEFAULT_PARAMS)).toThrow(PricingError);
   });
 });

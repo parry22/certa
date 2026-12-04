@@ -8,7 +8,18 @@ import { decodeFunctionData, type Address, type Hex } from "viem";
 import { expect } from "vitest";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { loadConfig, type CertaConfig } from "@certa/config";
-import { MockVenue, SimClock, createAdapters, type EmailMessage } from "@certa/adapters";
+import {
+  MemoryMarketState,
+  MockVenue,
+  SimClock,
+  SimMarket,
+  SimPriceFeed,
+  SimVenue,
+  simVenueFundingBps,
+  createAdapters,
+  decimalToWad,
+  type EmailMessage,
+} from "@certa/adapters";
 import { parseMoney } from "@certa/money";
 import { createDb, type PrismaClient } from "@certa/db";
 import { specValidator } from "@certa/api-spec";
@@ -24,11 +35,13 @@ import {
   MemoryRateLimiter,
   MemoryRiskReader,
   createSigner,
+  createWindowCancelSigner,
   defaultParams,
 } from "@certa/quoting";
 import { buildApi } from "../app.js";
 import type { QuotingDeps } from "./quotes.js";
-import { LOCK_ABI, type LockChain, type TxCall } from "./locks.js";
+import type { HedgeRunnerDeps } from "../hedge-rules/runner.js";
+import { LOCK_ABI, WINDOW_LOCK_ABI, type LockChain, type TxCall } from "./locks.js";
 import {
   DEFAULT_FAUCET_FLOORS,
   memoryAlertGate,
@@ -46,8 +59,15 @@ export function conforms(opId: string, res: LightMyRequestResponse) {
 }
 
 export const LOCK_MANAGER = "0xC02E072328C2469Dee00E07AF5585E76322bd2b4" as Address;
+/** Window locks (2026-12-04): the harness's WindowLockManager and WindowSettlement. */
+export const WINDOW_LOCK_MANAGER = "0x00000000000000000000000000000000000057a1" as Address;
+export const WINDOW_SETTLEMENT = "0x00000000000000000000000000000000000057a2" as Address;
+/** WindowLockManager's ids start above this (as on-chain). */
+const WINDOW_ID_OFFSET = 1_000_000_000_000n;
 /** The /admin bearer token the harness's API accepts. */
 export const ADMIN_TOKEN = "a".repeat(40);
+/** The sandbox operator token (SANDBOX_OPS_TOKEN) the harness's API accepts. */
+export const OPS_TOKEN = "o".repeat(40);
 /** The Google OAuth client id the harness's API accepts ID tokens for. */
 export const GOOGLE_CLIENT = "certa-test.apps.googleusercontent.com";
 /** A local RSA key standing in for Google's: the harness's API trusts only its public half. */
@@ -67,6 +87,8 @@ export interface Harness {
   config: CertaConfig;
   clock: SimClock;
   risk: MemoryRiskReader;
+  /** The simulated hedging market (fixed EUR/USD 1.08, in memory). */
+  market: SimMarket;
   sent: EmailMessage[];
   /** How many more sandbox sign-ups the limiter allows. */
   setSignupsLeft(n: number): void;
@@ -77,7 +99,12 @@ export interface Harness {
   /** What managed execution sent, by wallet key; set `failSends` to make the chain refuse. */
   sends: Array<{ key: string; calls: TxCall[] }>;
   /** `usedNonces`: quote nonces LockManager has seen, from createLock calls sent. */
-  chain: LockChain & { failSends: boolean; usedNonces: Set<bigint> };
+  chain: LockChain & {
+    failSends: boolean;
+    usedNonces: Set<bigint>;
+    /** Set: managed locks are confirmed from their receipts at this time (the fast path). */
+    confirmAt: Date | null;
+  };
   /** The sandbox chain: time travel calls and faucet sends are recorded; set the balances. */
   sandbox: SandboxChain & {
     advanced: Array<{ onchainId: bigint; maturity: bigint }>;
@@ -88,12 +115,15 @@ export interface Harness {
   };
   /** The faucet's low-balance alerts (gate on the SimClock), and what they sent. */
   faucetAlerts: FaucetAlerts & { sent: Array<{ subject: string; text: string }> };
+  /** What the keeper's hedge-rule runner gets: the API's own quote engine and lock chain. */
+  hedgeRunner: HedgeRunnerDeps;
   post(
     path: string,
     body: unknown,
     headers?: Record<string, string>,
   ): Promise<LightMyRequestResponse>;
   get(path: string, headers?: Record<string, string>): Promise<LightMyRequestResponse>;
+  del(path: string, headers?: Record<string, string>): Promise<LightMyRequestResponse>;
   signIn(email?: string): Promise<string>;
   /** An ID token as Google would sign it for GOOGLE_CLIENT; `claims` override the defaults. */
   googleIdToken(claims?: Record<string, unknown>): Promise<string>;
@@ -110,11 +140,15 @@ export function harness(
     env?: "local" | "production";
     /** false: run without Google sign-in configured (GOOGLE_CLIENT_IDS unset). */
     google?: boolean;
+    /** true: quotes are priced on the simulated market (as with sim adapters), not mock feeds. */
+    simQuotes?: boolean;
     /**
      * false: magic-link sign-in off, as deployed without CERTA_MAGIC_LINK=1. On by default:
      * `signIn` (and so `partner`) signs in through it.
      */
     magicLink?: boolean;
+    /** How long routes wait for the indexer to mirror a lock (default 0: not at all). */
+    mirrorWaitMs?: number;
   } = {},
 ): Harness {
   const url = process.env.DATABASE_URL!;
@@ -133,10 +167,17 @@ export function harness(
     chainId: config.chain.id,
     lockManager: LOCK_MANAGER,
     settlement: "0x00000000000000000000000000000000005e771E",
+    windowLockManager: WINDOW_LOCK_MANAGER,
+    windowSettlement: WINDOW_SETTLEMENT,
     usdc: config.tokens.USDC.address as Address,
     eurc: config.tokens.EURC.address as Address,
     failSends: false,
     usedNonces: new Set(),
+    confirmAt: null,
+    async lockCreatedIn(_tx, nonce) {
+      if (!chain.confirmAt || !chain.usedNonces.has(nonce)) return null;
+      return { onchainId: nonce, confirmedAt: chain.confirmAt };
+    },
     async quoteNonceUsed(nonce) {
       return chain.usedNonces.has(nonce);
     },
@@ -145,8 +186,12 @@ export function harness(
         throw Object.assign(new Error("x"), { shortMessage: "execution reverted" });
       sends.push({ key, calls });
       for (const call of calls) {
-        const f = decodeFunctionData({ abi: LOCK_ABI, data: call.data });
-        if (f.functionName === "createLock") chain.usedNonces.add(f.args[0].nonce);
+        const abi = call.to === WINDOW_LOCK_MANAGER ? WINDOW_LOCK_ABI : LOCK_ABI;
+        const f = decodeFunctionData({ abi: [...LOCK_ABI, ...WINDOW_LOCK_ABI], data: call.data });
+        if (f.functionName === "createLock") {
+          const g = decodeFunctionData({ abi, data: call.data });
+          if (g.functionName === "createLock") chain.usedNonces.add(g.args[0].nonce);
+        }
       }
       return calls.map(
         (_, i) =>
@@ -196,19 +241,34 @@ export function harness(
       faucetAlerts.sent.push({ subject, text });
     },
   };
+  const market = new SimMarket({
+    state: new MemoryMarketState(clock),
+    clock,
+    reference: { kind: "fixed", eurUsd: decimalToWad("1.08") },
+    cacheMs: 0,
+  });
+  const simFeeds = [
+    new SimPriceFeed("sim-primary", market),
+    new SimPriceFeed("sim-secondary", market),
+  ];
   const quoting: QuotingDeps = {
     engine: {
       config,
       clock,
-      priceFeeds: adapters.priceFeeds,
-      venue: new MockVenue(adapters.scenario, adapters.priceFeeds[0]!, {
-        depth: parseMoney("2000000", "USDC"),
-      }),
+      priceFeeds: opts.simQuotes ? simFeeds : adapters.priceFeeds,
+      venue: opts.simQuotes
+        ? new SimVenue(adapters.scenario, simFeeds[0]!, {
+            fundingBps: simVenueFundingBps(config.pricing.model),
+          })
+        : new MockVenue(adapters.scenario, adapters.priceFeeds[0]!, {
+            depth: parseMoney("2000000", "USDC"),
+          }),
       risk,
-      signer: createSigner(KEY, config.chain.id, LOCK_MANAGER),
+      signer: createSigner(KEY, config.chain.id, LOCK_MANAGER, WINDOW_LOCK_MANAGER),
       limiter: new MemoryRateLimiter(opts.quotesPerMinute ?? 10_000),
       params: new MemoryParamsStore(defaultParams(config)),
     },
+    windowCancelSigner: createWindowCancelSigner(KEY, config.chain.id, WINDOW_LOCK_MANAGER),
     partnerActive: async (id) => partners.has(id),
   };
   const app = buildApi({
@@ -231,8 +291,19 @@ export function harness(
       sandbox,
       faucetAlerts,
       corsOrigins: ["https://docs.test"],
+      sandboxMarket: {
+        market,
+        venue: {
+          name: "sim-venue",
+          feeBps: 2,
+          fundingBps: simVenueFundingBps(config.pricing.model),
+        },
+        tokens: { admin: ADMIN_TOKEN, ops: OPS_TOKEN },
+      },
       signups: { take: () => signupsLeft-- > 0 },
       magicLink: opts.magicLink ?? true,
+      // Routes answer at once when a lock is not indexed yet (MIRROR_WAIT_MS in production).
+      mirrorWaitMs: opts.mirrorWaitMs ?? 0,
       google:
         opts.google === false
           ? null
@@ -297,12 +368,25 @@ export function harness(
     config,
     clock,
     risk,
+    market,
     sent,
     partners,
     sends,
     chain,
     sandbox,
     faucetAlerts,
+    hedgeRunner: {
+      db,
+      quoting,
+      locks: {
+        env: "local",
+        chain,
+        secretBox: new SecretBox(LOCAL_ENCRYPTION_KEY),
+        config,
+        quoting,
+      },
+      now: () => clock.now(),
+    },
     setSignupsLeft: (n: number) => {
       signupsLeft = n;
     },
@@ -311,6 +395,8 @@ export function harness(
     },
     post,
     get,
+    del: (path: string, headers: Record<string, string> = {}) =>
+      app.inject({ method: "DELETE", url: path, headers }),
     signIn,
     googleIdToken,
     partner,
@@ -321,11 +407,15 @@ export function harness(
   };
 }
 
-/** What the indexer does when LockCreated arrives: mirror row, link, active. */
+/**
+ * What the indexer does when LockCreated arrives: mirror row, link, active. A window quote's
+ * lock is a WindowLockManager lock (id above its offset, kind window, the window set).
+ */
 export async function activateLock(h: Harness, apiLockId: string) {
   const a = await h.db.apiLock.findUniqueOrThrow({ where: { id: apiLockId } });
   const q = await h.db.quote.findUniqueOrThrow({ where: { id: a.quoteId } });
-  const onchainId = String(Math.floor(Math.random() * 1e12));
+  const n = BigInt(Math.floor(Math.random() * 1e12));
+  const onchainId = String(q.windowStart ? WINDOW_ID_OFFSET + 1n + n : n);
   const m = await h.db.lock.create({
     data: {
       chainId: h.config.chain.id,
@@ -347,6 +437,7 @@ export async function activateLock(h: Harness, apiLockId: string) {
       openedAt: h.clock.now(),
       maturity: q.maturity,
       createTx: `0x${"cd".repeat(32)}`,
+      ...(q.windowStart ? { kind: "window", windowStart: q.windowStart } : {}),
     },
   });
   await h.db.apiLock.update({ where: { id: a.id }, data: { status: "active", lockId: m.id } });

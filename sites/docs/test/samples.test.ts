@@ -271,6 +271,7 @@ describe("Python snippets call what sdks/python has", () => {
 
   const snippets = {
     "guides/webhooks.py#verify": guideSample("webhooks.py", "verify"),
+    "guides/window-locks.py#drawdown": guideSample("window-locks.py", "drawdown"),
     "quickstart.py": quickstartSamples().python,
   };
   for (const [name, snippet] of Object.entries(snippets)) {

@@ -7,6 +7,7 @@ import {
   LOCAL_ENCRYPTION_KEY,
   SecretBox,
   customerView,
+  drawdownData,
   emit,
   eventView,
   lockData,
@@ -14,6 +15,7 @@ import {
   sign,
   type EventType,
 } from "@certa/platform";
+import { runView } from "../hedge-rules/views.js";
 import { conforms, harness, type Harness } from "./testing.js";
 import { urlPolicyFor } from "./webhooks.js";
 
@@ -87,13 +89,66 @@ describe("webhooks in the spec", () => {
     kybStatus: "approved",
     createdAt: T,
   };
+  /** A hedge rule's run, as the keeper's hedge-rules job records it. */
+  const run = (outcome: string) =>
+    runView(
+      {
+        id: randomUUID(),
+        ruleId: randomUUID(),
+        mode: "test",
+        slotAt: T,
+        scheduledAt: T,
+        firedAt: T,
+        finishedAt: T,
+        trigger: "schedule",
+        outcome,
+        attempts: 1,
+        targetAmount: dec("700000"),
+        usdcNotional: outcome === "ok" ? dec("762000") : null,
+        capped: false,
+        quoteId: outcome === "ok" ? quote.id : null,
+        lockId: outcome === "ok" ? randomUUID() : null,
+        errorCode: outcome === "ok" ? null : "LIMIT_EXCEEDED",
+        reason: outcome === "ok" ? null : "Over the limit.",
+        createdAt: T,
+      } as never,
+      {
+        customerId: quote.customerId,
+        pair: "USDC/EURC",
+        side: "sell_base",
+        amountCurrency: "EURC",
+      },
+    );
   /** The object each event type carries, as the keeper, indexer and KYB job build it. */
   const dataOf = (type: EventType): Record<string, unknown> =>
-    type === "quote.expired"
-      ? quoteData(quote as never, "expired", A)
-      : type === "customer.kyb_updated"
-        ? customerView(customer)
-        : lockData(apiLock(type === "lock.created" ? "Payroll Jan 2027" : null), quote, mirror, 1);
+    type === "hedge_rule.failed"
+      ? run("refused")
+      : type.startsWith("hedge_rule.")
+        ? run("ok")
+        : type === "quote.expired"
+          ? quoteData(quote as never, "expired", A)
+          : type === "customer.kyb_updated"
+            ? customerView(customer)
+            : type === "lock.drawdown"
+              ? {
+                  ...lockData(apiLock(null), quote, mirror, 1),
+                  drawdown: drawdownData({
+                    id: randomUUID(),
+                    seq: 1,
+                    usdcAmount: { toFixed: () => "250000000" },
+                    deliverAmount: { toFixed: () => "250000000" },
+                    receiveAmount: { toFixed: () => "229500000" },
+                    depositReleased: { toFixed: () => "12500000" },
+                    txHash: `0x${"ab".repeat(32)}`,
+                    at: T,
+                  }),
+                }
+              : lockData(
+                  apiLock(type === "lock.created" ? "Payroll Jan 2027" : null),
+                  quote,
+                  mirror,
+                  1,
+                );
 
   it("has one webhook per event type the code emits", () => {
     expect(Object.keys(spec.webhooks as object).sort()).toEqual([...EVENT_TYPES].sort());

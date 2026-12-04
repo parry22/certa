@@ -21,6 +21,11 @@
  * 6, 12 hours). A delivery is failed for good once its next attempt would fall more than
  * RETRY_WINDOW_MS (24 hours) after the event (after the replay request, for a replay).
  * Deliveries to a disabled or deleted endpoint are cancelled.
+ *
+ * The delivery log: every HTTP attempt is recorded in `webhook_delivery_attempt` (outcome
+ * `delivered` or `failed`, the receiver's status, the error, start and end), whatever happens to
+ * the fenced write after it, since the attempt reached the receiver either way. Recording never
+ * fails a delivery: an error writing the log row goes to `onLogError` and is dropped.
  */
 import type { PrismaClient } from "@certa/db";
 import type { SecretBox } from "./secrets.js";
@@ -75,7 +80,12 @@ export interface DeliverOptions {
   leaseMs?: number;
   /** Only this organisation's endpoints (tests, or a per-tenant worker). */
   organisationId?: string;
+  /** Told when an attempt could not be written to the delivery log (the delivery goes on). */
+  onLogError?: (err: unknown) => void;
 }
+
+/** What one HTTP attempt came to, as the delivery log records it. */
+export type AttemptOutcome = "delivered" | "failed";
 
 export interface DeliverRun {
   claimed: number;
@@ -180,8 +190,9 @@ export async function deliverDue(db: PrismaClient, o: DeliverOptions): Promise<D
       }
 
       let result: SendResult;
+      const startedAt = now();
       try {
-        const sendAt = now();
+        const sendAt = startedAt;
         const secrets = [o.secretBox.open(endpoint.secretCipher)];
         if (
           endpoint.previousSecretCipher &&
@@ -198,6 +209,23 @@ export async function deliverDue(db: PrismaClient, o: DeliverOptions): Promise<D
       }
 
       const done = now();
+      const attemptError = result.ok
+        ? null
+        : (result.error ?? `HTTP ${result.status}`).slice(0, MAX_ERROR_LENGTH);
+      await db.webhookDeliveryAttempt
+        .create({
+          data: {
+            deliveryId: c.id,
+            attempt: c.attempts,
+            outcome: (result.ok ? "delivered" : "failed") satisfies AttemptOutcome,
+            httpStatus: result.status,
+            error: attemptError,
+            startedAt,
+            finishedAt: done,
+            durationMs: Math.max(0, done.getTime() - startedAt.getTime()),
+          },
+        })
+        .catch((err: unknown) => o.onLogError?.(err));
       if (result.ok) {
         const wrote = await finish(c, {
           status: "succeeded",

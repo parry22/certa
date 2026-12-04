@@ -1,6 +1,13 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "@certa/db";
-import { LOCK_MANAGER_EVENTS, RISK_MANAGER_EVENTS, SETTLEMENT_EVENTS, pairIdOf } from "./chain.js";
+import {
+  LOCK_MANAGER_EVENTS,
+  RISK_MANAGER_EVENTS,
+  SETTLEMENT_EVENTS,
+  WINDOW_LOCK_ID_OFFSET,
+  WINDOW_LOCK_MANAGER_EVENTS,
+  pairIdOf,
+} from "./chain.js";
 import { PrismaLockSource, type Db } from "./prisma.js";
 import { encodeAbiParameters, encodeEventTopics, getAbiItem, type Address, type Hex } from "viem";
 import { Indexer, eventStreams, type RawLog } from "./indexer.js";
@@ -270,6 +277,124 @@ describe.skipIf(!url)("indexer", { timeout: 30_000 }, () => {
       expect(await tx.chainEvent.count({ where: { chainId: CHAIN } })).toBe(2);
     });
   });
+  it("mirrors window locks from WindowLockManager: the window, each drawdown, the remainder", async () => {
+    await inTx(async (tx) => {
+      const WLM = "0x00000000000000000000000000000000000000dd" as Address;
+      const wencode = (eventName: string, args: Record<string, unknown>) => {
+        const item = getAbiItem({ abi: WINDOW_LOCK_MANAGER_EVENTS, name: eventName } as never) as {
+          inputs: readonly { name?: string; type: string; indexed?: boolean }[];
+        };
+        const topics = encodeEventTopics({
+          abi: WINDOW_LOCK_MANAGER_EVENTS,
+          eventName,
+          args,
+        } as never) as [Hex, ...Hex[]];
+        const inputs = item.inputs.filter((i) => !i.indexed);
+        const data = encodeAbiParameters(inputs, inputs.map((i) => args[i.name!]) as never);
+        return { topics, data };
+      };
+      const id = WINDOW_LOCK_ID_OFFSET + 1n;
+      const usdc = 1_000_000_000n; // 1,000 USDC, sell_base at 0.918
+      const c = created(id, 0, usdc); // same event and tuple as LockManager's
+      const at = (l: RawLog): RawLog => ({ ...l, address: WLM });
+      const logs = [
+        at(log(10n, 0, c)),
+        at(log(10n, 1, wencode("LockWindow", { lockId: id, windowStart: 500n }))),
+        at(
+          log(
+            11n,
+            0,
+            wencode("LockDrawdown", {
+              lockId: id,
+              usdcAmount: 250_000_000n,
+              deliverAmount: 250_000_000n,
+              receiveAmount: 229_500_000n,
+              depositReleased: 12_500_000n,
+              reserve: 75_000_000n,
+            }),
+          ),
+        ),
+        at(
+          log(
+            12n,
+            0,
+            wencode("LockDrawdown", {
+              lockId: id,
+              usdcAmount: 750_000_000n,
+              deliverAmount: 750_000_000n,
+              receiveAmount: 688_500_000n,
+              depositReleased: 37_500_000n,
+              reserve: 0n,
+            }),
+          ),
+        ),
+        at(log(12n, 1, wencode("LockClosed", { lockId: id, status: 2 }))),
+      ];
+      const changes: string[] = [];
+      const hedged: string[] = [];
+      const indexer = new Indexer({
+        db: tx,
+        transact: (fn) => fn(tx),
+        source: {
+          head: async () => 20n,
+          logs: async (address, from, to) =>
+            logs.filter(
+              (l) => l.address === address && l.blockNumber >= from && l.blockNumber <= to,
+            ),
+        },
+        chainId: CHAIN,
+        lockManager: LM,
+        windowLockManager: WLM,
+        startBlock: 5n,
+        confirmations: 0n,
+        batchBlocks: 1n, // one block per batch: the mirror is checked between drawdowns below
+        onLockEvent: async (pair) => {
+          hedged.push(pair);
+        },
+        onLockChange: async (t, ch) => {
+          // A window lock is reported once its window is known.
+          const row = await t.lock.findUniqueOrThrow({ where: { id: ch.mirrorId } });
+          changes.push(`${ch.kind}:${row.windowStart?.getTime() ?? "none"}:${row.usdcNotional}`);
+        },
+      });
+      expect(await indexer.poll()).toBe(5);
+      expect(changes).toEqual([
+        "created:500000:1000000000",
+        "drawdown:500000:750000000",
+        "drawdown:500000:0",
+        "closed:500000:0",
+      ]);
+      const row = await tx.lock.findUniqueOrThrow({
+        where: { chainId_onchainId: { chainId: CHAIN, onchainId: id.toString() } },
+      });
+      expect(row).toMatchObject({ kind: "window", status: "settled", drawdowns: 2 });
+      expect(row.drawnUsdc.toFixed()).toBe("1000000000");
+      for (const f of ["usdcNotional", "deliverAmount", "receiveAmount", "deposit", "reserve"]) {
+        expect((row as unknown as Record<string, { toFixed(): string }>)[f]!.toFixed()).toBe("0");
+      }
+      const rows = await tx.lockDrawdown.findMany({
+        where: { lockId: row.id },
+        orderBy: { seq: "asc" },
+      });
+      expect(rows.map((r) => [r.seq, r.usdcAmount.toFixed(), r.reserveAfter.toFixed()])).toEqual([
+        [1, "250000000", "75000000"],
+        [2, "750000000", "0"],
+      ]);
+      expect(hedged).toContain("USDC/EURC");
+      expect(await indexer.cursor(tx, indexer.windowCursorId!)).toBe(20n);
+      // Replays change nothing.
+      await tx.indexerCursor.update({
+        where: { id: indexer.windowCursorId! },
+        data: { blockNumber: 4n },
+      });
+      await indexer.poll();
+      expect(await tx.lockDrawdown.count({ where: { lockId: row.id } })).toBe(2);
+      expect(changes).toHaveLength(4);
+      const contracts = await tx.chainEvent.findMany({ where: { chainId: CHAIN } });
+      expect(new Set(contracts.map((e) => e.contract))).toEqual(new Set(["WindowLockManager"]));
+    });
+  });
+
   it("refuses a database that already mirrors another LockManager's locks on the chain", async () => {
     await inTx(async (tx) => {
       const deps = (lockManager: Address) => ({

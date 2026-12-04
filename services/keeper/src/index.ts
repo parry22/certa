@@ -7,10 +7,12 @@
  * - deposit.low at 80% of the deposit, re-armed below 60% (decision P7);
  * - settlement at maturity, defaults after grace outside production (decision P8);
  * - expired idempotency keys;
- * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03).
+ * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03);
+ * - hedge rules: each due payment quoted and locked once (2026-12-04);
+ * - sandbox and local only: payouts owed to Certa-held wallets, claimed once the float has them.
  */
 import type { Hex } from "viem";
-import { createAdapters, systemClock } from "@certa/adapters";
+import { RedisMarketState, createAdapters, simOptionsFromEnv, systemClock } from "@certa/adapters";
 import { loadConfig, mockPricesAllowed } from "@certa/config";
 import { createDb, requireAppRole } from "@certa/db";
 import {
@@ -22,8 +24,10 @@ import {
   urlPolicyFor,
 } from "@certa/platform";
 import { PrismaParamsStore, defaultParams, readSpot } from "@certa/quoting";
-import { startWorker } from "@certa/runtime";
-import { feedChain, keeperChain, kybApprover } from "./chain.js";
+import { createRedis, startWorker } from "@certa/runtime";
+import { hedgeRunnerFromEnv, runDueRules } from "@certa/api/hedge-rules";
+import { feedChain, keeperChain, kybApprover, payoutChain } from "./chain.js";
+import { claimOwedPayouts } from "./payouts.js";
 import {
   expireQuotes,
   markDeposits,
@@ -40,7 +44,20 @@ const config = loadConfig();
 const env = process.env;
 const db = createDb(config.databaseUrl);
 await requireAppRole(db, config.env);
-const adapters = createAdapters(config);
+// The simulated market (sandbox, sim adapters) is shared through Redis with the API and the
+// hedger, so the price pushed on-chain is the one they quote and fill at.
+const redis = config.adapters.priceFeed === "sim" ? createRedis(config.redisUrl) : null;
+const adapters = createAdapters(
+  config,
+  redis
+    ? {
+        sim: {
+          ...simOptionsFromEnv(env, config.pricing.model),
+          state: new RedisMarketState(redis, systemClock),
+        },
+      }
+    : {},
+);
 const secretBox = secretBoxFor(config.env, env.CERTA_ENCRYPTION_KEY);
 const keyOf = (name: string) =>
   (env[name] || (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
@@ -133,9 +150,46 @@ if (chain) {
   );
 }
 
+// Hedge rules (2026-12-04): every due payment of every active rule, quoted and locked through
+// the API's own code. Safe on any number of keepers: each payment is claimed once.
+const hedgeRedis = createRedis(config.redisUrl);
+const hedgeRules = hedgeRunnerFromEnv({ config, adapters, db, redis: hedgeRedis, log });
+if (!hedgeRules.quoting || !hedgeRules.locks.chain) {
+  log.warn(
+    {},
+    "No quote signer (PRICER_PRIVATE_KEY) or LockManager: managed hedge rules will fail with UNAVAILABLE; notify rules still run.",
+  );
+}
+every("hedge-rules", seconds("KEEPER_HEDGE_RULES_INTERVAL_S", 15), () => runDueRules(hedgeRules));
+onClose(() => hedgeRedis.disconnect());
+
+// Payouts owed to Certa-held sandbox wallets (Settlement's float was short at settlement):
+// claimed into the wallet once the float covers them. Managed wallets exist only here.
+// WindowSettlement (window locks) owes from its own float: claimed the same way.
+const payouts =
+  config.env === "local" || config.env === "sandbox"
+    ? (["Settlement", "WindowSettlement"] as const).flatMap((c) => payoutChain(config, c) ?? [])
+    : [];
+if (payouts.length) {
+  every("payouts", seconds("KEEPER_CLAIM_INTERVAL_S", 120), async () => {
+    const total = { claimed: 0, waiting: 0, failed: 0 };
+    for (const p of payouts) {
+      const r = await claimOwedPayouts(db, p, (cipher) => secretBox.open(cipher) as Hex, log);
+      total.claimed += r.claimed;
+      total.waiting += r.waiting;
+      total.failed += r.failed;
+    }
+    return total;
+  });
+}
+
 // Mock prices on chain: only where the API may quote on them (local runs and the sandbox
 // deployment on Arc testnet). Elsewhere the stand-in feeds are someone else's to feed.
-if (config.adapters.priceFeed === "mock" && mockPricesAllowed(config)) {
+// The simulated market follows the live EUR/USD price, so a move or shock set on it reaches the
+// stand-in feeds within a pass: PushedPriceFeed has no jump or heartbeat limit, and the keeper
+// pushes both feeds together (OracleAdapter refuses prices in the seconds between the two).
+const scriptedPrices = config.adapters.priceFeed === "mock" || config.adapters.priceFeed === "sim";
+if (scriptedPrices && mockPricesAllowed(config)) {
   const feederKey = keyOf("FEEDER_PRIVATE_KEY");
   const feeds = feederKey ? feedChain(config, feederKey) : null;
   if (feeds) {
@@ -152,4 +206,5 @@ if (config.adapters.priceFeed === "mock" && mockPricesAllowed(config)) {
 
 onClose(async () => {
   await db.$disconnect();
+  redis?.disconnect();
 });

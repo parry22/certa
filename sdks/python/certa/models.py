@@ -58,6 +58,7 @@ class QuoteRequest(TypedDict):
     usdcNotional: "Amount"
     tenorSeconds: NotRequired[int]
     maturity: NotRequired["Timestamp"]
+    windowStart: NotRequired["Timestamp"]
     customerId: "Uuid"
     wallet: NotRequired["Address"]
     receiver: NotRequired["Address"]
@@ -80,6 +81,7 @@ class Quote(TypedDict):
     partnerMarkup: "Amount"
     deposit: "Amount"
     maturity: "Timestamp"
+    windowStart: NotRequired[Union["Timestamp", None]]
     expiresAt: "Timestamp"
     createdAt: "Timestamp"
     status: Literal["open", "used", "expired"]
@@ -127,8 +129,10 @@ class Lock(TypedDict):
     partnerMarkup: "Amount"
     deposit: "Amount"
     maturity: "Timestamp"
+    window: NotRequired[Union["LockWindow", None]]
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
+    confirmedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
     chain: Dict[str, Any]
 
@@ -152,8 +156,10 @@ class LockFields(TypedDict):
     partnerMarkup: "Amount"
     deposit: "Amount"
     maturity: "Timestamp"
+    window: NotRequired[Union["LockWindow", None]]
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
+    confirmedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
     chain: Dict[str, Any]
 
@@ -177,12 +183,85 @@ class LockWithTransactions(TypedDict):
     partnerMarkup: "Amount"
     deposit: "Amount"
     maturity: "Timestamp"
+    window: NotRequired[Union["LockWindow", None]]
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
+    confirmedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
     chain: Dict[str, Any]
     transactions: List["Transaction"]
     submitted: List["TxHash"]
+
+
+class LockWindow(TypedDict):
+    windowStart: "Timestamp"
+    drawdowns: int
+    drawnUsdc: "Amount"
+    remaining: "WindowRemainder"
+
+
+class WindowRemainder(TypedDict):
+    usdcNotional: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    deposit: "Amount"
+
+
+class DrawdownRequest(TypedDict):
+    usdcAmount: "Amount"
+    execution: NotRequired["Execution"]
+
+
+class DrawdownResult(TypedDict):
+    lockId: "Uuid"
+    usdcAmount: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    depositReleased: "Amount"
+    remaining: "WindowRemainder"
+    transactions: List["Transaction"]
+    submitted: List["TxHash"]
+
+
+class Drawdown(TypedDict):
+    """One drawdown of a window lock, as the chain confirmed it."""
+
+    id: "Uuid"
+    seq: int
+    usdcAmount: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    depositReleased: "Amount"
+    txHash: "TxHash"
+    at: "Timestamp"
+
+
+class LockWithDrawdown(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    status: "LockStatus"
+    quoteId: "Uuid"
+    customerId: "Uuid"
+    reference: Union["LockReference", None]
+    pair: "Pair"
+    side: "Side"
+    wallet: "Address"
+    receiver: "Address"
+    usdcNotional: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    rate: "DecimalString"
+    fee: "Amount"
+    partnerMarkup: "Amount"
+    deposit: "Amount"
+    maturity: "Timestamp"
+    window: NotRequired[Union["LockWindow", None]]
+    createdAt: "Timestamp"
+    openedAt: NotRequired[Union["Timestamp", None]]
+    confirmedAt: NotRequired[Union["Timestamp", None]]
+    closedAt: NotRequired[Union["Timestamp", None]]
+    chain: Dict[str, Any]
+    drawdown: "Drawdown"
 
 
 class CancelRequest(TypedDict):
@@ -260,7 +339,7 @@ class Limits(TypedDict):
     remaining: "Amount"
     open: NotRequired["Amount"]
 
-EventType = Literal["quote.expired", "lock.created", "lock.maturing", "lock.settled", "lock.cancelled", "lock.defaulted", "deposit.low", "customer.kyb_updated"]
+EventType = Literal["quote.expired", "lock.created", "lock.maturing", "lock.settled", "lock.cancelled", "lock.defaulted", "lock.drawdown", "deposit.low", "customer.kyb_updated", "hedge_rule.fired", "hedge_rule.failed", "hedge_rule.due"]
 
 
 class Event(TypedDict):
@@ -291,6 +370,16 @@ class LockEvent(TypedDict):
     data: "Lock"
 
 
+class LockDrawdownEvent(TypedDict):
+    """A window lock's drawdown (`lock.drawdown`)."""
+
+    id: "Uuid"
+    type: "EventType"
+    mode: "Mode"
+    createdAt: "Timestamp"
+    data: "LockWithDrawdown"
+
+
 class CustomerEvent(TypedDict):
     """An event about a customer (`customer.kyb_updated`)."""
 
@@ -305,6 +394,34 @@ class WebhookRequest(TypedDict):
     url: str
     events: List["EventType"]
     description: NotRequired[str]
+
+DeliveryStatus = Literal["pending", "succeeded", "failed", "cancelled"]
+
+
+class WebhookDelivery(TypedDict):
+    id: "Uuid"
+    eventId: "Uuid"
+    eventType: "EventType"
+    endpointId: "Uuid"
+    status: "DeliveryStatus"
+    attempts: int
+    nextAttemptAt: "Timestamp"
+    lastStatusCode: Optional[int]
+    lastError: Optional[str]
+    replayOf: Union["Uuid", None]
+    createdAt: "Timestamp"
+    updatedAt: "Timestamp"
+    log: List["DeliveryAttempt"]
+
+
+class DeliveryAttempt(TypedDict):
+    attempt: int
+    outcome: Literal["delivered", "failed"]
+    httpStatus: Optional[int]
+    error: Optional[str]
+    startedAt: "Timestamp"
+    finishedAt: "Timestamp"
+    durationMs: int
 
 
 class Webhook(TypedDict):
@@ -440,3 +557,173 @@ class Scenario(TypedDict):
     bps: int
     expiresAt: "Timestamp"
     createdAt: "Timestamp"
+
+HedgeRuleStatus = Literal["active", "paused", "archived"]
+
+HedgeCadence = Union[Dict[str, Any], Dict[str, Any], Dict[str, Any]]
+
+HedgeRuleName = str
+
+
+class HedgeRuleRequest(TypedDict):
+    customerId: "Uuid"
+    name: "HedgeRuleName"
+    pair: "Pair"
+    side: "Side"
+    amount: "Amount"
+    amountCurrency: Literal["USDC", "EURC"]
+    hedgeBps: int
+    cadence: "HedgeCadence"
+    tenorSeconds: int
+    execution: NotRequired[Literal["managed", "notify"]]
+    maxPerRunUsdc: NotRequired["Amount"]
+
+
+class HedgeRuleUpdate(TypedDict):
+    status: NotRequired[Literal["active", "paused"]]
+    name: NotRequired["HedgeRuleName"]
+    amount: NotRequired["Amount"]
+    hedgeBps: NotRequired[int]
+    maxPerRunUsdc: NotRequired[Union["Amount", None]]
+
+
+class HedgeRule(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    customerId: "Uuid"
+    name: "HedgeRuleName"
+    pair: "Pair"
+    side: "Side"
+    amount: "Amount"
+    amountCurrency: Literal["USDC", "EURC"]
+    hedgeBps: int
+    cadence: "HedgeCadence"
+    tenorSeconds: int
+    execution: Literal["managed", "notify"]
+    maxPerRunUsdc: Union["Amount", None]
+    status: "HedgeRuleStatus"
+    nextPaymentAt: Union["Timestamp", None]
+    nextRunAt: Union["Timestamp", None]
+    createdAt: "Timestamp"
+    updatedAt: "Timestamp"
+
+
+class HedgeRuleRun(TypedDict):
+    """One payment a rule reached. `outcome`: `running` (in progress, or waiting to be tried again), `ok` (locked, or for `notify` rules the event sent), `refused` (a refusal, recorded and not retried: `errorCode` is the API error code, or `MISSED` for a payment due while the scheduler was down, or `RULE_PAUSED`) or `failed` (the chain refused, or tries ran out)."""
+
+    id: "Uuid"
+    ruleId: "Uuid"
+    mode: "Mode"
+    customerId: "Uuid"
+    pair: "Pair"
+    side: "Side"
+    paymentAt: "Timestamp"
+    scheduledAt: "Timestamp"
+    firedAt: "Timestamp"
+    finishedAt: Union["Timestamp", None]
+    trigger: Literal["schedule", "sandbox"]
+    outcome: Literal["running", "ok", "refused", "failed"]
+    attempts: int
+    targetAmount: "Amount"
+    amountCurrency: Literal["USDC", "EURC"]
+    usdcNotional: Union["Amount", None]
+    capped: bool
+    quoteId: Union["Uuid", None]
+    lockId: Union["Uuid", None]
+    errorCode: Optional[str]
+    reason: Optional[str]
+    createdAt: "Timestamp"
+
+
+class HedgeRuleRunEvent(TypedDict):
+    """An event about a hedge rule's run (`hedge_rule.*`)."""
+
+    id: "Uuid"
+    type: "EventType"
+    mode: "Mode"
+    createdAt: "Timestamp"
+    data: "HedgeRuleRun"
+
+SignedAmount = str
+
+
+class SandboxMarketOverlay(TypedDict):
+    kind: Literal["move", "shock", "stale"]
+    eurMoveBps: int
+    rampSeconds: int
+    setAt: "Timestamp"
+    expiresAt: "Timestamp"
+    setBy: str
+
+
+class SandboxMarket(TypedDict):
+    label: str
+    pair: "Pair"
+    rate: "DecimalString"
+    rateScaled: str
+    eurUsd: "DecimalString"
+    liveEurUsd: "DecimalString"
+    source: str
+    sourceStatus: Literal["live", "fixed", "degraded"]
+    fetchedAt: Union["Timestamp", None]
+    shiftBps: int
+    stale: bool
+    updatedAt: "Timestamp"
+    overlay: Union["SandboxMarketOverlay", None]
+    venue: Dict[str, Any]
+    history: List[Dict[str, Any]]
+
+
+class SandboxHedge(TypedDict):
+    label: str
+    market: "SandboxMarket"
+    positions: List[Dict[str, Any]]
+    orders: List[Dict[str, Any]]
+
+
+class SandboxPricedMargin(TypedDict):
+    fee: "SignedAmount"
+    spread: "SignedAmount"
+    hedgeCost: "SignedAmount"
+    total: "SignedAmount"
+
+
+SandboxLockHedge = TypedDict(
+    "SandboxLockHedge",
+    {
+        "lockId": "Uuid",
+        "onchainId": Optional[str],
+        "reference": Optional[str],
+        "status": str,
+        "side": "Side",
+        "usdcNotional": "Amount",
+        "eurcAmount": "Amount",
+        "rate": "DecimalString",
+        "quote": Union[Dict[str, Any], None],
+        "openedAt": Union["Timestamp", None],
+        "closedAt": Union["Timestamp", None],
+        "entryRate": Union["DecimalString", None],
+        "entryMid": Union["DecimalString", None],
+        "exitRate": Union["DecimalString", None],
+        "markMid": "DecimalString",
+        "basis": Literal["settled", "mark", "pending"],
+        "fee": "SignedAmount",
+        "lockPnl": "SignedAmount",
+        "hedgePnl": "SignedAmount",
+        "venueFees": "SignedAmount",
+        "funding": "SignedAmount",
+        "net": "SignedAmount",
+        "pricedMargin": Union["SandboxPricedMargin", None],
+        "deviation": Union["SignedAmount", None],
+        "deviationBps": Optional[float],
+        "tolerance": "Amount",
+        "pass": Optional[bool],
+    },
+)
+
+
+class SandboxHedgeReport(TypedDict):
+    label: str
+    toleranceBps: int
+    locks: List["SandboxLockHedge"]
+    summary: Dict[str, Any]

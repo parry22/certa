@@ -20,7 +20,13 @@ export const ADAPTERS = [
   "yieldSource",
 ] as const;
 export type AdapterName = (typeof ADAPTERS)[number];
-export type AdapterMode = "mock" | "real";
+/**
+ * "sim" (price feed and FX venue only, always together): a simulated hedging market that
+ * follows the live EUR/USD price, for the sandbox hedge demo (decision 2026-12-04, "Hedge demo:
+ * simulated market"). Allowed only where mock prices are (`mockPricesAllowed`).
+ */
+export type AdapterMode = "mock" | "real" | "sim";
+export const SIM_ADAPTERS: readonly AdapterName[] = ["priceFeed", "fxVenue"];
 
 /**
  * Which set of contracts to use on the chain: the main deployment, or the developer
@@ -135,7 +141,7 @@ const configSchema = z.object({
     unbookedLossSoftUsdcMinor: minor,
     unbookedLossForMs: z.number().int().min(0),
   }),
-  adapters: z.record(z.enum(ADAPTERS), z.enum(["mock", "real"])),
+  adapters: z.record(z.enum(ADAPTERS), z.enum(["mock", "real", "sim"])),
   databaseUrl: z.string().min(1),
   redisUrl: z.string().min(1),
 });
@@ -392,7 +398,55 @@ export function loadConfig(env: Env = process.env, opts: LoadConfigOptions = {})
     const problems = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
     throw new ConfigError(`Invalid ${name} config:\n${problems.join("\n")}`);
   }
-  return parsed.data;
+  checkSimAdapters(parsed.data);
+  return withHedgeThreshold(parsed.data, env.HEDGE_MIN_NOTIONAL_MINOR);
+}
+
+/**
+ * "sim" is a simulated market: only for the price feed and the FX venue, both together (so
+ * quotes, marks, fills and the on-chain stand-in feeds all see one market), and only where mock
+ * prices are allowed (local runs, the sandbox deployment on Arc testnet).
+ */
+function checkSimAdapters(c: CertaConfig): void {
+  const sims = ADAPTERS.filter((a) => c.adapters[a] === "sim");
+  if (sims.length === 0) return;
+  const wrong = sims.filter((a) => !SIM_ADAPTERS.includes(a));
+  if (wrong.length > 0) {
+    throw new ConfigError(
+      `"sim" is only for the price feed and the FX venue, not ${wrong.join(", ")}.`,
+    );
+  }
+  if (c.adapters.priceFeed !== "sim" || c.adapters.fxVenue !== "sim") {
+    throw new ConfigError(
+      "The simulated market needs both CERTA_ADAPTER_PRICE_FEED=sim and CERTA_ADAPTER_FX_VENUE=sim, so quotes and hedge fills see one market.",
+    );
+  }
+  if (!mockPricesAllowed(c)) {
+    throw new ConfigError(
+      `The simulated market is for the sandbox only (local runs, or CERTA_ENV=sandbox with CERTA_DEPLOYMENT=sandbox on Arc testnet), not ${c.env}/${c.deployment} on chain ${c.chain.id}.`,
+    );
+  }
+}
+
+/**
+ * HEDGE_MIN_NOTIONAL_MINOR: the hedger's rebalance threshold in USDC minor units, so the sandbox
+ * hedges its small locks (a 3 USDC lock is far under the brief's $5K). Unset or empty: the
+ * profile's value. Refused in production, where the approved $5K stays (decision D3).
+ */
+function withHedgeThreshold(c: CertaConfig, raw: string | undefined): CertaConfig {
+  const v = raw?.trim();
+  if (!v) return c;
+  if (c.env === "production") {
+    throw new ConfigError(
+      "HEDGE_MIN_NOTIONAL_MINOR cannot be set in production: the approved $5K threshold stays.",
+    );
+  }
+  if (!/^\d{1,18}$/.test(v)) {
+    throw new ConfigError(
+      `HEDGE_MIN_NOTIONAL_MINOR must be a whole number of USDC minor units, not "${v}"`,
+    );
+  }
+  return { ...c, hedging: { ...c.hedging, rebalanceThresholdUsdcMinor: BigInt(v).toString() } };
 }
 
 /** Values safe to ship to browsers (no URLs with credentials, no secrets). */

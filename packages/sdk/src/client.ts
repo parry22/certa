@@ -23,6 +23,11 @@ export type CancelRequest = S["CancelRequest"];
 export type LockWithTransactions = S["LockWithTransactions"];
 export type Cancellation = S["Cancellation"];
 export type SettlementPreview = S["SettlementPreview"];
+/** Window locks (2026-12-04): the window and what is left of it, a drawdown and its result. */
+export type LockWindow = S["LockWindow"];
+export type DrawdownRequest = S["DrawdownRequest"];
+export type DrawdownResult = S["DrawdownResult"];
+export type Drawdown = S["Drawdown"];
 export type Customer = S["Customer"];
 export type CustomerRequest = S["CustomerRequest"];
 export type Kyb = S["Kyb"];
@@ -32,6 +37,9 @@ export type Limits = S["Limits"];
 export type Webhook = S["Webhook"];
 export type WebhookWithSecret = S["WebhookWithSecret"];
 export type WebhookRequest = S["WebhookRequest"];
+export type WebhookDelivery = S["WebhookDelivery"];
+export type DeliveryAttempt = S["DeliveryAttempt"];
+export type DeliveryStatus = S["DeliveryStatus"];
 export type CertaEvent = S["Event"];
 export type EventType = S["EventType"];
 export type CustomerToken = S["CustomerToken"];
@@ -43,6 +51,7 @@ export type SandboxPartner = S["SandboxPartner"];
 /** A webhook delivery's body, by event type (`data` is the Quote, Lock or Customer). */
 export type QuoteEvent = S["QuoteEvent"];
 export type LockEvent = S["LockEvent"];
+export type LockDrawdownEvent = S["LockDrawdownEvent"];
 export type CustomerEvent = S["CustomerEvent"];
 export type Execution = S["Execution"];
 export type Me = S["Me"];
@@ -50,6 +59,13 @@ export type Organisation = S["Organisation"];
 export type ApiKey = S["ApiKey"];
 export type ApiKeyWithSecret = S["ApiKeyWithSecret"];
 export type Scope = S["Scope"];
+export type HedgeRule = S["HedgeRule"];
+export type HedgeRuleRequest = S["HedgeRuleRequest"];
+export type HedgeRuleUpdate = S["HedgeRuleUpdate"];
+export type HedgeRuleRun = S["HedgeRuleRun"];
+export type HedgeCadence = S["HedgeCadence"];
+/** A `hedge_rule.*` webhook delivery's body (`data` is the HedgeRuleRun). */
+export type HedgeRuleRunEvent = S["HedgeRuleRunEvent"];
 
 /** One page of a list. Pass `nextCursor` as `startingAfter` for the next. */
 export interface Page<T> {
@@ -297,6 +313,16 @@ export class Certa {
       this.request<SettlementPreview>("GET", `/v1/locks/${id}/preview`, {
         query: { marketRate },
       }),
+    /**
+     * Window locks: settle `usdcAmount` of the USDC leg now, at the locked rate, inside the
+     * window (from `window.windowStart` until maturity). Returns the amounts, what will be left,
+     * and the transactions to sign (`unsigned`) or those Certa sent (`managed`).
+     */
+    drawdown: (id: string, body: DrawdownRequest, o?: RequestOptions) =>
+      this.request<DrawdownResult>("POST", `/v1/locks/${id}/drawdowns`, { body, ...o }),
+    /** A window lock's confirmed drawdowns, newest first. */
+    drawdowns: (id: string, q: PageParams = {}) =>
+      this.request<Page<Drawdown>>("GET", `/v1/locks/${id}/drawdowns`, { query: q }),
     /** Poll until the lock reaches one of `statuses` (default: any but pending). */
     waitFor: async (
       id: string,
@@ -386,6 +412,9 @@ export class Certa {
     },
     list: () => this.request<{ data: Webhook[] }>("GET", "/v1/webhooks"),
     delete: (id: string) => this.request<void>("DELETE", `/v1/webhooks/${id}`),
+    /** The endpoint's delivery log: each delivery, newest first, with every HTTP attempt. */
+    deliveries: (id: string, q: PageParams & { status?: DeliveryStatus } = {}) =>
+      this.request<Page<WebhookDelivery>>("GET", `/v1/webhooks/${id}/deliveries`, { query: q }),
     rotateSecret: async (id: string, o?: RequestOptions) =>
       requireSecret(
         await this.#send<WebhookWithSecret>("POST", `/v1/webhooks/${id}/rotate-secret`, { ...o }),
@@ -398,6 +427,9 @@ export class Certa {
     list: (q: PageParams & { type?: EventType } = {}) =>
       this.request<Page<CertaEvent>>("GET", "/v1/events", { query: q }),
     get: (id: string) => this.request<CertaEvent>("GET", `/v1/events/${id}`),
+    /** Every delivery of the event to your endpoints, with each HTTP attempt. */
+    deliveries: (id: string) =>
+      this.request<{ data: WebhookDelivery[] }>("GET", `/v1/events/${id}/deliveries`),
     replay: (id: string, o?: RequestOptions) =>
       this.request<unknown>("POST", `/v1/events/${id}/replay`, { ...o }),
     /**
@@ -423,15 +455,55 @@ export class Certa {
   };
 
   /**
+   * Hedge rules: "hedge 70% of the monthly euro payroll". Each payment is quoted and locked on
+   * schedule, once; a refusal is recorded on the run (and sent as `hedge_rule.failed`).
+   */
+  readonly hedgeRules = {
+    create: (body: HedgeRuleRequest, o?: RequestOptions) =>
+      this.request<HedgeRule>("POST", "/v1/hedge-rules", { body, ...o }),
+    get: (id: string) => this.request<HedgeRule>("GET", `/v1/hedge-rules/${id}`),
+    list: (q: PageParams & { customerId?: string; status?: HedgeRule["status"] } = {}) =>
+      this.request<Page<HedgeRule>>("GET", "/v1/hedge-rules", { query: q }),
+    /** Change the amount, share, name or cap; or pause (`status: "paused"`) and resume. */
+    update: (id: string, body: HedgeRuleUpdate, o?: RequestOptions) =>
+      this.request<HedgeRule>("POST", `/v1/hedge-rules/${id}`, { body, ...o }),
+    pause: (id: string, o?: RequestOptions) =>
+      this.request<HedgeRule>("POST", `/v1/hedge-rules/${id}`, {
+        body: { status: "paused" },
+        ...o,
+      }),
+    resume: (id: string, o?: RequestOptions) =>
+      this.request<HedgeRule>("POST", `/v1/hedge-rules/${id}`, {
+        body: { status: "active" },
+        ...o,
+      }),
+    /** Stop the rule for good; its runs and locks stay readable. */
+    archive: (id: string) => this.request<HedgeRule>("DELETE", `/v1/hedge-rules/${id}`),
+    /** The rule's runs, newest first: one per payment it reached. */
+    runs: (id: string, q: PageParams = {}) =>
+      this.request<Page<HedgeRuleRun>>("GET", `/v1/hedge-rules/${id}/runs`, { query: q }),
+  };
+
+  /**
    * Testing tools; they work only in the sandbox (Arc testnet). Anywhere else they throw a
    * CertaError with status 422 and code NOT_AVAILABLE_IN_MODE.
    */
   readonly sandbox = {
+    /** Run a hedge rule's next payment now instead of waiting for its schedule. */
+    runHedgeRuleNext: (ruleId: string, o?: RequestOptions) =>
+      this.request<HedgeRuleRun>("POST", `/v1/sandbox/hedge-rules/${ruleId}/run-next`, { ...o }),
     /** 15 test USDC once a day; `eurc: true` adds 15 test EURC (only `buy_base` needs it). */
     faucet: (body: { customerId: string; wallet?: string; eurc?: boolean }, o?: RequestOptions) =>
       this.request<FaucetGrant>("POST", "/v1/sandbox/faucet", { body, ...o }),
-    /** Move a lock's maturity to now, or past its default grace. */
-    advance: (lockId: string, to: "maturity" | "grace_end", o?: RequestOptions) =>
+    /**
+     * Move a lock's maturity to now, or past its default grace. A window lock moves its window
+     * with it, and can also go to `window_start` (the window opens now) or `mid_window`.
+     */
+    advance: (
+      lockId: string,
+      to: "maturity" | "grace_end" | "window_start" | "mid_window",
+      o?: RequestOptions,
+    ) =>
       this.request<LockWithTransactions>("POST", `/v1/sandbox/locks/${lockId}/advance`, {
         body: { to },
         ...o,

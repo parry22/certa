@@ -10,18 +10,19 @@ k 0.1, fee 30 bps) and trailing 30-day realised volatility.
 
 | Tenor   | Customer   | Locks | Fees      | Buffer kept | Hedge cost | Hedged P&L | Unhedged P&L | Worst unhedged lock | Unhedged losing locks |
 | ------- | ---------- | ----- | --------- | ----------- | ---------- | ---------- | ------------ | ------------------- | --------------------- |
-| 1 day   | sells USDC | 255   | $7,650.00 | $732.24     | $522.59    | $8,382.24  | $9,655.23    | −$92.66             | 30 (12%)              |
-| 1 day   | buys USDC  | 255   | $7,650.00 | $731.94     | $522.90    | $8,381.94  | $8,153.72    | −$78.35             | 32 (13%)              |
-| 7 days  | sells USDC | 251   | $7,530.00 | $1,907.48   | $514.15    | $9,437.48  | $13,976.34   | −$181.71            | 55 (22%)              |
-| 7 days  | buys USDC  | 251   | $7,530.00 | $1,906.70   | $514.94    | $9,436.70  | $5,919.33    | −$181.75            | 99 (39%)              |
-| 30 days | sells USDC | 234   | $7,020.00 | $3,678.58   | $478.94    | $10,698.58 | $26,934.27   | −$199.27            | 68 (29%)              |
-| 30 days | buys USDC  | 234   | $7,020.00 | $3,677.07   | $480.45    | $10,697.07 | −$4,630.22   | −$351.60            | 133 (57%)             |
-| 60 days | sells USDC | 214   | $6,420.00 | $4,805.58   | $437.71    | $11,225.58 | $39,111.07   | −$204.04            | 51 (24%)              |
-| 60 days | buys USDC  | 214   | $6,420.00 | $4,803.61   | $439.68    | $11,223.61 | −$15,907.01  | −$434.35            | 128 (60%)             |
+| 1 day   | sells USDC | 255   | $7,650.00 | $732.39     | $1,032.45  | $8,382.39  | $10,165.08   | −$90.63             | 27 (11%)              |
+| 1 day   | buys USDC  | 255   | $7,650.00 | $731.79     | $1,033.04  | $8,381.79  | $8,663.57    | −$76.38             | 31 (12%)              |
+| 7 days  | sells USDC | 251   | $7,530.00 | $1,907.87   | $1,015.77  | $9,437.87  | $14,477.53   | −$179.66            | 53 (21%)              |
+| 7 days  | buys USDC  | 251   | $7,530.00 | $1,906.32   | $1,017.32  | $9,436.32  | $6,420.53    | −$179.80            | 98 (39%)              |
+| 30 days | sells USDC | 234   | $7,020.00 | $3,679.31   | $946.20    | $10,699.31 | $27,399.12   | −$197.22            | 66 (28%)              |
+| 30 days | buys USDC  | 234   | $7,020.00 | $3,676.33   | $949.18    | $10,696.33 | −$4,165.38   | −$349.68            | 131 (56%)             |
+| 60 days | sells USDC | 214   | $6,420.00 | $4,806.54   | $864.75    | $11,226.54 | $39,533.57   | −$201.98            | 51 (24%)              |
+| 60 days | buys USDC  | 214   | $6,420.00 | $4,802.65   | $868.64    | $11,222.65 | −$15,484.51  | −$432.44            | 128 (60%)             |
 
-Totals: hedged $79,483.24, unhedged $83,212.76, on 1908 locks.
+Totals: hedged $79,483.24, unhedged $87,009.53, on 1908 locks.
 
 Notes: reference rates are held constant (the configured values), so the fair forward ignores
-how SOFR and €STR moved during the year. Hedge cost is the venue fee and slippage only; funding
-on a perp hedge is not modelled until a venue is wired (Phase 3). Unhedged results are
-shown to size the risk the hedge removes, not as a strategy.
+how SOFR and €STR moved during the year. The perp hedge's funding is assumed to track the rate
+gap (SOFR − €STR a year, no arbitrage), so the hedge locks the fair forward; hedge cost is the venue fee on
+both fills (open and close) and slippage (decision 2026-12-04). Unhedged results are shown to
+size the risk the hedge removes, not as a strategy.

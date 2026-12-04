@@ -10,6 +10,7 @@ import type { GoogleIdTokens, KybChecks, RequestLimiter, SecretBox } from "@cert
 import { registerAccount } from "./account.js";
 import { registerCustomers } from "./customers.js";
 import { registerCancel, registerLimits, registerLocks, type LockChain } from "./locks.js";
+import { registerDrawdowns } from "./drawdowns.js";
 import { registerQuotes, type QuotingDeps } from "./quotes.js";
 import {
   memorySignupLimiter,
@@ -18,8 +19,12 @@ import {
   type SandboxChain,
   type SignupLimiter,
 } from "./sandbox.js";
+import { registerSandboxMarket, type SandboxMarketDeps } from "./sandbox-market.js";
 import { memoryIpLimiter, registerSite, type IpLimiter } from "./site.js";
 import { registerWebhooks } from "./webhooks.js";
+import { registerHedgeRules } from "./hedge-rules.js";
+import { registerSandboxRules } from "./sandbox-rules.js";
+import { registerDeliveries } from "./deliveries.js";
 import { ApiError, errorBody } from "./errors.js";
 import { V1Router } from "./router.js";
 
@@ -48,6 +53,11 @@ export interface V1Deps {
   secretBox: SecretBox;
   /** The sandbox's chain (time travel, faucet). Null: those routes answer 503. */
   sandbox?: SandboxChain | null;
+  /**
+   * The simulated hedging market and who may change it (hedge demo). Unset: its routes answer
+   * 422 NOT_AVAILABLE_IN_MODE.
+   */
+  sandboxMarket?: Omit<SandboxMarketDeps, "env">;
   /** Alerts when the faucet wallet runs low (Slack, email). Unset: none. */
   faucetAlerts?: FaucetAlerts | null;
   /**
@@ -62,7 +72,18 @@ export interface V1Deps {
   siteInterests?: IpLimiter;
   /** Fail start-up when a spec operation has no handler (on once every group is in). */
   requireComplete?: boolean;
+  /**
+   * How long settle, cancel and time travel wait for the indexer to mirror a lock that was
+   * confirmed from its managed receipt (default MIRROR_WAIT_MS, 25 s).
+   */
+  mirrorWaitMs?: number;
 }
+
+const NO_SANDBOX_MARKET: Omit<SandboxMarketDeps, "env"> = {
+  market: null,
+  venue: { name: "none", feeBps: 0, fundingBps: 0 },
+  tokens: {},
+};
 
 export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
   const now = d.now ?? (() => new Date());
@@ -141,19 +162,26 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     secretBox: d.secretBox,
     config: d.config,
     quoting: d.quoting,
+    mirrorWaitMs: d.mirrorWaitMs,
   };
   registerLocks(router, lockDeps);
   registerCancel(router, lockDeps);
+  registerDrawdowns(router, lockDeps);
   registerLimits(router, lockDeps);
   registerWebhooks(router, { env: d.env, secretBox: d.secretBox });
+  registerDeliveries(router);
   registerSandbox(router, {
     env: d.env,
     chain: d.sandbox ?? null,
     quoting: d.quoting,
     signups: d.signups ?? memorySignupLimiter(),
     alerts: d.faucetAlerts ?? null,
+    mirrorWaitMs: d.mirrorWaitMs,
   });
+  registerSandboxMarket(router, { env: d.env, ...(d.sandboxMarket ?? NO_SANDBOX_MARKET) });
   registerSite(router, { interests: d.siteInterests ?? memoryIpLimiter() });
+  registerHedgeRules(router, { env: d.env, config: d.config });
+  registerSandboxRules(router, { env: d.env, quoting: d.quoting, locks: lockDeps });
 
   if (d.requireComplete) {
     const missing = router.missing();

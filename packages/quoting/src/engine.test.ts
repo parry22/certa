@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Address } from "viem";
+import { verifyTypedData, type Address } from "viem";
 import { loadConfig } from "@certa/config";
 import { MockVenue, SimClock, createAdapters } from "@certa/adapters";
 import { parseMoney } from "@certa/money";
@@ -14,6 +14,9 @@ import {
   defaultParams,
   hashKey,
   indicativeRates,
+  WINDOW_QUOTE_TYPES,
+  pairIdOf,
+  windowQuoteDomain,
   type EngineDeps,
 } from "./index.js";
 
@@ -89,6 +92,52 @@ describe("quotes for an organisation's customer (/v1)", () => {
     for (const f of ["rate", "deliverAmount", "receiveAmount", "fee", "deposit"] as const) {
       expect(b[f]).toEqual(a[f]);
     }
+  });
+});
+
+describe("funding net of the forward points (decision 2026-12-04)", () => {
+  async function quoteWith(fundingBps: number, side: "sell_base" | "buy_base") {
+    const d = deps();
+    const { priceFeeds, scenario } = createAdapters(config, { clock: d.clock, scenario: [] });
+    d.priceFeeds = priceFeeds;
+    d.venue = new MockVenue(scenario, priceFeeds[0]!, {
+      depth: parseMoney("2000000", "USDC"),
+      fundingBps,
+    });
+    const q = await createQuote(d, "k", { ...body, side, tenorSeconds: 180 * 86400 });
+    const c = q.components as Record<string, string>;
+    return { q, c, num: (k: string) => Number(c[k]) };
+  }
+
+  it("prices off what the perp hedge locks: spot carried at the venue's funding", async () => {
+    for (const side of ["sell_base", "buy_base"] as const) {
+      for (const fundingBps of [0, -150, 150]) {
+        const { q, num } = await quoteWith(fundingBps, side);
+        // A sell_base hedge is short USDC: it pays funding when shorts pay (rate < 0).
+        const pays = (side === "sell_base" ? -fundingBps : fundingBps) / 10_000;
+        const t = num("tYears");
+        // Funding accrues on the hedge's USDC size, E / spot: H = spot / (1 ± funding × t).
+        const h = num("spot") / (side === "sell_base" ? 1 + pays * t : 1 - pays * t);
+        expect(num("hedgeForward")).toBeCloseTo(h, 9);
+        const keep = (num("venueFeeBps") * 2 + num("slippageBps") + num("bufferBps")) / 10_000;
+        const rate = Number(q.rate);
+        expect(rate).toBeCloseTo(h * (side === "sell_base" ? 1 - keep : 1 + keep), 9);
+        // The old decomposition still holds: rate = F × (1 ∓ (hedge cost + buffer)).
+        const adj = (num("hedgeCostBps") + num("bufferBps")) / 10_000;
+        expect(rate).toBeCloseTo(num("forward") * (side === "sell_base" ? 1 - adj : 1 + adj), 9);
+      }
+    }
+  });
+
+  it("counts the carry once: funding equal to the forward points prices near the forward", async () => {
+    // EUR rates 2.445%, USD 4.03%: the carry is about 158.5 bps a year. A venue charging the
+    // sell_base hedge 150 bps a year leaves only the difference, about 4 bps over 180 days (it
+    // was 74 bps when funding was charged on top of the forward points).
+    const { num } = await quoteWith(-150, "sell_base");
+    expect(Math.abs(num("fundingBps"))).toBeLessThan(5);
+    // With no funding at the venue the hedge keeps the carry, and the quote passes it on.
+    const free = await quoteWith(0, "sell_base");
+    expect(free.num("fundingBps")).toBeLessThan(-70);
   });
 });
 
@@ -176,5 +225,75 @@ describe("reading the market for a quote", () => {
     await expect(createQuote(limited, "k", body)).rejects.toMatchObject({
       code: "LIMIT_EXCEEDED",
     });
+  });
+});
+
+describe("window quotes (2026-12-04)", () => {
+  const WLM = "0x5FbDB2315678afecb367f032d93F642f64180aa3" as Address;
+  const windowDeps = () => {
+    const d = deps();
+    d.signer = createSigner(KEY, config.chain.id, LOCK_MANAGER, WLM);
+    return d;
+  };
+  const t0 = Math.floor(T0.getTime() / 1000);
+
+  it("signs a WindowQuote under WindowLockManager's domain and stores the window", async () => {
+    const d = windowDeps();
+    const windowStart = t0 + 10 * 86400;
+    const q = await createQuote(d, "k", { ...body, windowStart });
+    expect(q.windowStart).toBe(windowStart);
+    expect(d.quotes.quotes.get(q.quoteId)!.windowStart).toEqual(new Date(windowStart * 1000));
+    const message = {
+      customer: q.customer as Address,
+      receiver: q.receiver as Address,
+      pairId: pairIdOf("USDC/EURC"),
+      side: 0,
+      deliverAmount: BigInt(q.deliverAmount),
+      receiveAmount: BigInt(q.receiveAmount),
+      rate: BigInt(q.rateScaled),
+      fee: BigInt(q.fee.amount),
+      partnerMarkup: BigInt(q.partnerMarkup),
+      deposit: BigInt(q.deposit),
+      windowStart: BigInt(windowStart),
+      maturity: BigInt(q.maturity),
+      expiry: BigInt(q.expiry),
+      nonce: BigInt(q.nonce),
+      partnerId: q.partnerId as `0x${string}`,
+    };
+    const ok = await verifyTypedData({
+      address: d.signer.address,
+      domain: windowQuoteDomain(config.chain.id, WLM),
+      types: WINDOW_QUOTE_TYPES,
+      primaryType: "WindowQuote",
+      message,
+      signature: q.eip712.signature as `0x${string}`,
+    });
+    expect(ok).toBe(true);
+    expect(q.components).toMatchObject({ windowStart: String(windowStart) });
+    expect(["window_start", "maturity"]).toContain(q.components.windowWorstEnd);
+  });
+
+  it("prices a buyer of USDC at the worse end: never below the plain lock", async () => {
+    const plain = await createQuote(windowDeps(), "k", { ...body, side: "buy_base" });
+    const window = await createQuote(windowDeps(), "k", {
+      ...body,
+      side: "buy_base",
+      windowStart: t0,
+    });
+    expect(BigInt(window.rateScaled) >= BigInt(plain.rateScaled)).toBe(true);
+    expect(window.fee).toEqual(plain.fee);
+    expect(window.deposit).toBe(plain.deposit);
+  });
+
+  it("refuses a window after maturity, and window quotes where no WindowLockManager is", async () => {
+    await expect(
+      createQuote(windowDeps(), "k", { ...body, windowStart: t0 + 31 * 86400 }),
+    ).rejects.toMatchObject({ code: "INVALID_REQUEST", status: 400 });
+    await expect(createQuote(deps(), "k", { ...body, windowStart: t0 })).rejects.toMatchObject({
+      code: "UNAVAILABLE",
+      status: 503,
+    });
+    // A regular quote has no window.
+    expect((await createQuote(windowDeps(), "k", body)).windowStart).toBeNull();
   });
 });

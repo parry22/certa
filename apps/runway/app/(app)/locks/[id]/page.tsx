@@ -17,6 +17,7 @@ import { rateText, receiveMoney, shortHash, usdc } from "../../../../lib/format"
 import { describeTenor } from "../../../../lib/tenor";
 import type { UserError } from "../../../../lib/types";
 import { LockActions } from "./lock-actions";
+import { WindowPanel, type DrawdownRow } from "./window-panel";
 
 export const metadata: Metadata = { title: "Lock" };
 
@@ -60,6 +61,16 @@ export default async function LockPage({ params }: { params: Promise<{ id: strin
     }
   }
 
+  // Window locks: the drawdowns the chain has confirmed (the first page is plenty here).
+  let drawdowns: DrawdownRow[] = [];
+  if (lock.window && lock.window.drawdowns > 0) {
+    try {
+      drawdowns = (await certa.locks.drawdowns(lock.id, { limit: 50 })).data;
+    } catch {
+      // The panel still shows the totals from the lock itself.
+    }
+  }
+
   const gain = mtm ? BigInt(mtm.preview.gainVsMarket) : 0n;
   const txLink = (hash: string) =>
     explorer ? (
@@ -88,6 +99,14 @@ export default async function LockPage({ params }: { params: Promise<{ id: strin
             status={<LockStatus status={lock.status} maturity={lock.maturity} now={now} />}
             counterparty={counterpartyLabel(productName())}
             extra={[
+              ...(lock.window
+                ? [
+                    {
+                      label: "Use the rate from",
+                      value: <LocalTime iso={lock.window.windowStart} />,
+                    },
+                  ]
+                : []),
               ...(lock.reference
                 ? [
                     {
@@ -111,6 +130,17 @@ export default async function LockPage({ params }: { params: Promise<{ id: strin
         </div>
 
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-6">
+          {lock.window ? (
+            <WindowPanel
+              lockId={lock.id}
+              side={lock.side}
+              active={lock.status === "active"}
+              maturity={lock.maturity}
+              window={lock.window}
+              rows={drawdowns}
+              explorer={explorer}
+            />
+          ) : null}
           {open ? (
             <section className="fyn-card rounded-card p-6 sm:p-7">
               <span className="eyebrow">Mark to market</span>
@@ -183,7 +213,12 @@ export default async function LockPage({ params }: { params: Promise<{ id: strin
               />
               <Row
                 label="Deposit held"
-                value={<Money value={usdc(lock.deposit)} display="code" />}
+                value={
+                  <Money
+                    value={usdc(lock.window?.remaining.deposit ?? lock.deposit)}
+                    display="code"
+                  />
+                }
               />
             </dl>
           </section>

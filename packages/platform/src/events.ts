@@ -13,8 +13,13 @@ export const EVENT_TYPES = [
   "lock.settled",
   "lock.cancelled",
   "lock.defaulted",
+  /** Window locks (2026-12-04): part of the notional settled early at the locked rate. */
+  "lock.drawdown",
   "deposit.low",
   "customer.kyb_updated",
+  "hedge_rule.fired",
+  "hedge_rule.failed",
+  "hedge_rule.due",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

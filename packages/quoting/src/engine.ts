@@ -11,6 +11,7 @@ import {
   formatWad,
   parseWad,
   priceLock,
+  signedBps,
   type PricingParams,
 } from "@certa/pricing-model";
 import { PAIRS } from "@certa/types";
@@ -18,7 +19,7 @@ import type { RateLimiter } from "./limits.js";
 import type { RiskReader } from "./risk.js";
 import type { QuoteSigner } from "./signer.js";
 import type { ModelParams, ParamsStore, QuoteStore, StoredQuote } from "./stores.js";
-import { pairIdOf, type QuoteMessage } from "./typed-data.js";
+import { pairIdOf, type QuoteMessage, type WindowQuoteMessage } from "./typed-data.js";
 
 const hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/, "a 32-byte hex string");
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "an address");
@@ -32,6 +33,11 @@ export const quoteRequest = z
     tenorSeconds: z.number().int().positive().optional(),
     /** Unix seconds; alternative to tenorSeconds for an exact maturity date. */
     maturity: z.number().int().positive().optional(),
+    /**
+     * Window locks (2026-12-04): unix seconds from which the customer may draw down, before
+     * maturity. A time already past opens the window as soon as the lock exists.
+     */
+    windowStart: z.number().int().nonnegative().optional(),
     customer: address,
     receiver: address.optional(),
     tier: z.string().optional(),
@@ -56,7 +62,9 @@ export type RefusalCode =
   | "LIMIT_EXCEEDED"
   | "INSUFFICIENT_LIQUIDITY"
   /** The lock cannot be cancelled in its current state (not active, or at/after maturity). */
-  | "WRONG_STATE";
+  | "WRONG_STATE"
+  /** A dependency is not configured here (window locks without a WindowLockManager). */
+  | "UNAVAILABLE";
 
 /** A quote we will not give, with the reason in plain words. */
 export class Refusal extends Error {
@@ -217,6 +225,22 @@ export async function createQuote(
     );
   }
   const tenor = maturityS - nowS;
+  // A window lock: drawdowns from windowStart until maturity, priced at the worst forward.
+  const windowStartS = req.windowStart;
+  if (windowStartS !== undefined) {
+    if (windowStartS >= maturityS) {
+      throw new Refusal("INVALID_REQUEST", "The window must open before the lock matures.", 400, {
+        issues: [{ path: "windowStart", message: "must be before maturity" }],
+      });
+    }
+    if (!d.signer.signWindow) {
+      throw new Refusal(
+        "UNAVAILABLE",
+        "Window locks are not available in this environment yet: no WindowLockManager is configured.",
+        503,
+      );
+    }
+  }
   const spreadPercent = req.spreadPercent ? parseWad(req.spreadPercent) : 0n;
   if (spreadPercent > 5n * WAD) {
     throw new Refusal(
@@ -268,12 +292,13 @@ export async function createQuote(
   const [depth, net, fundingRate] = marketRead.value;
   // Funding on the hedge (Phase 3: from the venue, replacing the configured figure). The hedge
   // of a sell_base lock is short USDC and receives funding when longs pay (rate > 0); a
-  // buy_base hedge is long and pays it. Only a cost is charged: funding can turn over a
-  // lock's life, so a credit today is not passed on as a lower price.
+  // buy_base hedge is long and pays it. Signed, and charged net of the forward points (decision
+  // 2026-12-04): the rate is priced off what the perp hedge locks, so the carry is counted once.
+  // Funding can turn over a lock's life; the risk buffer covers that.
   const fundingCostBps = req.side === "sell_base" ? -fundingRate : fundingRate;
   const modelParams = {
     ...toModelParams(params, feeBps),
-    fundingPerYear: fundingCostBps > 0 ? bps(String(fundingCostBps)) : 0n,
+    fundingPerYear: signedBps(fundingCostBps),
   };
   const depthMinor = depth.bid.minor < depth.ask.minor ? depth.bid.minor : depth.ask.minor;
   let out;
@@ -284,6 +309,9 @@ export async function createQuote(
         notionalMinor: notional,
         tenorSeconds: BigInt(tenor),
         markupPercent: spreadPercent,
+        ...(windowStartS !== undefined
+          ? { windowStartSeconds: BigInt(windowStartS > nowS ? windowStartS - nowS : 0) }
+          : {}),
       },
       { spot, volatility: parseWad(params.model.volatility), depthMinor, netExposureMinor: net },
       modelParams,
@@ -316,7 +344,13 @@ export async function createQuote(
     nonce: BigInt(`0x${randomBytes(32).toString("hex")}`),
     partnerId: (req.partnerId ?? `0x${"0".repeat(64)}`) as Hex,
   };
-  const { digest, signature } = await d.signer.sign(message);
+  const { digest, signature } =
+    windowStartS !== undefined
+      ? await d.signer.signWindow!({
+          ...message,
+          windowStart: BigInt(windowStartS),
+        } satisfies WindowQuoteMessage)
+      : await d.signer.sign(message);
 
   const components = {
     spot: formatWad(spot),
@@ -326,6 +360,10 @@ export async function createQuote(
     volatility: params.model.volatility,
     tYears: formatWad(out.t),
     forward: formatWad(out.forward),
+    // What the perp hedge locks (spot carried at the venue's funding): the rate is priced off it.
+    hedgeForward: formatWad(out.hedgeForward),
+    venueFundingBpsPerYear: String(fundingRate),
+    // Per fill; the hedge cost holds two (open and close).
     venueFeeBps: formatWad(out.venueFee * 10_000n, 6),
     slippageBps: formatWad(out.slippage * 10_000n, 6),
     fundingBps: formatWad(out.funding * 10_000n, 6),
@@ -337,6 +375,18 @@ export async function createQuote(
     feeBps,
     tier,
     spreadPercent: req.spreadPercent ?? "0",
+    ...(out.window
+      ? {
+          windowStart: String(windowStartS),
+          tWindowStartYears: formatWad(out.window.tStart),
+          forwardAtWindowStart: formatWad(out.window.forwardAtStart),
+          forwardAtMaturity: formatWad(out.window.forwardAtMaturity),
+          // Which end of the window the rate is built on (the worse for the customer, by H).
+          hedgeForwardAtWindowStart: formatWad(out.window.hedgeForwardAtStart),
+          hedgeForwardAtMaturity: formatWad(out.window.hedgeForwardAtMaturity),
+          windowWorstEnd: out.window.worstEnd,
+        }
+      : {}),
   };
   const stored: StoredQuote = {
     id: randomUUID(),
@@ -356,6 +406,7 @@ export async function createQuote(
     expiry: new Date(Number(message.expiry) * 1000),
     nonce: message.nonce,
     partnerId: message.partnerId,
+    windowStart: windowStartS !== undefined ? new Date(windowStartS * 1000) : null,
     components,
     paramsVersion: version,
     digest,
@@ -384,6 +435,8 @@ export function present(q: StoredQuote, signer: Address) {
     partnerMarkup: q.partnerMarkup.toString(),
     deposit: q.deposit.toString(),
     maturity: Math.floor(q.maturity.getTime() / 1000),
+    /** Window locks: unix seconds the window opens; null for a regular lock. */
+    windowStart: q.windowStart ? Math.floor(q.windowStart.getTime() / 1000) : null,
     expiry: Math.floor(q.expiry.getTime() / 1000),
     nonce: q.nonce.toString(),
     partnerId: q.partnerId,
@@ -450,10 +503,11 @@ export async function indicativeRates(d: EngineDeps, r: RatesRequest) {
     d.risk.netExposure(pairId),
     d.venue.getFundingRate(r.pair),
   ]);
+  // As createQuote: signed funding, net of the forward points.
   const fundingCostBps = r.side === "sell_base" ? -fundingRate : fundingRate;
   const modelParams = {
     ...toModelParams(params, feeBps),
-    fundingPerYear: fundingCostBps > 0 ? bps(String(fundingCostBps)) : 0n,
+    fundingPerYear: signedBps(fundingCostBps),
   };
   const depthMinor = depth.bid.minor < depth.ask.minor ? depth.bid.minor : depth.ask.minor;
   // bps of notional as percent (WAD): 50 bps = 0.5%.

@@ -360,6 +360,102 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       </p>
     </>
   ),
+  "window-locks": () => (
+    <>
+      <p>
+        A regular lock settles once, at maturity. A window lock fixes the rate now and lets the
+        customer use it in parts: any amount, as often as needed, from the start of a window until
+        maturity. Whatever is left settles at maturity, like a regular lock. Use it when the payment
+        date is not known to the day, or when one amount is paid out in several parts.
+      </p>
+      <h2>1. Quote with a window</h2>
+      <p>
+        Add <code>windowStart</code> to the quote: when drawdowns may start. It must be before
+        maturity; now is fine (the whole tenor is usable). The quote carries it back.
+      </p>
+      <Code>{guideSample("window-locks.ts", "quote")}</Code>
+      <ul>
+        <li>
+          <strong>The rate is priced at the worse end of the window for the customer</strong>: Certa
+          takes the forward to the window&apos;s start and to maturity and quotes the less
+          favourable one, so it holds whenever the customer draws. It can differ slightly from a
+          lock that settles at maturity only.
+        </li>
+        <li>
+          The fee ({F.fee}) and the deposit ({F.deposit}) are on the whole notional, paid when the
+          lock is created, as for a regular lock. Limits (up to {F.maxPerLock} a lock) count the
+          whole notional too.
+        </li>
+      </ul>
+      <h2>2. Lock</h2>
+      <Code>{guideSample("window-locks.ts", "lock")}</Code>
+      <p>
+        The lock carries a <code>window</code> object: <code>windowStart</code>, the number of{" "}
+        <code>drawdowns</code>, <code>drawnUsdc</code>, and <code>remaining</code> (the USDC leg,
+        the amounts to deliver and receive, and the deposit still to settle). A regular lock has{" "}
+        <code>window: null</code>.
+      </p>
+      <h2>3. Draw down inside the window</h2>
+      <p>
+        In the sandbox, move the window to now with time travel (
+        <code>&quot;window_start&quot;</code>, or <code>&quot;mid_window&quot;</code> to be halfway
+        through it; the window keeps its length):
+      </p>
+      <Code>{guideSample("window-locks.ts", "advance")}</Code>
+      <p>
+        Then draw down part of the USDC leg with <code>POST /v1/locks/{"{id}"}/drawdowns</code>:
+      </p>
+      <Code>{guideSample("window-locks.ts", "drawdown")}</Code>
+      <p>In Python:</p>
+      <Code>{guideSample("window-locks.py", "drawdown")}</Code>
+      <ul>
+        <li>
+          <strong>At the locked rate, exactly.</strong> Selling USDC, the customer receives{" "}
+          <code>usdcAmount × rate</code> EURC, rounded down; buying USDC, they deliver{" "}
+          <code>usdcAmount × rate</code> EURC, rounded up. The last part (a drawdown of everything
+          left, or the settlement at maturity) takes exactly what is left, so the parts always add
+          up to the lock&apos;s terms.
+        </li>
+        <li>
+          <strong>The deposit comes back pro rata</strong>: <code>depositReleased</code> is the
+          deposit still held times the share of what is left being drawn, rounded down. The rest
+          comes back with the last part.
+        </li>
+        <li>
+          <strong>Drawing everything that is left settles the lock</strong> (
+          <code>lock.settled</code>); nothing is left for maturity.
+        </li>
+        <li>
+          Only the customer&apos;s wallet can draw down. Unsigned, the call returns two
+          transactions: approve <code>WindowSettlement</code> for the delivery, then{" "}
+          <code>drawdown</code>. Each confirmed drawdown sends a <code>lock.drawdown</code> event,
+          with the lock and the <code>drawdown</code>.
+        </li>
+      </ul>
+      <Code>{guideSample("window-locks.ts", "refused")}</Code>
+      <p>
+        More than is left is refused with{" "}
+        <Link href="/errors#invalid_request">INVALID_REQUEST</Link> (its detail gives what is left);
+        before the window or from maturity, with <Link href="/errors#wrong_state">WRONG_STATE</Link>
+        .
+      </p>
+      <h2>4. See what was drawn</h2>
+      <Code>{guideSample("window-locks.ts", "list")}</Code>
+      <h2>5. Settle the rest at maturity</h2>
+      <p>
+        From maturity no more drawdowns are taken: settle what is left with{" "}
+        <code>POST /v1/locks/{"{id}"}/settle</code>, as for a regular lock. It delivers{" "}
+        <code>window.remaining</code>, not the original amounts, and returns the rest of the
+        deposit. Without delivery {F.graceHours} hours after maturity, the remainder defaults (see{" "}
+        <Link href="/concepts#defaults">Defaults</Link>): only the deposit still held is kept.
+      </p>
+      <Code>{guideSample("window-locks.ts", "settle")}</Code>
+      <p>
+        Cancelling a window lock early prices the cancellation on what is left, the same way as{" "}
+        <Link href="/guides/exit-early">exiting a regular lock</Link>.
+      </p>
+    </>
+  ),
   "exit-early": () => (
     <>
       <p>
@@ -431,6 +527,114 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       <p>
         To see a costly exit in the sandbox, move the market against the lock first (see{" "}
         <Link href="/guides/sandbox-testing">Test every outcome in the sandbox</Link>).
+      </p>
+    </>
+  ),
+  "hedge-rules": () => (
+    <>
+      <p>
+        A customer pays the same euro bill every month, such as a payroll. Instead of locking each
+        one by hand, create a hedge rule: &quot;hedge 70% of the monthly euro payroll, locked 30
+        days before payday&quot;. Certa then quotes and locks each payday on schedule, through the
+        same checks as a lock you make yourself, and records every run.
+      </p>
+      <h2>1. Create the rule</h2>
+      <Code>{guideSample("hedge-rules.ts", "create")}</Code>
+      <ul>
+        <li>
+          <code>cadence</code> is when the payments fall, in UTC: <code>monthly</code> on a day
+          (shorter months use their last day) or <code>weekly</code> on a weekday. The sandbox also
+          takes <code>minutes</code>, every N minutes, for demos.
+        </li>
+        <li>
+          <code>tenorSeconds</code> is how long before each payment the rule locks: every lock
+          matures on its payment date. It runs from {F.minTenorHours} hour plus a quote&apos;s{" "}
+          {F.quoteTtlSeconds} seconds and five minutes, up to {F.maxTenorDays} days.
+        </li>
+        <li>
+          With <code>amountCurrency: &quot;EURC&quot;</code>, each lock&apos;s USDC notional is
+          sized at the forward rate a moment before the quote, so the EURC it receives lands within
+          a few basis points of the hedged share. With <code>USDC</code>, the notional is the hedged
+          share. <code>maxPerRunUsdc</code> caps a run; a capped run says so.
+        </li>
+        <li>
+          <code>execution: &quot;managed&quot;</code> locks from the customer&apos;s sandbox wallet,
+          which needs the deposit ({F.deposit}) and fee ({F.fee}) each time. With{" "}
+          <code>notify</code>, Certa sends a <code>hedge_rule.due</code> event at each run instead,
+          and you quote and lock with the customer&apos;s own wallet.
+        </li>
+      </ul>
+      <h2>2. Try it now in the sandbox</h2>
+      <Code>{guideSample("hedge-rules.ts", "run-next")}</Code>
+      <p>
+        The next payday runs at once, as the schedule would run it; the rule then waits for the
+        payday after. Outside the sandbox this is{" "}
+        <Link href="/errors#not_available_in_mode">NOT_AVAILABLE_IN_MODE</Link>.
+      </p>
+      <h2>3. Read what each run did</h2>
+      <Code>{guideSample("hedge-rules.ts", "runs")}</Code>
+      <table>
+        <thead>
+          <tr>
+            <th>Outcome</th>
+            <th>Meaning</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <code>ok</code>
+            </td>
+            <td>Locked (the run has its quote and lock), or for notify rules the event sent</td>
+          </tr>
+          <tr>
+            <td>
+              <code>refused</code>
+            </td>
+            <td>
+              The API refused it, for example{" "}
+              <Link href="/errors#limit_exceeded">LIMIT_EXCEEDED</Link> or{" "}
+              <Link href="/errors#kyb_required">KYB_REQUIRED</Link>. Not tried again:{" "}
+              <code>errorCode</code> and <code>reason</code> say why. <code>MISSED</code> is a
+              payday that passed while the scheduler was down.
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <code>failed</code>
+            </td>
+            <td>The chain refused the lock, or three tries ran out</td>
+          </tr>
+          <tr>
+            <td>
+              <code>running</code>
+            </td>
+            <td>
+              In progress, or waiting to be tried again after a short outage (
+              <Link href="/errors#stale_price">STALE_PRICE</Link>, an expired quote)
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Each payday is run once, even with several schedulers or a crash halfway: a run that resumes
+        checks whether its quote was already locked before trying again. Every lock&apos;s reference
+        is the rule&apos;s name and the payment date, so it shows in your lock list.
+      </p>
+      <h2>4. Listen for the events</h2>
+      <Code>{guideSample("hedge-rules.ts", "events")}</Code>
+      <p>
+        <code>hedge_rule.fired</code> follows each lock, <code>hedge_rule.failed</code> each run
+        that did not lock, and <code>hedge_rule.due</code> each run of a notify rule. The data is
+        the run. The lock&apos;s own events (<code>lock.created</code>…) follow as usual.
+      </p>
+      <h2>5. Pause, resume or stop</h2>
+      <Code>{guideSample("hedge-rules.ts", "pause")}</Code>
+      <p>
+        A paused rule does nothing; resuming starts from the next payday that is still at least{" "}
+        <code>tenorSeconds</code> away, so it never locks late. You can change the amount, share,
+        name and cap with <code>update</code>; to change the schedule, archive the rule and create a
+        new one.
       </p>
     </>
   ),

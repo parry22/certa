@@ -3,13 +3,54 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
 import { decodeFunctionData, type Hex } from "viem";
 import { linkLockChange } from "@certa/platform";
-import { LOCK_ABI, settlementPreview } from "./locks.js";
+import { LOCK_ABI, mirrorFor, settlementPreview } from "./locks.js";
 import { activateLock, conforms, harness, type Harness } from "./testing.js";
 
 dotenv({ path: "../../.env", quiet: true });
 const url = process.env.DATABASE_URL;
 
 const WALLET = "0x73CD7afa66062A63419EbbDc116dB9bc981C9D0E";
+
+describe("waiting for the mirror of a lock confirmed from its receipt", () => {
+  const fakeDb = (linkAfterReads: number) => {
+    let reads = 0;
+    const mirror = { id: "m1", onchainId: "7" };
+    return {
+      reads: () => reads,
+      db: {
+        apiLock: {
+          findUnique: async () => ({ lockId: ++reads >= linkAfterReads ? "m1" : null }),
+        },
+        lock: {
+          findUnique: async ({ where }: { where: { id: string } }) =>
+            where.id === "m1" ? mirror : null,
+        },
+      } as never,
+      mirror,
+    };
+  };
+
+  it("returns a mirror it already has without reading", async () => {
+    const f = fakeDb(1);
+    await expect(mirrorFor(f.db, { id: "a" }, f.mirror as never, 1_000, 1)).resolves.toBe(f.mirror);
+    expect(f.reads()).toBe(0);
+  });
+
+  it("waits until the indexer links the lock", async () => {
+    const f = fakeDb(3);
+    await expect(mirrorFor(f.db, { id: "a" }, null, 5_000, 1)).resolves.toBe(f.mirror);
+    expect(f.reads()).toBe(3);
+  });
+
+  it("answers 409 'being indexed' when the wait runs out", async () => {
+    const f = fakeDb(Number.POSITIVE_INFINITY);
+    await expect(mirrorFor(f.db, { id: "a" }, null, 30, 5)).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringMatching(/being indexed/),
+    });
+    await expect(mirrorFor(f.db, { id: "a" }, null, 0)).rejects.toMatchObject({ status: 409 });
+  });
+});
 
 describe("settlement preview", () => {
   const q = (side: string) =>
@@ -177,6 +218,82 @@ describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
     const wrong = await h.post("/v1/locks", { quoteId: plain.id, execution: "managed" }, p.auth);
     expect(wrong.statusCode).toBe(422);
     expect(conforms("createLock", wrong).field).toBe("execution");
+  });
+
+  it("marks a managed lock active from its receipt; the indexer keeps that confirmedAt", async () => {
+    const q = await quote({ customerId: managed.id, wallet: managed.wallet });
+    const confirmedAt = new Date(h.clock.now().getTime() + 1_000);
+    h.chain.confirmAt = confirmedAt;
+    let res;
+    try {
+      res = await h.post("/v1/locks", { quoteId: q.id, execution: "managed" }, p.auth);
+    } finally {
+      h.chain.confirmAt = null;
+    }
+    expect(res.statusCode).toBe(201);
+    const l = conforms("createLock", res);
+    expect(l).toMatchObject({
+      status: "active",
+      confirmedAt: confirmedAt.toISOString(),
+      openedAt: null,
+      chain: { lockId: null },
+    });
+    expect(conforms("getLock", await h.get(`/v1/locks/${l.id}`, p.auth))).toMatchObject({
+      status: "active",
+      confirmedAt: confirmedAt.toISOString(),
+    });
+    // Confirmed, but not mirrored yet: routes that need LockManager's id say to retry shortly.
+    h.clock.advance(4_000_000);
+    const early = await h.post(`/v1/locks/${l.id}/settle`, {}, p.auth);
+    expect(early.statusCode).toBe(409);
+    expect(conforms("settleLock", early).message).toMatch(/being indexed/);
+
+    // The indexer then links the mirror row: still active, same confirmedAt, one lock.created.
+    const row = await h.db.quote.findUniqueOrThrow({ where: { id: q.id } });
+    const mirror = await h.db.lock.create({
+      data: {
+        chainId: h.config.chain.id,
+        onchainId: String(Math.floor(Math.random() * 1e12)),
+        customer: row.customer,
+        receiver: row.receiver,
+        pair: row.pair,
+        side: row.side,
+        status: "active",
+        usdcNotional: row.usdcNotional,
+        deliverAmount: row.deliverAmount,
+        receiveAmount: row.receiveAmount,
+        rate: row.rate,
+        deposit: row.deposit,
+        reserve: "1",
+        fee: row.fee,
+        partnerMarkup: row.partnerMarkup,
+        partnerId: row.partnerId,
+        openedAt: new Date(confirmedAt.getTime() + 15_000),
+        maturity: row.maturity,
+        createTx: `0x${"cf".repeat(32)}`,
+      },
+    });
+    await linkLockChange(
+      h.db,
+      { kind: "created", mirrorId: mirror.id, quoteNonce: BigInt(row.nonce.toFixed()) },
+      h.clock.now(),
+    );
+    const linked = conforms("getLock", await h.get(`/v1/locks/${l.id}`, p.auth));
+    expect(linked).toMatchObject({
+      status: "active",
+      confirmedAt: confirmedAt.toISOString(),
+      chain: { lockId: mirror.onchainId.toFixed() },
+    });
+    const created = await h.db.event.findMany({
+      where: { organisationId: p.orgId, type: "lock.created" },
+    });
+    expect(created.filter((e) => (e.data as { id: string }).id === l.id)).toHaveLength(1);
+  });
+
+  it("leaves a managed lock pending when its receipt shows no LockCreated", async () => {
+    const q = await quote({ customerId: managed.id, wallet: managed.wallet });
+    const res = await h.post("/v1/locks", { quoteId: q.id, execution: "managed" }, p.auth);
+    expect(conforms("createLock", res)).toMatchObject({ status: "pending", confirmedAt: null });
   });
 
   it("never sends a managed lock twice when the database fails after the send", async () => {

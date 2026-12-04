@@ -48,6 +48,19 @@ contract GrantSandboxRoles is Script {
         address feeder = vm.envAddress("FEEDER_ADDRESS");
         _grant(feedA, Roles.FEEDER, feeder, "FEEDER (primary feed)");
         _grant(feedB, Roles.FEEDER, feeder, "FEEDER (secondary feed)");
+        // Window locks (DeploySandboxWindowLocks), once deployed: time travel and settlement.
+        // PRICER and COMPLIANCE are read from LockManager, so nothing else is needed.
+        if (vm.keyExistsJson(json, ".WindowLockManager")) {
+            address wlm = vm.parseJsonAddress(json, ".WindowLockManager");
+            address ws = vm.parseJsonAddress(json, ".WindowSettlement");
+            _grant(
+                wlm,
+                ITimeTravelRole(wlm).TIME_TRAVEL(),
+                vm.envAddress("SANDBOX_TIME_TRAVEL_ADDRESS"),
+                "TIME_TRAVEL (window locks)"
+            );
+            _grant(ws, Roles.KEEPER, vm.envAddress("KEEPER_ADDRESS"), "KEEPER (window locks)");
+        }
         vm.stopBroadcast();
     }
 

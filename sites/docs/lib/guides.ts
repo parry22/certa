@@ -30,9 +30,19 @@ export const GUIDES = [
     summary: "One lock per date, keys that make retries safe, and partial failures handled.",
   },
   {
+    slug: "window-locks",
+    title: "Use a rate in parts: window locks",
+    summary: "Lock now, draw down inside a window as often as needed, settle the rest at maturity.",
+  },
+  {
     slug: "exit-early",
     title: "Exit a lock early",
     summary: "Compare the lock with the market, price the cancellation, then cancel.",
+  },
+  {
+    slug: "hedge-rules",
+    title: "Hedge a recurring payment automatically",
+    summary: "A rule locks a share of each payroll or bill ahead of its date, every time.",
   },
 ] as const;
 export type GuideSlug = (typeof GUIDES)[number]["slug"];

@@ -31,6 +31,19 @@ const params = {
   bufferK: parseWad(m.bufferK),
 };
 
+/**
+ * A perp venue whose funding tracks the rate gap (no arbitrage): the funding a year at which
+ * the hedge locks the fair forward, S / (1 + φ·t) = F, so φ = (r_USD − r_EUR) / (1 + r_EUR·t).
+ */
+function carry(seconds: number): bigint {
+  const t = (BigInt(seconds) * WAD) / 31_536_000n;
+  return div(
+    (params.rateBase - params.rateQuote) * WAD,
+    WAD + (params.rateQuote * t) / WAD,
+    "halfEven",
+  );
+}
+
 const obs = snapshot.observations.map((o) => ({
   t: Date.parse(`${o.date}T13:15:00Z`) / 1000, // 14:15 CET fixing
   date: o.date,
@@ -102,7 +115,13 @@ for (const tenor of TENORS) {
           depthMinor: 2_000_000_000_000n,
           netExposureMinor: 0n,
         },
-        params,
+        // The short-USDC hedge of a sell_base lock pays the carry, the long one earns it. The
+        // quote is priced off what the hedge locks (decision 2026-12-04), so this keeps it at
+        // the fair forward.
+        {
+          ...params,
+          fundingPerYear: side === "sell_base" ? carry(tenor.seconds) : -carry(tenor.seconds),
+        },
       );
       // EURC leg of the lock, valued in USDC at three rates: the customer's rate (what we
       // promised), the fair forward net of hedge cost (what hedging pays), and realised spot.
@@ -120,7 +139,8 @@ for (const tenor of TENORS) {
       const unhedged = sign * (NOTIONAL - atSpot) + q.feeMinor;
       row.locks++;
       row.fees += q.feeMinor;
-      row.hedgeCost += atHedge > atForward ? atHedge - atForward : atForward - atHedge;
+      // Signed: what hedging costs against the fair forward (a credit would show negative).
+      row.hedgeCost += sign * (atHedge - atForward);
       row.buffer += hedged - q.feeMinor;
       row.hedgedPnl += hedged;
       row.unhedged += unhedged;
@@ -154,9 +174,10 @@ const lines = [
   `Totals: hedged ${usd(rows.reduce((a, r) => a + r.hedgedPnl, 0n))}, unhedged ${usd(rows.reduce((a, r) => a + r.unhedged, 0n))}, on ${rows.reduce((a, r) => a + r.locks, 0)} locks.`,
   "",
   "Notes: reference rates are held constant (the configured values), so the fair forward ignores",
-  "how SOFR and €STR moved during the year. Hedge cost is the venue fee and slippage only; funding",
-  "on a perp hedge is not modelled until a venue is wired (Phase 3). Unhedged results are",
-  "shown to size the risk the hedge removes, not as a strategy.",
+  "how SOFR and €STR moved during the year. The perp hedge's funding is assumed to track the rate",
+  "gap (SOFR − €STR a year, no arbitrage), so the hedge locks the fair forward; hedge cost is the venue fee on",
+  "both fills (open and close) and slippage (decision 2026-12-04). Unhedged results are shown to",
+  "size the risk the hedge removes, not as a strategy.",
 ];
 const out = new URL("docs/backtest.md", root);
 writeFileSync(out, lines.join("\n") + "\n");

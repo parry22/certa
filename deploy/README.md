@@ -38,30 +38,36 @@ database that already mirrors another LockManager's locks.
    `sandbox-api.<domain>` and `docs.<domain>`); Coolify adds TLS.
 3. **Environment variables** in the Coolify resource (secrets stay there, never in git):
 
-   | Variable                                      | Value                                                                                                            |
-   | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-   | `POSTGRES_PASSWORD`                           | `openssl rand -hex 24` (database owner, migrations only)                                                         |
-   | `APP_DB_USER`, `APP_DB_PASSWORD`              | the services' login (step 4)                                                                                     |
-   | `CERTA_RPC_URL`                               | Arc testnet RPC                                                                                                  |
-   | `CERTA_API_URL`, `CERTA_DOCS_URL`             | the public URLs from step 2                                                                                      |
-   | `CERTA_ENCRYPTION_KEY`                        | `openssl rand -hex 32` (managed wallets, webhook secrets)                                                        |
-   | `PRICER_PRIVATE_KEY`                          | the quote signer (PRICER role on the sandbox LockManager)                                                        |
-   | `KEEPER_PRIVATE_KEY`                          | KEEPER role                                                                                                      |
-   | `COMPLIANCE_PRIVATE_KEY`                      | COMPLIANCE role (`setKyb`)                                                                                       |
-   | `FEEDER_PRIVATE_KEY`                          | FEEDER role on both stand-in price feeds                                                                         |
-   | `SANDBOX_TIME_TRAVEL_PRIVATE_KEY`             | TIME_TRAVEL role on the sandbox LockManager                                                                      |
-   | `FAUCET_PRIVATE_KEY`                          | the faucet wallet                                                                                                |
-   | `SANDBOX_PARTNER_ADMIN_PRIVATE_KEY`           | FeeRouter admin on the sandbox contracts only (markups)                                                          |
-   | `SANDBOX_FAUCET_{USDC,EURC,DAILY_USDC}_MINOR` | faucet amounts (optional); defaults 15 USDC, 15 EURC, 300 USDC a day                                             |
-   | `SANDBOX_FAUCET_LOW_USDC_MINOR` (optional)    | alert below this faucet wallet balance; default 20 USDC (`20000000`), `0` = off                                  |
-   | `SANDBOX_FAUCET_LOW_EURC_MINOR` (optional)    | alert below this faucet wallet balance; default 10 EURC (`10000000`), `0` = off                                  |
-   | `RISK_PRIVATE_KEY`                            | RISK role on the sandbox RiskManager (hedger's risk loop)                                                        |
-   | `INDEXER_START_BLOCK`                         | the sandbox deploy block                                                                                         |
-   | `API_TRUST_PROXY` (optional)                  | proxy IPs or CIDRs (comma list) trusted for the client IP                                                        |
-   | `ADMIN_API_TOKEN` (optional)                  | `openssl rand -hex 32`: the operator routes and Admin app                                                        |
-   | `GOOGLE_CLIENT_IDS` (optional)                | Google OAuth client id(s) of Runway and Partners                                                                 |
-   | `SLACK_WEBHOOK_URL` (optional)                | Slack incoming webhook for risk pages (hedger) and faucet low-balance alerts (api, once per asset every 6 hours) |
-   | `SLACK_ONCALL_GROUP` (optional)               | Slack user-group id to mention on a hard breach                                                                  |
+   | Variable                                                            | Value                                                                                                                  |
+   | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+   | `POSTGRES_PASSWORD`                                                 | `openssl rand -hex 24` (database owner, migrations only)                                                               |
+   | `APP_DB_USER`, `APP_DB_PASSWORD`                                    | the services' login (step 4)                                                                                           |
+   | `CERTA_RPC_URL`                                                     | Arc testnet RPC                                                                                                        |
+   | `CERTA_API_URL`, `CERTA_DOCS_URL`                                   | the public URLs from step 2                                                                                            |
+   | `CERTA_ENCRYPTION_KEY`                                              | `openssl rand -hex 32` (managed wallets, webhook secrets)                                                              |
+   | `PRICER_PRIVATE_KEY`                                                | the quote signer (PRICER role on the sandbox LockManager)                                                              |
+   | `KEEPER_PRIVATE_KEY`                                                | KEEPER role                                                                                                            |
+   | `COMPLIANCE_PRIVATE_KEY`                                            | COMPLIANCE role (`setKyb`)                                                                                             |
+   | `FEEDER_PRIVATE_KEY`                                                | FEEDER role on both stand-in price feeds                                                                               |
+   | `SANDBOX_TIME_TRAVEL_PRIVATE_KEY`                                   | TIME_TRAVEL role on the sandbox LockManager                                                                            |
+   | `FAUCET_PRIVATE_KEY`                                                | the faucet wallet                                                                                                      |
+   | `SANDBOX_PARTNER_ADMIN_PRIVATE_KEY`                                 | FeeRouter admin on the sandbox contracts only (markups)                                                                |
+   | `SANDBOX_FAUCET_{USDC,EURC,DAILY_USDC}_MINOR`                       | faucet amounts (optional); defaults 15 USDC, 15 EURC, 300 USDC a day                                                   |
+   | `SANDBOX_FAUCET_LOW_USDC_MINOR` (optional)                          | alert below this faucet wallet balance; default 20 USDC (`20000000`), `0` = off                                        |
+   | `SANDBOX_FAUCET_LOW_EURC_MINOR` (optional)                          | alert below this faucet wallet balance; default 10 EURC (`10000000`), `0` = off                                        |
+   | `RISK_PRIVATE_KEY`                                                  | RISK role on the sandbox RiskManager (hedger's risk loop)                                                              |
+   | `INDEXER_START_BLOCK`                                               | the sandbox deploy block                                                                                               |
+   | `API_TRUST_PROXY` (optional)                                        | proxy IPs or CIDRs (comma list) trusted for the client IP                                                              |
+   | `ADMIN_API_TOKEN` (optional)                                        | `openssl rand -hex 32`: the operator routes and Admin app                                                              |
+   | `SANDBOX_OPS_TOKEN` (optional)                                      | `openssl rand -hex 32`: moves the hedge demo's simulated market (`POST /v1/sandbox/market`) and nothing else           |
+   | `CERTA_ADAPTER_PRICE_FEED`, `CERTA_ADAPTER_FX_VENUE` (optional)     | `mock` (default) or `sim`, both together: the hedge demo's simulated market following the live EUR/USD price           |
+   | `CERTA_SIM_POLL_SECONDS` (optional)                                 | sim: how often the live EUR/USD price is fetched, 30–3600 s; default 60                                                |
+   | `CERTA_SIM_FIXED_EURUSD` (optional)                                 | sim: a fixed EUR/USD instead of the live price, e.g. `1.08`                                                            |
+   | `CERTA_SIM_VENUE_FEE_BPS`, `CERTA_SIM_VENUE_FUNDING_BPS` (optional) | sim: the venue's fee per fill and annual funding, bps; defaults 2 and the SOFR − €STR gap (−158.5)                     |
+   | `HEDGE_MIN_NOTIONAL_MINOR` (optional)                               | hedge exposure gaps above this, USDC minor units; default the approved $5K. `100000` for the hedge demo's 1 USDC locks |
+   | `GOOGLE_CLIENT_IDS` (optional)                                      | Google OAuth client id(s) of Runway and Partners                                                                       |
+   | `SLACK_WEBHOOK_URL` (optional)                                      | Slack incoming webhook for risk pages (hedger) and faucet low-balance alerts (api, once per asset every 6 hours)       |
+   | `SLACK_ONCALL_GROUP` (optional)                                     | Slack user-group id to mention on a hard breach                                                                        |
 
    Use testnet-only keys, each holding only what its job needs. Never reuse a key that has
    held real funds.

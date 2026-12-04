@@ -1203,3 +1203,302 @@ Four rows of the review's "Still open" table. No contract, fee, buffer, limit or
 
 The Quickstart samples (and the docs page around them) now lock 3 USDC, and say the faucet's grant
 depends on the deployment (5 USDC in the hosted sandbox, at most 50 a day: owner decision).
+
+## Window locks (2026-12-04)
+
+Owner metric: "Flexible (window) locks: customer uses the rate early, mid-window and at expiry,
+all correct." A window lock fixes a rate for a notional and a window `[windowStart, maturity)`:
+inside it the customer draws down any part of the USDC leg at the locked rate, any number of
+times; what is left settles at maturity (or cancels, or defaults) as a regular lock does.
+
+| Decision                               | What, and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Additive contracts                     | No deployed contract changes. `WindowLockManager` is new (EIP-712 domain "Certa WindowLockManager" v1, a `WindowQuote` with `windowStart`) and `WindowSettlement` is `Settlement` plus `drawdown`. Both reuse CertaPool, RiskManager, FeeRouter and CollateralEscrow through roles                                                                                                                                                                                            |
+| Lock ids above 10^12                   | Window lock ids start above `1_000_000_000_000`, so they never collide with LockManager's in the shared escrow, pool and fee router. Services route by id (`isWindowLockId`): the keeper, the API's settle and cancel, sandbox time travel                                                                                                                                                                                                                                    |
+| Configuration read from LockManager    | KYB allowlist, pairs, tenor and notional bounds and the PRICER key are read from LockManager, so compliance and pricing keys are managed once                                                                                                                                                                                                                                                                                                                                 |
+| A float of its own                     | Settlement's lock manager is immutable, so WindowSettlement is a second instance with its own USDC and EURC float, topped up by the treasury (`fundFloat`, TREASURY role) like Settlement's. A drawdown or settlement the float cannot pay is owed to the receiver (claimable), as in Settlement                                                                                                                                                                              |
+| Pricing at the worse end of the window | The forward is the worst for the customer across the window: F is monotonic in time, so it is the lower of F(windowStart) and F(maturity) when they sell USDC, the higher when they buy. Hedge cost, buffer, fee and deposit are as for a regular lock to maturity (buffer over the whole tenor). Risk limits (per lock, per customer, pool utilisation) count the whole notional at creation; each drawdown releases its part                                                |
+| Drawdown rounding                      | Selling USDC: deliver the amount, receive `floor(usdc × rate)`. Buying USDC: receive the amount, deliver `ceil(usdc × rate)`. Deposit back `floor(deposit × usdc / remaining)`. Each capped at what is left; a drawdown of everything left (or the settlement at maturity) takes exactly the remainder, so the parts add up to the lock's terms. The API computes the same figures (`drawdownAmounts`) from the chain's remainder (the mirror can trail a confirmed drawdown) |
+| Reserve shrinks with the remainder     | After each drawdown the pool reserve becomes `ceil(reserve at creation × remaining / notional)`. If re-reserving would fail because the pool is over-reserved (reserved > total after a loss), the lock keeps its larger reserve: never a revert in the customer's path                                                                                                                                                                                                       |
+| The mirror holds the remainder         | `lock` rows (kind `window`) hold what `getLock` returns: the remainder, with `drawnUsdc` and `drawdowns`; `lock_drawdown` rows (append-only, like the other ledgers) hold each drawdown. The API's lock has `window` (null on a regular lock) with `remaining`; settle, cancel and previews use the remainder                                                                                                                                                                 |
+| `deposit.low` on quote amounts         | The keeper's deposit check compares the deposit with the mark-to-market loss on the quote's amounts. A drawdown shrinks both pro rata, so the ratio, and the alert, are unchanged: no special case                                                                                                                                                                                                                                                                            |
+| Sandbox time travel keeps the window   | `SandboxWindowLockManager.advanceMaturity` moves `windowStart` by the same amount as maturity, so the window keeps its length. `POST /v1/sandbox/locks/{id}/advance` adds `window_start` (opens now) and `mid_window` (now halfway); `maturity` and `grace_end` work as before. Nothing moves later                                                                                                                                                                           |
+| API, events, SDKs                      | `windowStart` on `POST /v1/quotes`; `POST /v1/locks/{id}/drawdowns` (`unsigned` returns approve + `drawdown`; `managed` sends them) and `GET` for the list; webhook `lock.drawdown`. TypeScript SDK `locks.drawdown` / `locks.drawdowns`, Python `locks.drawdown` / `locks.drawdowns`. Runway creates window locks and draws down from the lock page. Guide: "Use a rate in parts: window locks"                                                                              |
+| Proof                                  | `scripts/metrics/window-locks.ts` (local stack: `scripts/metrics/window-locks-local.sh`): a window lock drawn early, mid-window and at expiry, both sides, checked against the chain (amounts at the locked rate, remainder, deposit, reserve, escrow, pool, wallet balances with gas, float paid not owed) and against the API                                                                                                                                               |
+
+### Deploying to the Arc sandbox
+
+Not run by the agent that built this (no transactions on a public network). With the sandbox
+deployer's key in `.env` as `DEPLOYER_PRIVATE_KEY`, and the hosted keeper's and time-travel
+addresses:
+
+1. `cd contracts && KEEPER_ADDRESS=0x… SANDBOX_TIME_TRAVEL_ADDRESS=0x… pnpm deploy:window:sandbox:testnet`
+   (`sh ./scripts/deploy-testnet.sh script/DeploySandboxWindowLocks.s.sol`). It deploys
+   SandboxWindowLockManager and WindowSettlement, adds them to `deployments/5042002-sandbox.json`
+   and syncs `packages/config/src/deployments.json`. Roles it grants (the deployer must be admin
+   of the existing contracts): OPERATOR on CertaPool, RiskManager and FeeRouter to
+   WindowLockManager; OPERATOR on CollateralEscrow to WindowLockManager and WindowSettlement;
+   OPERATOR on WindowLockManager to WindowSettlement; KEEPER and TREASURY on WindowSettlement to
+   the deployer, KEEPER to `KEEPER_ADDRESS`; TIME_TRAVEL on the window manager to the deployer and
+   `SANDBOX_TIME_TRAVEL_ADDRESS`.
+2. Optional, idempotent: `GrantSandboxRoles` (it now also grants the window contracts'
+   TIME_TRAVEL and KEEPER).
+3. Fund the float as TREASURY: approve, then `WindowSettlement.fundFloat(EURC, …)` and
+   `fundFloat(USDC, …)`. FundSandbox does not do this.
+4. Commit the synced `packages/config/src/deployments.json` and redeploy the API, indexer and
+   keeper: with `WindowLockManager` and `WindowSettlement` in the config, window quotes and
+   drawdowns are on (without them, `windowStart` and drawdowns answer 503 `UNAVAILABLE`).
+
+### Still open
+
+| Item                                 | Why, and what it would take                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mainnet window locks                 | Only the sandbox deploy is scripted to run; `DeployWindowLocks` (production manager) exists but needs the same sign-off as the rest of mainnet                            |
+| One float or two                     | WindowSettlement's float is separate from Settlement's, so the treasury funds two. Merging needs a Settlement that accepts more than one lock manager (a contract change) |
+| Over-reserved pool keeps the reserve | After a loss that leaves the pool over-reserved, a drawn-down lock keeps its full reserve until it closes. Fine for testnet; a rebalancing pass could release it later    |
+| Hedging per drawdown                 | Exposure is the mirror's remainder, so the hedge target falls once the indexer has a drawdown, on the hedger's next pass; there is no event-driven partial unwind         |
+
+## Hedge rules (2026-12-04)
+
+The owner's metric "Auto-hedging": a rule ("hedge 70% of monthly euro payroll") fires on
+schedule three times in a row. A hedge rule is a standing order per customer; the keeper quotes
+and locks each payment of it through the API's own code.
+
+| Topic               | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model               | `hedge_rule` (migration `20261204100000_hedge_rules`): customer, pair and side, `amount` in minor units of `amountCurrency` (USDC or EURC), `hedgeBps`, cadence (`monthly` day 1–31 at an hour UTC, shorter months use their last day; `weekly` ISO weekday; `minutes`, sandbox and local only), `tenorSeconds`, `execution`, optional `maxPerRunUsdc`, status `active`, `paused` or `archived`. At most 25 rules per organisation that are not archived                                                                                                      |
+| Slot and tenor      | A slot is the payment date. The rule fires `tenorSeconds` before it and each lock matures on it (`maturity` = slot). `tenorSeconds` runs from the shortest lock plus a quote's life plus 5 minutes (3,930 s by default) to the longest lock, so a quote made at the fire time is never too short                                                                                                                                                                                                                                                              |
+| Runs                | `hedge_rule_run`, unique on (rule, slot): each payment is claimed once by a conditional update of the rule's next slot, so two keepers (or a keeper and a sandbox run-next) never lock it twice. A run records the slot, when it was due and fired, the trigger (`schedule` or `sandbox`), the quote and lock ids, the target amount, the USDC notional, whether it was capped, and the outcome with its error code and reason                                                                                                                                |
+| Same code paths     | `quoteForCustomer` (POST /v1/quotes) and `acceptQuote` (POST /v1/locks) were pulled out of their routes; the runner calls them with a principal acting as `hedge_rule:<id>`. Risk limits, KYB, the per-customer quote cap, paused pricing, stale or disagreeing feeds, and the pool's capacity all refuse a run exactly as they refuse a request                                                                                                                                                                                                              |
+| Refusals and errors | An API refusal (`LIMIT_EXCEEDED`, `KYB_REQUIRED`, `TENOR_OUT_OF_RANGE`…) ends the run as `refused` and is never retried. Transient errors (`STALE_PRICE`, `FEEDS_DISAGREE`, `RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL`, `QUOTE_EXPIRED`, `TRANSACTION_FAILED`, `IDEMPOTENCY_KEY_IN_USE`) leave it `running`, never locked on that price or state; the keeper tries again after 3 minutes, up to 3 tries, then `failed`. Before a retry it checks whether the first quote's nonce was used on-chain, so a crash between sending and recording never locks twice |
+| Missed payments     | Slots that passed while no keeper ran are recorded as `refused` with `MISSED` (the newest 12; older ones only counted in the log), and the rule moves on to the next slot it can still lock in time. Pausing records nothing; resuming starts from the first slot at least `tenorSeconds` away                                                                                                                                                                                                                                                                |
+| EURC amounts        | A EURC payment is sized in USDC at the indicative forward for the slot, rounded up, a moment before the quote; the lock's EURC leg lands within a few basis points of the hedged share. USDC payments lock the hedged share as the notional                                                                                                                                                                                                                                                                                                                   |
+| Execution           | `managed` (sandbox and local only, like managed locks): Certa signs from the customer's sandbox wallet. `notify`: no quote (quotes live 30 seconds), a `hedge_rule.due` event per slot for the partner to quote and lock with the customer's own wallet                                                                                                                                                                                                                                                                                                       |
+| Events and audit    | `hedge_rule.fired` (locked), `hedge_rule.failed` (refused or failed) and `hedge_rule.due` (notify), each carrying the run. Every run outcome and every rule change (created, updated, paused, resumed, archived) is an audit entry                                                                                                                                                                                                                                                                                                                            |
+| API                 | `POST/GET /v1/hedge-rules`, `GET/POST/DELETE /v1/hedge-rules/{id}` (DELETE archives: the role has no DELETE, and runs keep their rule), `GET /v1/hedge-rules/{id}/runs`, and sandbox `POST /v1/sandbox/hedge-rules/{id}/run-next` (runs the next slot now). In the spec, both SDKs (`hedgeRules`, `hedge_rules`) and the docs guide "Hedge a recurring payment automatically"                                                                                                                                                                                 |
+| Keeper              | A `hedge-rules` job every `KEEPER_HEDGE_RULES_INTERVAL_S` (default 15). The keeper imports the runner from `@certa/api/hedge-rules`, so it now needs `PRICER_PRIVATE_KEY`, `CERTA_ENCRYPTION_KEY` and `REDIS_URL` like the API (the sandbox compose passes them). Without a quote signer, managed runs fail with `UNAVAILABLE` and notify rules still run                                                                                                                                                                                                     |
+| Runway              | "Auto-hedge": "Hedge 70% of my €X monthly payroll, on day N", locked 7 to 90 days ahead; pause, resume, archive, run the next payday now, and each rule's run history with its streak                                                                                                                                                                                                                                                                                                                                                                         |
+| Proof               | `scripts/metrics/hedge-rules.ts`: a EURC payment due every minute, three scheduled `ok` runs in a row on consecutive slots, 70% each, three active locks maturing on their slots. `scripts/metrics/hedge-rules-local.sh` runs it on a fresh local stack; against the hosted sandbox set `CERTA_API_URL` and `CERTA_API_KEY`                                                                                                                                                                                                                                   |
+
+## Testnet success metrics harness (2026-12-04)
+
+`scripts/metrics` (`@certa/metrics`) proves the owner's testnet metrics against a running API, the
+hosted sandbox by default, and writes `docs/metrics/report.md`. How to run it, the keys, the funds
+and the timed-run checklist: `docs/metrics/README.md`. What it needed elsewhere:
+
+| Item                                    | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Checked on the chain                    | Every metric reads Arc testnet itself: a payout is the `Transfer` from Settlement to the receiver in the settle transaction (balances move with gas, which Arc pays in USDC), compared to the locked amount to the minor unit; the cancel split and the default seizure against `LockManager.cancelLock` and `Settlement.settleDefault`; the use cap against `RiskManager.checkNewLock`'s own inequality                                                                                                           |
+| Pool notice on a fork                   | The 7-day notice cannot be waited out on testnet, so `pool-notice.ts` runs `arc-anvil` forked from Arc testnet with `evm_increaseTime`, with a fresh account (anvil's default accounts are on Arc USDC's block list), and reads the live pool read-only. Nothing is sent to the public network                                                                                                                                                                                                                     |
+| Kill switch                             | Paused with a RISK or PAUSER key, unpaused with the DEFAULT_ADMIN_ROLE key (`unpause` is admin-only by design: lifting a pause is a bigger decision than making one). The script refuses to start without both, and never lifts a pause it did not make                                                                                                                                                                                                                                                            |
+| Webhook delivery log                    | Every delivery attempt is kept (`webhook_delivery_attempt`: outcome, HTTP status, error, timings), append-only for the API role (`REVOKE UPDATE`). Read with `GET /v1/webhooks/{id}/deliveries` (admin scope, newest first, `status` filter) and `GET /v1/events/{id}/deliveries` (read scope). The soak checks webhooks through this log and, with a tunnel of your own, a local receiver that verifies signatures; it never uses a public request bin                                                            |
+| Managed lock confirmed from its receipt | `POST /v1/locks` with `managed` reads `LockCreated` from the receipt it just waited for: the lock answers `active` with `confirmedAt` (the block's time), no longer pending until the indexer's next poll (15 s hosted). The indexer later links its mirror row and keeps that `confirmedAt` (`openedAt` stays the indexer's). Settle, cancel and time travel need the mirror, so for a lock confirmed but not yet indexed they wait for it, up to 25 s, before answering `409` "being indexed" with `Retry-After` |
+| Owed payouts                            | A payout Settlement's float cannot cover is recorded as owed (`PayoutOwed`) and only its receiver can claim it (no contract change). The keeper's `payouts` job (local and sandbox only, every `KEEPER_CLAIM_INTERVAL_S`, default 120) claims for Certa-held wallets once Settlement holds enough; a customer's own wallet calls `Settlement.claim(token)`. FundSandbox's `fundFloat` step tops `floatAvailable` up to a target (default 10 EURC) after what is owed, so running it twice sends nothing            |
+| Faucet amounts in the spec              | `sandboxFaucet` said 15 USDC and 300 a day; it now says the grant depends on the deployment (5 USDC and 5 EURC, 50 a day, in the hosted sandbox) and that a second request within 24 hours is `429 RATE_LIMITED`                                                                                                                                                                                                                                                                                                   |
+
+## Integration: window locks, hedge rules and the metrics harness (2026-12-04)
+
+The three branches (#18, #16, #17) were merged into one, in that order. Where they met:
+
+| Item                                    | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| One accept path                         | The managed receipt fast path (`active` with `confirmedAt` from `LockCreated`) lives in `acceptQuote`, so `POST /v1/locks` and hedge rule runs both get it; the runner passes its logger for a failed receipt read. `quoteForCustomer` passes `windowStart`                                                                                                                                                                                                                                            |
+| Receipts of window locks                | `lockCreatedIn` reads `LockCreated` from LockManager or WindowLockManager (the same event), so a managed window lock is confirmed from its receipt too; the nonce check asks both managers                                                                                                                                                                                                                                                                                                             |
+| Waiting for the mirror                  | Settle, cancel, sandbox advance and drawdowns wait for the indexer (`mirrorFor`) before they act on a lock confirmed from its receipt; then window locks use the remainder (settle, cancel) and the window travel (`window_start`, `mid_window`)                                                                                                                                                                                                                                                       |
+| Owed payouts of WindowSettlement        | The keeper's `payouts` job runs once per settlement contract: Settlement and, where deployed, WindowSettlement (its own float and `PaymentDeferred` events)                                                                                                                                                                                                                                                                                                                                            |
+| Migration order                         | The delivery log migration is `20261204110000_delivery_log_confirmed_at` (it shared the `20261204100000` prefix with `hedge_rules`; none was applied anywhere yet), so the order is window locks, hedge rules, delivery log                                                                                                                                                                                                                                                                            |
+| Window locks and hedge rules as metrics | `window-locks.ts` and `hedge-rules.ts` are scripts of `@certa/metrics`: they record `window-locks` and `hedge-rules` results, and `run-all` runs them (`METRICS_ONLY=window-locks,hedge-rules`). The local proofs keep their results with their logs                                                                                                                                                                                                                                                   |
+| Window pricing on the hedge forward     | With the hedge demo's pricing (rate built on what the perp hedge locks, H = S / (1 ± φ·t), with the venue fee twice), a window lock's rate is built on H at the window end worse for the customer: the lower H when they sell USDC, the higher when they buy. With no funding H is spot at both ends, so a window costs nothing extra; the fair forward F at the chosen end is what the hedge cost is read against, and on a tie it names the end. Quotes show both ends' F and H and `windowWorstEnd` |
+
+## Hedge demo: simulated market (2026-12-04)
+
+Owner's metric "The hedge visibly works": time travel each lock to settlement under four EUR
+scenarios (+10%, −10%, flat, a 20% shock); in each, Certa's net result lands within ±0.05% of
+the notional of the margin the quote priced in, shown on a chart where the lock's P&L and the
+hedge's mirror each other and the net stays flat. edgeX and Hibachi are not on Arc testnet, so
+the sandbox hedges at a simulated venue. Every place the results appear carries the label
+"Simulated hedging market following the live EUR/USD price; edgeX/Hibachi are not on Arc
+testnet yet".
+
+### Design
+
+- **Adapters `sim`** (`CERTA_ADAPTER_PRICE_FEED=sim` and `CERTA_ADAPTER_FX_VENUE=sim`, both or
+  neither; refused wherever mock prices are refused, so local and the sandbox deployment only).
+  Two price feeds and a venue (`SimVenue`, a `MockVenue` with a fee per fill and funding;
+  defaults 2 bps and the configured rate gap, see below) read one `SimMarket`: the live EUR/USD price (Coinbase's spot, the ECB
+  rate through Frankfurter when Coinbase fails; sane band 0.5–2), polled at most once per
+  `CERTA_SIM_POLL_SECONDS` (30–3600, default 60) across every process (a Redis `SET NX PX`
+  claim), with an operator overlay on top. When the source is down the last price is kept and
+  the API's `/health` reports `market.status: degraded`; health never fails on it.
+  `CERTA_SIM_FIXED_EURUSD` fixes the price instead (offline runs, tests).
+- **Overlay**, shared in Redis (`certa:sandbox:market:*`) by the API, keeper and hedger:
+  `move` (to `eurMoveBps` from the live price, linear over `rampSeconds`, at most 600), `shock`
+  (at once), `stale` (the price freezes, dated two minutes back, so quotes refuse
+  `503 STALE_PRICE` at once and the keeper stops pushing), `clear`. Moves are capped at ±30%.
+  Every overlay expires: `ttlSeconds` default 900, at most 3600 (a Redis TTL, so it ends even if
+  no process runs). Each change is recorded with who made it (the last 50; the API shows 10).
+- **Routes** (`services/api/src/v1/sandbox-market.ts`, one registration line in `v1/index.ts`):
+  `GET /v1/sandbox/market` (public), `POST /v1/sandbox/market` (operators),
+  `GET /v1/sandbox/hedge` (the hedger's positions and newest orders) and
+  `GET /v1/sandbox/hedge/report` (per lock, read-only). All answer `422 NOT_AVAILABLE_IN_MODE`
+  outside local and the sandbox, or when the stack runs on the scripted mock prices.
+- **Who may move it**: `Authorization: Bearer` with `ADMIN_API_TOKEN` or the new
+  `SANDBOX_OPS_TOKEN` (constant-time compare), never an API key: the market is shared by every
+  sandbox user, like the on-chain stand-in feeds. Neither set: `503`. The body's `actor`
+  (letters, digits, spaces, `._-`; no emails) is recorded as `"<actor> (sandbox-ops token)"`
+  and logged.
+- **`HEDGE_MIN_NOTIONAL_MINOR`** overrides `hedging.rebalanceThresholdUsdcMinor` (whole USDC
+  minor units). Refused in production, where the approved $5K threshold stays. Unset anywhere:
+  unchanged.
+- **Per-lock attribution** (`packages/hedging/src/attribution.ts`, `attribution-db.ts`). The
+  hedger trades the pool's net book, so a lock's slice is found by time: its entry is the first
+  filled order in the hedge's direction after the lock opened, its exit the first the other way
+  after it closed (each within ten minutes). Lock P&L is the pool's side marked at the exit
+  order's mid (`N − EURC/mid` for sell_base); hedge P&L is the lock's slice, its EURC at the
+  entry fill (`Q = EURC/entry`), opened and closed at the fills; venue fees are each order's fee
+  pro rata; funding accrues on the slice at the configured rate while it is open. Priced margin = fee + N·(forward − rate)/forward − N·hedge cost bps,
+  all from the quote's stored components. `pass` means |net − priced| ≤ 5 bps of N, given only
+  once the slice has closed (basis `settled`). The hedger now records the mid with each order
+  (`reason.mid`). The public list shows only locks whose `reference` starts `hedge-demo:`; any
+  lock can be read by its id (not guessable). Other users' locks share the hedge, so a demo
+  lock's slice is clean only while the runner's locks are the only flow in their window; the
+  report says `mark` when no exit order follows.
+
+### Guards against a 20% jump (checked)
+
+- **Oracle**: `OracleAdapter` checks staleness (3600 s) and that the two feeds agree within
+  15 bps; it has no jump limit, and `PushedPriceFeed` has no heartbeat or jump limit either. The
+  keeper pushes both feeds in one pass whenever either is 20 minutes old or 5 bps off, so a
+  shock reaches the chain within `KEEPER_FEED_INTERVAL_S` (60 s); in the seconds between the two
+  pushes OracleAdapter refuses with `PricesDisagree`. Test: keeper `feeds.test.ts`.
+- **LockManager** checks a quote against the oracle (300 bps) at lock creation only. Settlement
+  is physical and reads no price, so a shock never blocks settlement. Right after an overlay is
+  cleared the chain lags the market by up to a minute and new locks revert; the scenario runner
+  quotes again until one goes through.
+- **Risk monitor**: a market move over 200 bps in 5 minutes is a soft breach (alert, buffers
+  ×2), as intended. All feeds stale would be a hard breach and pause new locks on-chain, which
+  only the owner's ADMIN key can undo in the hosted sandbox, so in sim mode the risk loop reads
+  the market ignoring the `stale` drill (it still watches the live price). The drill pauses
+  quotes (STALE_PRICE), never the chain.
+
+### Pricing and hedging fixes (decided 2026-12-04, delegated by the owner)
+
+The first runs left a gap that grew with the tenor (+11 bps on a 30-day 50,000 USDC lock): the
+quote charged the venue's funding on top of the forward points (the carry counted twice, or
+kept by Certa when the venue charged none), priced one venue fill where the hedge pays two, and
+the hedge was sized on the lock's USDC while the lock pays a fixed EURC amount. All three are
+fixed, so lock P&L + hedge P&L equals the priced margin by construction, at any tenor:
+
+1. **Priced off what the perp hedge locks** (`packages/pricing-model/src/price.ts`). A perp is
+   struck at spot and pays (or earns) funding while open; it never earns the forward points. So
+   the rate is built on `H = S / (1 + φ·t)` (sell_base) or `S / (1 − φ·t)` (buy_base), φ the
+   funding the hedge pays a year (signed: a venue rate of −150 bps, shorts paying, is φ = +1.5%
+   for the short-USDC hedge of a sell_base lock and −1.5% for the long hedge of a buy_base
+   one). The hedge holds E/S of USDC and funding accrues on that, so its result at maturity is
+   `N − E·(1 + φ·t)/S`: dividing by `1 ± φ·t` makes this exact. Then
+   `rate = H × (1 ∓ (2 × venue fee + slippage + buffer))`. The components are reported as
+   before (`rate = F × (1 ∓ (hedgeCostBps + bufferBps))`); `fundingBps` is now the hedge's
+   funding net of the forward points, signed, and new components `hedgeForward` (H) and
+   `venueFundingBpsPerYear` show the inputs.
+   Why not the alternative (strike or mark the hedge at the forward and let the forward points
+   accrue): a perp does not accrue forward points, so marking it at the forward would make the
+   report agree while the venue's cash did not. Pricing off H makes the venue's own books, the
+   attribution and the quote agree. A venue whose funding tracks the rate gap prices at F, as
+   before; one charging less raises sell_base rates and lowers buy_base ones, and the reverse.
+   Funding credits are now passed on (the old engine counted a funding credit as zero, because
+   funding can turn). The quote uses the venue's funding rate when it is made: if funding turns
+   over a lock's life, Certa carries the difference, as it did before when funding rose.
+2. **Venue fee as a round trip**: `2 × venueFee` in the rate and in `hedgeCostBps`.
+   `venueFeeBps` in the components stays the per-fill fee. The early-exit price
+   (`cancel.ts`, one unwind fill) is unchanged.
+3. **Hedges sized on the EURC leg** (`packages/hedging/src/hedger.ts`, `exposure.ts`). The
+   hedger targets the EURC the open locks owe net (`eurcExposure`) against the EURC its
+   positions hold (size × entry rate), and converts the gap to USDC: at the mid to open, at the
+   position's own entry to close. The $5K threshold still compares the gap in USDC, the slippage
+   cap, child sizes, limits and the production threshold are unchanged. Per-lock attribution
+   sizes each lock's slice the same way (`Q = E / entry`), and funding accrues on that slice.
+
+**Quoted prices change** (bps of the rate; positive is better for the customer; EUR/USD 1.08,
+SOFR 4.03%, €STR 2.445%, venue fee 2 bps a fill; the buffer and slippage are unchanged):
+
+| Venue                                  | Side      | 1 day | 30 days | 180 days |
+| -------------------------------------- | --------- | ----- | ------- | -------- |
+| Mock venue (funding −150 bps, default) | sell_base | −1.6  | +11.0   | +75.8    |
+| Mock venue (funding −150 bps, default) | buy_base  | −2.0  | −2.7    | −5.2     |
+| Simulated venue (funding 0, override)  | sell_base | −1.6  | +11.0   | +75.2    |
+| Simulated venue (funding 0, override)  | buy_base  | −2.4  | −15.0   | −79.2    |
+| Simulated venue (default: −158.5 bps)  | sell_base | −2.0  | −2.0    | −2.9     |
+| Simulated venue (default: −158.5 bps)  | buy_base  | −2.0  | −2.0    | −1.1     |
+
+Every quote pays 2 bps more for the second venue fill. With the mock venue's −150 bps, sell_base
+was charged 150 bps a year of funding on top of forward points worth 158.5: it now pays only
+the difference, so long sell_base locks improve. buy_base locks no longer get the forward points
+for free (the long hedge earns 150, not 158.5). With funding 0 the hedge locks spot:
+sell_base keeps the carry, buy_base pays it, so quotes drift from the fair forward with the
+tenor. The simulated venue's funding therefore defaults to the configured rate gap,
+`simVenueFundingBps(config.pricing.model)` = €STR − SOFR = −158.5 bps a year (shorts pay
+longs), as a perp's funding tracks it with no arbitrage. Its hedge then locks about the fair
+forward, and sandbox quotes match the forward-points explanation and the backtest: the last two
+rows compare them with the previous sim quotes (funding 0, priced at the forward), so −2 bps
+is the second fill and the rest, under 1 bp at 180 days, is linear funding against compounded
+forward points. `CERTA_SIM_VENUE_FUNDING_BPS` still overrides it (whole bps); the mock venue
+now accrues funding to 0.001 bp. The fee (30 bps) and deposit do not change. The backtest (`docs/backtest.md`) now assumes a venue whose funding tracks the rate gap,
+so its hedge locks the fair forward: hedge cost doubles to the two fees (for example $1,032
+on 255 one-day locks, was $523), hedged P&L is unchanged at $79,483 (fee plus buffer), and the
+unhedged book makes $3,797 more because every rate is 2 bps wider.
+
+### Results
+
+`pnpm --filter @certa/hedging hedge:scenarios`, in memory: the real quote engine and hedger on
+the simulated market and venue; sell_base locks; EUR/USD 1.08 fixed; venue fee 2 bps a fill,
+funding the default −158.5 bps a year. Net − priced margin, bps of the notional (the target
+is ±5):
+
+| Tenor    | Notional (USDC) | EUR +10% | EUR −10% | EUR flat | EUR +20% shock | Result   |
+| -------- | --------------- | -------- | -------- | -------- | -------------- | -------- |
+| 1 day    | 3               | −0.01    | −0.01    | −0.01    | −0.01          | All pass |
+| 1 day    | 50,000          | −0.01    | +0.02    | 0        | −0.02          | All pass |
+| 30 days  | 3               | 0        | +0.01    | 0        | +0.01          | All pass |
+| 30 days  | 50,000          | 0        | +0.03    | +0.01    | −0.01          | All pass |
+| 180 days | 3               | +0.05    | +0.04    | +0.04    | +0.05          | All pass |
+| 180 days | 50,000          | +0.04    | +0.07    | +0.05    | +0.03          | All pass |
+
+With other funding at the venue, 180 days, 50,000 USDC: 0, −0.01 to +0.03; −150 bps a year,
++0.03 to +0.06; +150, −0.04 to 0. What is left is rounding and the hedger's hourly rebalancing. A test
+(`scenario-runner.test.ts`) holds 30 and 180 days, with and without funding, under 0.2 bps.
+
+The committed run, charted at `/hedge-demo` in the docs, is `sites/docs/lib/hedge-demo.json`:
+3 USDC one-day locks at the live EUR/USD (1.081215, Coinbase), default funding, all four
+within 0.01 bps.
+
+| Scenario       | Lock P&L | Hedge P&L | Net     | Priced margin | Result |
+| -------------- | -------- | --------- | ------- | ------------- | ------ |
+| EUR +10%       | −0.2976  | +0.2998   | +0.0099 | 0.0099        | Pass   |
+| EUR −10%       | +0.3020  | −0.2998   | +0.0099 | 0.0099        | Pass   |
+| EUR flat       | +0.0022  | 0.0000    | +0.0099 | 0.0099        | Pass   |
+| EUR +20% shock | −0.5974  | +0.5996   | +0.0099 | 0.0099        | Pass   |
+
+Amounts in USDC; the net is after the hedge's two venue fees (0.0006 a fill).
+
+### Running it
+
+- In memory (CI; no chain, database or network unless `--live`):
+  `pnpm --filter @certa/hedging hedge:scenarios [--live | --eurusd 1.08] [--notional 3] [--tenor 86400] [--out FILE]`.
+  Writes the JSON report and exits 1 unless every scenario passes.
+- Against a stack running `sim` with `HEDGE_MIN_NOTIONAL_MINOR` at most the notional (local, or
+  the hosted sandbox):
+  `CERTA_SANDBOX_KEY=sk_test_… SANDBOX_OPS_TOKEN=… pnpm --filter @certa/hedging hedge:scenarios --api <url>`.
+  One customer with a Certa-held wallet, one faucet grant, four 1 USDC one-hour locks
+  (`reference: hedge-demo:<scenario>:<run>`), each hedged, moved (a 45 s ramp, or a shock),
+  advanced to maturity, settled (managed), and read back from the report once the hedge has
+  closed. The key and token come from the environment only, never flags, and are never printed.
+- The docs page reads `GET /v1/sandbox/hedge/report` and shows the sandbox's newest fully
+  settled demo run, or the committed run when there is none.
+
+### Still open
+
+| Item                           | Note                                                                                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hosted run                     | Set `CERTA_ADAPTER_PRICE_FEED=sim`, `CERTA_ADAPTER_FX_VENUE=sim`, `HEDGE_MIN_NOTIONAL_MINOR=100000` and `SANDBOX_OPS_TOKEN` on the sandbox, then run api mode |
+| Hedger restart                 | The simulated venue's book lives in the hedger process; a restart starts it flat, and the next sweep re-hedges the open book at the market then               |
+| Shared hedge in a busy sandbox | Attribution by time is exact only while the demo's locks are the only flow in their window                                                                    |

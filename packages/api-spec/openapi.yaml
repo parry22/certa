@@ -31,6 +31,8 @@ tags:
   - name: Rates and limits
   - name: Webhooks and events
   - name: Account
+  - name: Hedge rules
+    description: Standing instructions to hedge part of a recurring payment, run on schedule.
   - name: Sandbox
     description: Tools for testing on Arc testnet. Anywhere else every route answers `422 NOT_AVAILABLE_IN_MODE` (never 404).
   - name: Site
@@ -280,6 +282,74 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/locks/{id}/drawdowns:
+    post:
+      tags: [Locks]
+      operationId: createDrawdown
+      summary: Draw down part of a window lock at the locked rate
+      description: |
+        Window locks only (quotes with `windowStart`). From the window start until maturity the
+        customer settles part of the notional early, at the locked rate, as many times as it
+        likes: `usdcAmount` of the USDC leg, the other leg at the locked rate (rounded against
+        the customer, as the contract does), and that share of the deposit back. What is left
+        settles at maturity, or can be cancelled; it defaults like any lock if not delivered.
+        Drawing everything that is left settles the lock.
+
+        Returns the customer's transactions (approve the delivery, then
+        `WindowSettlement.drawdown`) or executes them (`managed`). The lock follows when the
+        chain confirms the drawdown, with a `lock.drawdown` event.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DrawdownRequest" }
+      responses:
+        "200":
+          description: The drawdown's amounts, what will be left, and what to sign or what Certa sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DrawdownResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [Locks]
+      operationId: listDrawdowns
+      summary: List a window lock's drawdowns
+      description: The drawdowns the chain has confirmed, newest first. Empty for a regular lock.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: A page of drawdowns, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Drawdown" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/customers:
     post:
       tags: [Customers]
@@ -529,6 +599,43 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/webhooks/{id}/deliveries:
+    get:
+      tags: [Webhooks and events]
+      operationId: listWebhookDeliveries
+      summary: Delivery log of an endpoint
+      description: >-
+        Every delivery to this endpoint, newest first, with each HTTP attempt: its outcome,
+        the status your receiver answered, the error and when it started and ended. A delivery
+        is `pending` until it succeeds, `failed` once retries stop (24 hours after the event)
+        and `cancelled` if the endpoint was disabled first.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/DeliveryStatus" }
+      responses:
+        "200":
+          description: A page of deliveries, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/WebhookDelivery" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/events:
     get:
       tags: [Webhooks and events]
@@ -604,6 +711,34 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/events/{id}/deliveries:
+    get:
+      tags: [Webhooks and events]
+      operationId: listEventDeliveries
+      summary: Deliveries of one event
+      description: >-
+        Every delivery of this event to your webhook endpoints (replays included), with each
+        HTTP attempt. An event no endpoint wanted has none.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The event's deliveries, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/WebhookDelivery" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /v1/auth/magic-link:
     post:
@@ -939,11 +1074,14 @@ paths:
       operationId: sandboxFaucet
       summary: Send test USDC (and EURC if asked) to a wallet
       description: |
-        Sandbox only. Sends 15 test USDC on Arc testnet to one of your customers' wallets (their
-        Certa-held sandbox wallet by default), and 15 test EURC too when `eurc` is true (only
-        `buy_base` locks need EURC). Once per organisation every 24 hours, and at most 300 test
-        USDC a day across all organisations: past that it answers `503 FAUCET_EMPTY` with
-        `Retry-After`. The tokens have no value; please take only what you need.
+        Sandbox only. Sends test USDC on Arc testnet to one of your customers' wallets (their
+        Certa-held sandbox wallet by default), and test EURC too when `eurc` is true (only
+        `buy_base` locks need EURC). The grant depends on the deployment: 5 USDC and 5 EURC in
+        the hosted sandbox (15 of each by default); the answer says what was sent. Once per
+        organisation every 24 hours (`429 RATE_LIMITED` with `nextAvailableAt` before then), and
+        a daily total across all organisations (50 USDC in the hosted sandbox, 300 by default):
+        past that it answers `503 FAUCET_EMPTY` with `Retry-After`. The tokens have no value;
+        please take only what you need.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/OnBehalfOf"
@@ -1024,6 +1162,10 @@ paths:
         at once, or to before its default grace (`to: grace_end`), so Certa defaults it within
         a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
         own contracts move the lock's maturity instead.
+
+        A window lock moves its window with its maturity (the window keeps its length), and has
+        two more targets: `window_start` opens the window now, `mid_window` puts now halfway
+        through it. Only window locks accept those two.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1037,7 +1179,7 @@ paths:
               additionalProperties: false
               required: [to]
               properties:
-                to: { type: string, enum: [maturity, grace_end] }
+                to: { type: string, enum: [maturity, grace_end, window_start, mid_window] }
       responses:
         "200":
           description: The lock with its new maturity, and the transaction Certa sent.
@@ -1119,6 +1261,324 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/hedge-rules:
+    post:
+      tags: [Hedge rules]
+      operationId: createHedgeRule
+      summary: Create a hedge rule
+      description: |
+        A standing instruction to hedge part of a recurring payment, for example "hedge 70% of
+        the €40,000 monthly payroll paid on the 25th". Each payment date is a run: the rule fires
+        `tenorSeconds` before the payment, quotes and locks exactly as `POST /v1/quotes` and
+        `POST /v1/locks` would (every limit, the pause, KYB and price check applies), and the
+        lock matures on the payment date. A refusal is recorded on the run and sent as
+        `hedge_rule.failed`; it is never retried. A payment is never locked twice.
+
+        `execution: managed` locks from the customer's Certa-held sandbox wallet (sandbox only).
+        `execution: notify` makes no quote or lock: each run sends `hedge_rule.due`, and you
+        lock as usual. Minute cadences are for sandbox demos. Needs the `lock` scope.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HedgeRuleRequest" }
+      responses:
+        "201":
+          description: The rule, active, with its first payment and run time.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HedgeRule" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    get:
+      tags: [Hedge rules]
+      operationId: listHedgeRules
+      summary: List hedge rules
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+        - name: customerId
+          in: query
+          schema: { $ref: "#/components/schemas/Uuid" }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/HedgeRuleStatus" }
+      responses:
+        "200":
+          description: A page of rules, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/HedgeRule" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/hedge-rules/{id}:
+    get:
+      tags: [Hedge rules]
+      operationId: getHedgeRule
+      summary: A hedge rule
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HedgeRule" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Hedge rules]
+      operationId: updateHedgeRule
+      summary: Pause, resume or change a hedge rule
+      description: |
+        Changes apply from the next run. `status: paused` stops the runs; `status: active`
+        resumes from the first payment whose run is not already due (payments that passed while
+        paused are not caught up). The cadence and tenor cannot change: create a new rule.
+        Needs the `lock` scope.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HedgeRuleUpdate" }
+      responses:
+        "200":
+          description: The rule as it now is.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HedgeRule" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [Hedge rules]
+      operationId: archiveHedgeRule
+      summary: Archive a hedge rule
+      description: |
+        Stops the rule for good. Its runs and their locks stay readable; locks already made are
+        not touched (cancel one with `POST /v1/locks/{id}/cancel`). Needs the `lock` scope.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The rule, archived.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HedgeRule" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/hedge-rules/{id}/runs:
+    get:
+      tags: [Hedge rules]
+      operationId: listHedgeRuleRuns
+      summary: A hedge rule's run history
+      description: One run per payment date the rule reached, newest first, with its outcome.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: A page of runs, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/HedgeRuleRun" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/sandbox/hedge-rules/{id}/run-next:
+    post:
+      tags: [Sandbox]
+      operationId: runHedgeRuleNext
+      summary: Run a hedge rule's next payment now
+      description: |
+        Sandbox only. Runs the rule's next payment at once instead of waiting for its schedule:
+        the same quote and lock as a scheduled run, marked `trigger: sandbox`. The rule then
+        moves on to the payment after. The lock still matures on the payment date.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: The run, with its outcome (`ok`, `refused` or `failed`) and lock.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HedgeRuleRun" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/sandbox/market:
+    get:
+      tags: [Sandbox]
+      operationId: getSandboxMarket
+      summary: The simulated hedging market
+      description: |
+        Sandbox only. edgeX and Hibachi are not on Arc testnet yet, so the sandbox hedges at a
+        simulated venue whose price follows the live EUR/USD price (Coinbase's spot price, the
+        ECB reference rate when Coinbase is down), polled at most once a minute. An operator can
+        move EUR on top of it, shock it, or freeze it as stale (`POST /v1/sandbox/market`):
+        quotes, the on-chain stand-in feeds and the hedge fills all follow. Public: no key.
+        `422 NOT_AVAILABLE_IN_MODE` when the sandbox runs on the scripted mock prices instead.
+      security: []
+      responses:
+        "200":
+          description: The market now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxMarket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Sandbox]
+      operationId: setSandboxMarket
+      summary: Move, shock, freeze or reset the simulated market
+      description: |
+        Sandbox operators only: `Authorization: Bearer <ADMIN_API_TOKEN or SANDBOX_OPS_TOKEN>`,
+        not an API key. The simulated market is shared by every sandbox user, so a change
+        reaches every quote, the on-chain stand-in feeds and the hedger, and it ends by itself
+        after `ttlSeconds` (15 minutes unless set, at most an hour).
+
+        - `move`: EUR goes to `eurMoveBps` from the live price (+1000 is EUR 10% dearer), in a
+          straight line over `rampSeconds` (default 30).
+        - `shock`: the same at once.
+        - `stale`: the price freezes, dated two minutes back, so quotes refuse with
+          `503 STALE_PRICE` at once and the keeper stops pushing the on-chain feeds.
+        - `clear`: back to the live price.
+
+        `actor` says who set it (letters, digits, spaces, `.`, `_`, `-`; no email) and is shown
+        in `GET /v1/sandbox/market`.
+      security: [{ sandboxOps: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, actor]
+              properties:
+                kind: { type: string, enum: [move, shock, stale, clear] }
+                eurMoveBps: { type: integer, minimum: -3000, maximum: 3000 }
+                rampSeconds: { type: integer, minimum: 0, maximum: 600 }
+                ttlSeconds: { type: integer, minimum: 10, maximum: 3600, default: 900 }
+                actor: { type: string, minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9 ._-]+$" }
+      responses:
+        "200":
+          description: The market as it now stands.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxMarket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sandbox/hedge:
+    get:
+      tags: [Sandbox]
+      operationId: getSandboxHedge
+      summary: The sandbox's hedge at the simulated venue
+      description: |
+        Sandbox only. The hedger's latest positions at the simulated venue (snapshots, about
+        once a minute), its newest orders, and the market they trade at. Public: no key.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Positions, orders and the market.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxHedge" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/sandbox/hedge/report:
+    get:
+      tags: [Sandbox]
+      operationId: getSandboxHedgeReport
+      summary: Each lock's net result against the margin its quote priced in
+      description: |
+        Sandbox only. For one lock (`lock`, its id), or the newest locks the hedge demo made
+        (their `reference` starts `hedge-demo:`): the pool's side at settlement, the hedge's
+        slice for the lock, venue fees and funding, the net, and the margin the quote priced in
+        (fee + spread to the fair forward − priced hedge cost). `pass` when the net is within
+        0.05% of the notional of that margin. Amounts are USDC minor units, signed. Public: no
+        key; lock ids are not guessable, and only demo locks are listed.
+      security: []
+      parameters:
+        - name: lock
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/Uuid" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 8 }
+      responses:
+        "200":
+          description: The reports, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SandboxHedgeReport" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/site/interest:
     post:
       tags: [Site]
@@ -1291,6 +1751,29 @@ webhooks:
       responses:
         "200":
           description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  lock.drawdown:
+    post:
+      tags: [Webhooks and events]
+      operationId: lockDrawdownWebhook
+      summary: Part of a window lock settled early
+      description: |
+        The chain confirmed a drawdown of a window lock. `data` is the Lock, with `window` holding what is left, and `drawdown` the amounts that moved. Drawing everything that is left is followed by `lock.settled`.
+        Delivered to each enabled endpoint subscribed to `lock.drawdown`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/LockDrawdownEvent"
+                - type: object
+                  properties:
+                    type: { const: lock.drawdown }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
   deposit.low:
     post:
       tags: [Webhooks and events]
@@ -1337,6 +1820,75 @@ webhooks:
       responses:
         "200":
           description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  hedge_rule.fired:
+    post:
+      tags: [Webhooks and events]
+      operationId: hedgeRuleFiredWebhook
+      summary: A hedge rule locked a payment
+      description: |
+        A run of a `managed` rule quoted and locked its payment: `outcome` is `ok` and `lockId` is the lock (then `lock.created` follows once the chain confirms it). `data` is the HedgeRuleRun.
+        Delivered to each enabled endpoint subscribed to `hedge_rule.fired`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/HedgeRuleRunEvent"
+                - type: object
+                  properties:
+                    type: { const: hedge_rule.fired }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  hedge_rule.failed:
+    post:
+      tags: [Webhooks and events]
+      operationId: hedgeRuleFailedWebhook
+      summary: A hedge rule's run did not lock
+      description: |
+        A run ended without a lock: `outcome` is `refused` (a limit, the pause, a stale price, KYB, a payment missed while the scheduler was down…) or `failed` (the chain refused, or tries ran out), with `errorCode` and `reason`. It is not retried; the rule carries on with the next payment. `data` is the HedgeRuleRun.
+        Delivered to each enabled endpoint subscribed to `hedge_rule.failed`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/HedgeRuleRunEvent"
+                - type: object
+                  properties:
+                    type: { const: hedge_rule.failed }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  hedge_rule.due:
+    post:
+      tags: [Webhooks and events]
+      operationId: hedgeRuleDueWebhook
+      summary: A notify rule's payment is due to be hedged
+      description: |
+        A run of a `notify` rule: nothing was quoted or locked. `targetAmount` (in `amountCurrency`) is the share to hedge and `paymentAt` the date the lock should mature; quote and lock as usual. `data` is the HedgeRuleRun.
+        Delivered to each enabled endpoint subscribed to `hedge_rule.due`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/HedgeRuleRunEvent"
+                - type: object
+                  properties:
+                    type: { const: hedge_rule.due }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
 components:
   securitySchemes:
     apiKey:
@@ -1348,6 +1900,10 @@ components:
       in: cookie
       name: certa_session
       description: Certa's own apps, after signing in with a magic link.
+    sandboxOps:
+      type: http
+      scheme: bearer
+      description: "Sandbox operators: `Authorization: Bearer <ADMIN_API_TOKEN or SANDBOX_OPS_TOKEN>`."
   parameters:
     Id:
       name: id
@@ -1594,6 +2150,14 @@ components:
         maturity:
           description: Send this or `tenorSeconds`, not both.
           $ref: "#/components/schemas/Timestamp"
+        windowStart:
+          description: |
+            Makes a window lock: the customer may draw down part of the notional at the locked
+            rate from this time until maturity (`POST /v1/locks/{id}/drawdowns`), and the rest
+            settles at maturity. Must be before maturity; a time already past opens the window as
+            soon as the lock exists. Priced at the worse of the forwards at the window's two
+            ends for the customer, plus the usual margin; fee and deposit as for the full tenor.
+          $ref: "#/components/schemas/Timestamp"
         customerId: { $ref: "#/components/schemas/Uuid" }
         wallet:
           description: Which of the customer's wallets locks. Default the first.
@@ -1647,6 +2211,9 @@ components:
         partnerMarkup: { $ref: "#/components/schemas/Amount" }
         deposit: { $ref: "#/components/schemas/Amount" }
         maturity: { $ref: "#/components/schemas/Timestamp" }
+        windowStart:
+          description: Window locks only, when drawdowns may start; null for a regular quote.
+          oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }]
         expiresAt: { $ref: "#/components/schemas/Timestamp" }
         createdAt: { $ref: "#/components/schemas/Timestamp" }
         status:
@@ -1738,8 +2305,18 @@ components:
         partnerMarkup: { $ref: "#/components/schemas/Amount" }
         deposit: { $ref: "#/components/schemas/Amount" }
         maturity: { $ref: "#/components/schemas/Timestamp" }
+        window:
+          description: A window lock's window and what is left of it after its drawdowns; null for a regular lock. The amounts above are the lock as quoted.
+          oneOf: [{ $ref: "#/components/schemas/LockWindow" }, { type: "null" }]
         createdAt: { $ref: "#/components/schemas/Timestamp" }
         openedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        confirmedAt:
+          description: >-
+            When the chain confirmed the lock (the block time of its creation), or null while
+            pending. For a `managed` lock the API sets it, and `status: active`, from the
+            transaction's receipt before it answers; for an `unsigned` lock it is set when the
+            chain is next read (within about 15 seconds in the hosted sandbox).
+          oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }]
         closedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
         chain:
           type: object
@@ -1767,6 +2344,104 @@ components:
               description: For `managed`, the transactions Certa sent. Empty for `unsigned`.
               type: array
               items: { $ref: "#/components/schemas/TxHash" }
+    LockWindow:
+      type: object
+      additionalProperties: false
+      required: [windowStart, drawdowns, drawnUsdc, remaining]
+      properties:
+        windowStart:
+          description: Drawdowns are allowed from then until maturity.
+          $ref: "#/components/schemas/Timestamp"
+        drawdowns:
+          description: How many drawdowns the chain has confirmed.
+          type: integer
+          minimum: 0
+        drawnUsdc:
+          description: USDC notional drawn so far.
+          $ref: "#/components/schemas/Amount"
+        remaining:
+          description: What is left to settle at maturity (or cancel), and the deposit still held for it.
+          $ref: "#/components/schemas/WindowRemainder"
+    WindowRemainder:
+      type: object
+      additionalProperties: false
+      required: [usdcNotional, deliverAmount, receiveAmount, deposit]
+      properties:
+        usdcNotional: { $ref: "#/components/schemas/Amount" }
+        deliverAmount: { $ref: "#/components/schemas/Amount" }
+        receiveAmount: { $ref: "#/components/schemas/Amount" }
+        deposit: { $ref: "#/components/schemas/Amount" }
+    DrawdownRequest:
+      type: object
+      additionalProperties: false
+      required: [usdcAmount]
+      properties:
+        usdcAmount:
+          description: How much of the USDC leg to settle now, in USDC minor units; at most what is left.
+          $ref: "#/components/schemas/Amount"
+        execution: { $ref: "#/components/schemas/Execution" }
+    DrawdownResult:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          lockId,
+          usdcAmount,
+          deliverAmount,
+          receiveAmount,
+          depositReleased,
+          remaining,
+          transactions,
+          submitted,
+        ]
+      properties:
+        lockId: { $ref: "#/components/schemas/Uuid" }
+        usdcAmount: { $ref: "#/components/schemas/Amount" }
+        deliverAmount:
+          description: What the customer delivers for this drawdown.
+          $ref: "#/components/schemas/Amount"
+        receiveAmount:
+          description: What the receiver gets for it, at the locked rate.
+          $ref: "#/components/schemas/Amount"
+        depositReleased:
+          description: The share of the deposit that comes back with it.
+          $ref: "#/components/schemas/Amount"
+        remaining:
+          description: What will be left once the chain confirms it.
+          $ref: "#/components/schemas/WindowRemainder"
+        transactions:
+          description: For `unsigned`, what the wallet signs, in order. Empty for `managed`.
+          type: array
+          items: { $ref: "#/components/schemas/Transaction" }
+        submitted:
+          description: For `managed`, the transactions Certa sent. Empty for `unsigned`.
+          type: array
+          items: { $ref: "#/components/schemas/TxHash" }
+    Drawdown:
+      description: One drawdown of a window lock, as the chain confirmed it.
+      type: object
+      additionalProperties: false
+      required: [id, seq, usdcAmount, deliverAmount, receiveAmount, depositReleased, txHash, at]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        seq:
+          description: 1 for the lock's first drawdown.
+          type: integer
+          minimum: 1
+        usdcAmount: { $ref: "#/components/schemas/Amount" }
+        deliverAmount: { $ref: "#/components/schemas/Amount" }
+        receiveAmount: { $ref: "#/components/schemas/Amount" }
+        depositReleased: { $ref: "#/components/schemas/Amount" }
+        txHash: { $ref: "#/components/schemas/TxHash" }
+        at: { $ref: "#/components/schemas/Timestamp" }
+    LockWithDrawdown:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/LockFields"
+        - type: object
+          required: [drawdown]
+          properties:
+            drawdown: { $ref: "#/components/schemas/Drawdown" }
     CancelRequest:
       type: object
       additionalProperties: false
@@ -1924,8 +2599,12 @@ components:
         - lock.settled
         - lock.cancelled
         - lock.defaulted
+        - lock.drawdown
         - deposit.low
         - customer.kyb_updated
+        - hedge_rule.fired
+        - hedge_rule.failed
+        - hedge_rule.due
     Event:
       type: object
       additionalProperties: false
@@ -1936,7 +2615,7 @@ components:
         mode: { $ref: "#/components/schemas/Mode" }
         createdAt: { $ref: "#/components/schemas/Timestamp" }
         data:
-          description: The object the event is about (a Quote, Lock or Customer) as it was then.
+          description: The object the event is about (a Quote, Lock, Customer or HedgeRuleRun) as it was then.
           type: object
           additionalProperties: true
     QuoteEvent:
@@ -1953,6 +2632,13 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/Lock" }
+    LockDrawdownEvent:
+      description: A window lock's drawdown (`lock.drawdown`).
+      allOf:
+        - $ref: "#/components/schemas/Event"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/LockWithDrawdown" }
     CustomerEvent:
       description: An event about a customer (`customer.kyb_updated`).
       allOf:
@@ -1976,6 +2662,64 @@ components:
           uniqueItems: true
           items: { $ref: "#/components/schemas/EventType" }
         description: { type: string, maxLength: 200 }
+    DeliveryStatus:
+      type: string
+      enum: [pending, succeeded, failed, cancelled]
+    WebhookDelivery:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - eventId
+        - eventType
+        - endpointId
+        - status
+        - attempts
+        - nextAttemptAt
+        - lastStatusCode
+        - lastError
+        - replayOf
+        - createdAt
+        - updatedAt
+        - log
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        eventId: { $ref: "#/components/schemas/Uuid" }
+        eventType: { $ref: "#/components/schemas/EventType" }
+        endpointId: { $ref: "#/components/schemas/Uuid" }
+        status: { $ref: "#/components/schemas/DeliveryStatus" }
+        attempts: { type: integer, minimum: 0 }
+        nextAttemptAt:
+          description: When a pending delivery is next tried; for a finished one, when it finished.
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+        lastStatusCode: { type: [integer, "null"] }
+        lastError: { type: [string, "null"] }
+        replayOf:
+          description: The event id, when this delivery is a replay of it.
+          oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }]
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+        log:
+          description: Each HTTP attempt, first to last.
+          type: array
+          items: { $ref: "#/components/schemas/DeliveryAttempt" }
+    DeliveryAttempt:
+      type: object
+      additionalProperties: false
+      required: [attempt, outcome, httpStatus, error, startedAt, finishedAt, durationMs]
+      properties:
+        attempt: { type: integer, minimum: 1 }
+        outcome:
+          type: string
+          enum: [delivered, failed]
+          description: "`delivered`: your receiver answered 2xx."
+        httpStatus:
+          description: What your receiver answered; null when no answer came (timeout, refused).
+          type: [integer, "null"]
+        error: { type: [string, "null"] }
+        startedAt: { $ref: "#/components/schemas/Timestamp" }
+        finishedAt: { $ref: "#/components/schemas/Timestamp" }
+        durationMs: { type: integer, minimum: 0 }
     Webhook:
       allOf: [{ $ref: "#/components/schemas/WebhookFields" }]
       unevaluatedProperties: false
@@ -2155,3 +2899,470 @@ components:
         bps: { type: integer }
         expiresAt: { $ref: "#/components/schemas/Timestamp" }
         createdAt: { $ref: "#/components/schemas/Timestamp" }
+    HedgeRuleStatus:
+      type: string
+      enum: [active, paused, archived]
+    HedgeCadence:
+      description: |
+        When the payments fall, in UTC. `monthly`: day 1–31 (shorter months use their last
+        day). `weekly`: ISO weekday, 1 Monday to 7 Sunday. `minutes`: every N minutes on the
+        clock (sandbox demos only).
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type, dayOfMonth, hourUtc]
+          properties:
+            type: { const: monthly }
+            dayOfMonth: { type: integer, minimum: 1, maximum: 31 }
+            hourUtc: { type: integer, minimum: 0, maximum: 23 }
+        - type: object
+          additionalProperties: false
+          required: [type, dayOfWeek, hourUtc]
+          properties:
+            type: { const: weekly }
+            dayOfWeek: { type: integer, minimum: 1, maximum: 7 }
+            hourUtc: { type: integer, minimum: 0, maximum: 23 }
+        - type: object
+          additionalProperties: false
+          required: [type, everyMinutes]
+          properties:
+            type: { const: minutes }
+            everyMinutes: { type: integer, minimum: 1, maximum: 1440 }
+    HedgeRuleName:
+      description: Your label for the rule. Each lock's reference is this and the payment date.
+      type: string
+      minLength: 1
+      maxLength: 60
+      pattern: "^[^\\p{Cc}\\s](?:[^\\p{Cc}]*[^\\p{Cc}\\s])?$"
+    HedgeRuleRequest:
+      type: object
+      additionalProperties: false
+      required:
+        [customerId, name, pair, side, amount, amountCurrency, hedgeBps, cadence, tenorSeconds]
+      properties:
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        name: { $ref: "#/components/schemas/HedgeRuleName" }
+        pair: { $ref: "#/components/schemas/Pair" }
+        side:
+          description: "`sell_base` for a euro payment made from USDC (deliver USDC, receive EURC)."
+          $ref: "#/components/schemas/Side"
+        amount:
+          description: The recurring payment, minor units of `amountCurrency`.
+          $ref: "#/components/schemas/Amount"
+        amountCurrency:
+          description: |
+            The payment's currency. `USDC`: each lock's notional is the hedged share. `EURC`:
+            the notional is sized at the indicative forward a moment before the quote, so the
+            EURC leg lands within a few basis points of the hedged share.
+          type: string
+          enum: [USDC, EURC]
+        hedgeBps:
+          description: The share of each payment to hedge, basis points (7000 = 70%).
+          type: integer
+          minimum: 1
+          maximum: 10000
+        cadence: { $ref: "#/components/schemas/HedgeCadence" }
+        tenorSeconds:
+          description: |
+            How long before each payment the rule fires, which is each lock's tenor: the lock
+            matures on the payment date. From the shortest lock plus a quote's life and five
+            minutes (1 hour 5 minutes 30 seconds by default) to the longest lock (365 days).
+          type: integer
+          minimum: 1
+        execution:
+          description: "`managed` (default; sandbox only): Certa locks from the customer's sandbox wallet. `notify`: no lock, a `hedge_rule.due` event per payment."
+          type: string
+          enum: [managed, notify]
+        maxPerRunUsdc:
+          description: The largest USDC notional one run may lock; a larger share is capped (the run says `capped`).
+          $ref: "#/components/schemas/Amount"
+    HedgeRuleUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        status: { type: string, enum: [active, paused] }
+        name: { $ref: "#/components/schemas/HedgeRuleName" }
+        amount: { $ref: "#/components/schemas/Amount" }
+        hedgeBps: { type: integer, minimum: 1, maximum: 10000 }
+        maxPerRunUsdc:
+          description: null removes the cap.
+          oneOf: [{ $ref: "#/components/schemas/Amount" }, { type: "null" }]
+    HedgeRule:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - mode
+        - customerId
+        - name
+        - pair
+        - side
+        - amount
+        - amountCurrency
+        - hedgeBps
+        - cadence
+        - tenorSeconds
+        - execution
+        - maxPerRunUsdc
+        - status
+        - nextPaymentAt
+        - nextRunAt
+        - createdAt
+        - updatedAt
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        name: { $ref: "#/components/schemas/HedgeRuleName" }
+        pair: { $ref: "#/components/schemas/Pair" }
+        side: { $ref: "#/components/schemas/Side" }
+        amount: { $ref: "#/components/schemas/Amount" }
+        amountCurrency: { type: string, enum: [USDC, EURC] }
+        hedgeBps: { type: integer, minimum: 1, maximum: 10000 }
+        cadence: { $ref: "#/components/schemas/HedgeCadence" }
+        tenorSeconds: { type: integer }
+        execution: { type: string, enum: [managed, notify] }
+        maxPerRunUsdc: { oneOf: [{ $ref: "#/components/schemas/Amount" }, { type: "null" }] }
+        status: { $ref: "#/components/schemas/HedgeRuleStatus" }
+        nextPaymentAt:
+          description: The next payment the rule will hedge; null unless active.
+          oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }]
+        nextRunAt:
+          description: When that payment's run is due (nextPaymentAt minus tenorSeconds); null unless active.
+          oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }]
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+    HedgeRuleRun:
+      description: |
+        One payment a rule reached. `outcome`: `running` (in progress, or waiting to be tried
+        again), `ok` (locked, or for `notify` rules the event sent), `refused` (a refusal,
+        recorded and not retried: `errorCode` is the API error code, or `MISSED` for a payment
+        due while the scheduler was down, or `RULE_PAUSED`) or `failed` (the chain refused, or
+        tries ran out).
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - ruleId
+        - mode
+        - customerId
+        - pair
+        - side
+        - paymentAt
+        - scheduledAt
+        - firedAt
+        - finishedAt
+        - trigger
+        - outcome
+        - attempts
+        - targetAmount
+        - amountCurrency
+        - usdcNotional
+        - capped
+        - quoteId
+        - lockId
+        - errorCode
+        - reason
+        - createdAt
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        ruleId: { $ref: "#/components/schemas/Uuid" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        customerId: { $ref: "#/components/schemas/Uuid" }
+        pair: { $ref: "#/components/schemas/Pair" }
+        side: { $ref: "#/components/schemas/Side" }
+        paymentAt:
+          description: The payment date this run hedges; the lock matures then.
+          $ref: "#/components/schemas/Timestamp"
+        scheduledAt:
+          description: When the run was due (paymentAt minus the rule's tenor).
+          $ref: "#/components/schemas/Timestamp"
+        firedAt: { $ref: "#/components/schemas/Timestamp" }
+        finishedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        trigger: { type: string, enum: [schedule, sandbox] }
+        outcome: { type: string, enum: [running, ok, refused, failed] }
+        attempts: { type: integer, minimum: 0 }
+        targetAmount:
+          description: The share to hedge (amount × hedgeBps), minor units of amountCurrency.
+          $ref: "#/components/schemas/Amount"
+        amountCurrency: { type: string, enum: [USDC, EURC] }
+        usdcNotional:
+          description: The USDC notional quoted, once quoted.
+          oneOf: [{ $ref: "#/components/schemas/Amount" }, { type: "null" }]
+        capped:
+          description: The notional was cut to the rule's maxPerRunUsdc.
+          type: boolean
+        quoteId: { oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }] }
+        lockId:
+          description: The lock (GET /v1/locks/{id}), when the run locked.
+          oneOf: [{ $ref: "#/components/schemas/Uuid" }, { type: "null" }]
+        errorCode: { type: [string, "null"] }
+        reason: { type: [string, "null"] }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+    HedgeRuleRunEvent:
+      description: An event about a hedge rule's run (`hedge_rule.*`).
+      allOf:
+        - $ref: "#/components/schemas/Event"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/HedgeRuleRun" }
+    SignedAmount:
+      description: Signed integer minor units (6 decimals); positive is earned by Certa.
+      type: string
+      pattern: "^-?(0|[1-9][0-9]{0,30})$"
+    SandboxMarketOverlay:
+      type: object
+      additionalProperties: false
+      required: [kind, eurMoveBps, rampSeconds, setAt, expiresAt, setBy]
+      properties:
+        kind: { type: string, enum: [move, shock, stale] }
+        eurMoveBps: { type: integer }
+        rampSeconds: { type: integer }
+        setAt: { $ref: "#/components/schemas/Timestamp" }
+        expiresAt: { $ref: "#/components/schemas/Timestamp" }
+        setBy: { type: string }
+    SandboxMarket:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          label,
+          pair,
+          rate,
+          rateScaled,
+          eurUsd,
+          liveEurUsd,
+          source,
+          sourceStatus,
+          fetchedAt,
+          shiftBps,
+          stale,
+          updatedAt,
+          overlay,
+          venue,
+          history,
+        ]
+      properties:
+        label:
+          description: Shown wherever these results are.
+          type: string
+        pair: { $ref: "#/components/schemas/Pair" }
+        rate:
+          description: EURC per USDC the simulated market trades at now.
+          $ref: "#/components/schemas/DecimalString"
+        rateScaled:
+          description: The same with 18 decimals, as an integer.
+          type: string
+          pattern: "^[0-9]+$"
+        eurUsd:
+          description: EUR/USD now, with any move applied.
+          $ref: "#/components/schemas/DecimalString"
+        liveEurUsd:
+          description: The live EUR/USD price the market follows.
+          $ref: "#/components/schemas/DecimalString"
+        source:
+          description: Where the live price came from (coinbase, ecb-frankfurter, fixed or the fallback).
+          type: string
+        sourceStatus:
+          description: "`degraded`: the source has not answered lately, so the last price is kept."
+          type: string
+          enum: [live, fixed, degraded]
+        fetchedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        shiftBps:
+          description: The EUR move in force now, bps from the live price.
+          type: integer
+        stale: { type: boolean }
+        updatedAt:
+          description: When the price feeds say this price is from.
+          $ref: "#/components/schemas/Timestamp"
+        overlay:
+          oneOf: [{ $ref: "#/components/schemas/SandboxMarketOverlay" }, { type: "null" }]
+        venue:
+          type: object
+          additionalProperties: false
+          required: [name, feeBps, fundingBps]
+          properties:
+            name: { type: string }
+            feeBps:
+              description: Fee per fill, basis points of its size.
+              type: integer
+            fundingBps:
+              description: Annual funding, basis points to 0.01 (positive means longs pay).
+              type: number
+        history:
+          description: The newest changes first (at most 10).
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [at, by, action, kind, eurMoveBps]
+            properties:
+              at: { $ref: "#/components/schemas/Timestamp" }
+              by: { type: string }
+              action: { type: string, enum: [set, clear] }
+              kind: { type: [string, "null"] }
+              eurMoveBps: { type: [integer, "null"] }
+    SandboxHedge:
+      type: object
+      additionalProperties: false
+      required: [label, market, positions, orders]
+      properties:
+        label: { type: string }
+        market: { $ref: "#/components/schemas/SandboxMarket" }
+        positions:
+          description: The newest snapshot per venue and pair.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [venue, pair, size, entryRate, margin, equity, takenAt]
+            properties:
+              venue: { type: string }
+              pair: { $ref: "#/components/schemas/Pair" }
+              size:
+                description: USDC, signed (negative is short USDC, that is long EUR).
+                $ref: "#/components/schemas/SignedAmount"
+              entryRate:
+                { oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }] }
+              margin: { $ref: "#/components/schemas/SignedAmount" }
+              equity: { $ref: "#/components/schemas/SignedAmount" }
+              takenAt: { $ref: "#/components/schemas/Timestamp" }
+        orders:
+          description: The hedger's newest orders first.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, venue, side, size, filled, avgRate, mid, fee, status, createdAt]
+            properties:
+              id: { $ref: "#/components/schemas/Uuid" }
+              venue: { type: string }
+              side: { type: string, enum: [buy, sell] }
+              size: { $ref: "#/components/schemas/Amount" }
+              filled: { $ref: "#/components/schemas/Amount" }
+              avgRate: { oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }] }
+              mid: { oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }] }
+              fee: { $ref: "#/components/schemas/Amount" }
+              status: { type: string }
+              createdAt: { $ref: "#/components/schemas/Timestamp" }
+    SandboxPricedMargin:
+      type: object
+      additionalProperties: false
+      required: [fee, spread, hedgeCost, total]
+      properties:
+        fee: { $ref: "#/components/schemas/SignedAmount" }
+        spread:
+          description: The rate's distance from the fair forward, in USDC.
+          $ref: "#/components/schemas/SignedAmount"
+        hedgeCost:
+          description: The venue fee, slippage and funding the quote allowed for.
+          $ref: "#/components/schemas/SignedAmount"
+        total: { $ref: "#/components/schemas/SignedAmount" }
+    SandboxLockHedge:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          lockId,
+          onchainId,
+          reference,
+          status,
+          side,
+          usdcNotional,
+          eurcAmount,
+          rate,
+          quote,
+          openedAt,
+          closedAt,
+          entryRate,
+          entryMid,
+          exitRate,
+          markMid,
+          basis,
+          fee,
+          lockPnl,
+          hedgePnl,
+          venueFees,
+          funding,
+          net,
+          pricedMargin,
+          deviation,
+          deviationBps,
+          tolerance,
+          pass,
+        ]
+      properties:
+        lockId: { $ref: "#/components/schemas/Uuid" }
+        onchainId: { type: [string, "null"] }
+        reference: { type: [string, "null"] }
+        status: { type: string }
+        side: { $ref: "#/components/schemas/Side" }
+        usdcNotional: { $ref: "#/components/schemas/Amount" }
+        eurcAmount:
+          description: The EURC leg (received on sell_base, delivered on buy_base).
+          $ref: "#/components/schemas/Amount"
+        rate: { $ref: "#/components/schemas/DecimalString" }
+        quote:
+          description: How the quote was priced (EURC per USDC; bps of the notional).
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [spot, forward, hedgeCostBps, bufferBps]
+              properties:
+                spot: { $ref: "#/components/schemas/DecimalString" }
+                forward: { $ref: "#/components/schemas/DecimalString" }
+                hedgeCostBps: { type: string }
+                bufferBps: { type: string }
+            - type: "null"
+        openedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        closedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+        entryRate:
+          description: The hedge's entry fill for this lock.
+          oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }]
+        entryMid: { oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }] }
+        exitRate:
+          description: The fill that closed the slice; null while it is open.
+          oneOf: [{ $ref: "#/components/schemas/DecimalString" }, { type: "null" }]
+        markMid:
+          description: Where the lock is marked (the mid at settlement, or now).
+          $ref: "#/components/schemas/DecimalString"
+        basis:
+          description: "`settled`: marked at the closing fill. `mark`: at the market now. `pending`: not on-chain yet."
+          type: string
+          enum: [settled, mark, pending]
+        fee: { $ref: "#/components/schemas/SignedAmount" }
+        lockPnl: { $ref: "#/components/schemas/SignedAmount" }
+        hedgePnl: { $ref: "#/components/schemas/SignedAmount" }
+        venueFees: { $ref: "#/components/schemas/SignedAmount" }
+        funding: { $ref: "#/components/schemas/SignedAmount" }
+        net: { $ref: "#/components/schemas/SignedAmount" }
+        pricedMargin:
+          oneOf: [{ $ref: "#/components/schemas/SandboxPricedMargin" }, { type: "null" }]
+        deviation: { oneOf: [{ $ref: "#/components/schemas/SignedAmount" }, { type: "null" }] }
+        deviationBps:
+          description: net − priced margin, basis points of the notional.
+          type: [number, "null"]
+        tolerance: { $ref: "#/components/schemas/Amount" }
+        pass: { type: [boolean, "null"] }
+    SandboxHedgeReport:
+      type: object
+      additionalProperties: false
+      required: [label, toleranceBps, locks, summary]
+      properties:
+        label: { type: string }
+        toleranceBps:
+          description: The target, basis points of the notional (5 is 0.05%).
+          type: integer
+        locks:
+          type: array
+          items: { $ref: "#/components/schemas/SandboxLockHedge" }
+        summary:
+          type: object
+          additionalProperties: false
+          required: [count, passed, failed, open]
+          properties:
+            count: { type: integer }
+            passed: { type: integer }
+            failed: { type: integer }
+            open: { type: integer }

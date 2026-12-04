@@ -16,6 +16,16 @@ import {
   MockYieldSource,
 } from "./mocks.js";
 import { Scenario, type ScenarioStep } from "./scenario.js";
+import {
+  MemoryMarketState,
+  SIM,
+  SimMarket,
+  SimPriceFeed,
+  SimVenue,
+  simVenueFundingBps,
+  type MarketState,
+  type ReferenceConfig,
+} from "./sim.js";
 
 export const REAL_STUB = Symbol.for("certa.adapter.realStub");
 
@@ -60,7 +70,21 @@ export interface CreateAdaptersOptions {
   real?: RealFactories;
   /** How long the mock KYB takes to decide (default 5 minutes). */
   mockKybApproveAfterMs?: number;
+  /**
+   * The simulated market ("sim" adapters): where the overlay and live price are shared (Redis
+   * in services; memory by default), the reference price (live by default) and the venue's
+   * fee and funding. See `simOptionsFromEnv`.
+   */
+  sim?: {
+    state?: MarketState;
+    reference?: ReferenceConfig;
+    venue?: { feeBps?: bigint; fundingBps?: number };
+    cacheMs?: number;
+  };
 }
+
+/** Source names of the simulated market's two feeds (both read the same market). */
+export const SIM_FEED_SOURCES = ["sim-primary", "sim-secondary"] as const;
 
 /** Default mock market: 1 USDC = 0.918 EURC (the brief's €9,180 example). */
 export const MOCK_BASE_RATES = { "USDC/EURC": parseRate("0.918", "USDC", "EURC") } as const;
@@ -68,29 +92,52 @@ export const MOCK_BASE_RATES = { "USDC/EURC": parseRate("0.918", "USDC", "EURC")
 export function createAdapters(
   config: CertaConfig,
   opts: CreateAdaptersOptions = {},
-): Adapters & { scenario: Scenario } {
+): Adapters & { scenario: Scenario; market: SimMarket | null } {
   const clock = opts.clock ?? systemClock;
   const scenario = new Scenario(clock, opts.scenario ?? []);
-  const pick = <T extends object>(name: AdapterName, mock: () => T): T => {
+  const pick = <T extends object>(name: AdapterName, mock: () => T, sim?: () => T): T => {
     if (config.adapters[name] === "mock") return mock();
+    if (config.adapters[name] === "sim" && sim) return sim();
     const factory = opts.real?.[name] as (() => T) | undefined;
     return factory ? factory() : notConfigured<T>(name);
   };
+
+  // loadConfig allows "sim" only for the feed and the venue together, in the sandbox.
+  const market =
+    config.adapters.priceFeed === "sim"
+      ? new SimMarket({
+          state: opts.sim?.state ?? new MemoryMarketState(clock),
+          clock,
+          reference: opts.sim?.reference ?? { kind: "live" },
+          ...(opts.sim?.cacheMs !== undefined ? { cacheMs: opts.sim.cacheMs } : {}),
+        })
+      : null;
 
   const mockFeeds = () => [
     new MockPriceFeed(scenario, "chainlink", MOCK_BASE_RATES),
     new MockPriceFeed(scenario, "stablefx", MOCK_BASE_RATES),
   ];
-  const priceFeeds =
-    config.adapters.priceFeed === "mock"
+  const priceFeeds = market
+    ? SIM_FEED_SOURCES.map((s) => new SimPriceFeed(s, market))
+    : config.adapters.priceFeed === "mock"
       ? mockFeeds()
       : (opts.real?.priceFeed?.() ?? [notConfigured("priceFeed")]);
   const primaryFeed = priceFeeds[0]!;
+  const venueOpts = opts.sim?.venue ?? {};
 
   return {
     scenario,
+    market,
     priceFeeds,
-    fxVenue: pick("fxVenue", () => new MockVenue(scenario, primaryFeed)),
+    fxVenue: pick(
+      "fxVenue",
+      () => new MockVenue(scenario, primaryFeed),
+      () =>
+        new SimVenue(scenario, primaryFeed, {
+          ...(venueOpts.feeBps !== undefined ? { feeBps: venueOpts.feeBps } : {}),
+          fundingBps: venueOpts.fundingBps ?? simVenueFundingBps(config.pricing.model),
+        }),
+    ),
     kyb: pick("kyb", () => new MockKyb(clock, opts.mockKybApproveAfterMs)),
     walletScreening: pick("walletScreening", () => new MockWalletScreening()),
     email: pick("email", () => new MockEmail()),
@@ -98,11 +145,12 @@ export function createAdapters(
   };
 }
 
-export type AdapterKind = "mock" | "real" | "stub";
+export type AdapterKind = "mock" | "real" | "stub" | "sim";
 
-/** "mock" | "real" | "stub" — for health checks and tests. */
+/** "mock" | "sim" | "real" | "stub" — for health checks and tests. */
 export function adapterKind(a: object): AdapterKind {
   if ((a as Record<symbol, unknown>)[REAL_STUB]) return "stub";
+  if (SIM in a) return "sim";
   return Symbol.for("certa.adapter.mock") in a ? "mock" : "real";
 }
 

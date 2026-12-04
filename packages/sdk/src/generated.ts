@@ -152,6 +152,39 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/locks/{id}/drawdowns": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a window lock's drawdowns
+     * @description The drawdowns the chain has confirmed, newest first. Empty for a regular lock.
+     */
+    get: operations["listDrawdowns"];
+    put?: never;
+    /**
+     * Draw down part of a window lock at the locked rate
+     * @description Window locks only (quotes with `windowStart`). From the window start until maturity the
+     *     customer settles part of the notional early, at the locked rate, as many times as it
+     *     likes: `usdcAmount` of the USDC leg, the other leg at the locked rate (rounded against
+     *     the customer, as the contract does), and that share of the deposit back. What is left
+     *     settles at maturity, or can be cancelled; it defaults like any lock if not delivered.
+     *     Drawing everything that is left settles the lock.
+     *
+     *     Returns the customer's transactions (approve the delivery, then
+     *     `WindowSettlement.drawdown`) or executes them (`managed`). The lock follows when the
+     *     chain confirms the drawdown, with a `lock.drawdown` event.
+     */
+    post: operations["createDrawdown"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/customers": {
     parameters: {
       query?: never;
@@ -303,6 +336,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/webhooks/{id}/deliveries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Delivery log of an endpoint
+     * @description Every delivery to this endpoint, newest first, with each HTTP attempt: its outcome, the status your receiver answered, the error and when it started and ended. A delivery is `pending` until it succeeds, `failed` once retries stop (24 hours after the event) and `cancelled` if the endpoint was disabled first.
+     */
+    get: operations["listWebhookDeliveries"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/events": {
     parameters: {
       query?: never;
@@ -348,6 +401,26 @@ export interface paths {
     put?: never;
     /** Send an event to the webhook endpoints again */
     post: operations["replayEvent"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/events/{id}/deliveries": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Deliveries of one event
+     * @description Every delivery of this event to your webhook endpoints (replays included), with each HTTP attempt. An event no endpoint wanted has none.
+     */
+    get: operations["listEventDeliveries"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -551,11 +624,14 @@ export interface paths {
     put?: never;
     /**
      * Send test USDC (and EURC if asked) to a wallet
-     * @description Sandbox only. Sends 15 test USDC on Arc testnet to one of your customers' wallets (their
-     *     Certa-held sandbox wallet by default), and 15 test EURC too when `eurc` is true (only
-     *     `buy_base` locks need EURC). Once per organisation every 24 hours, and at most 300 test
-     *     USDC a day across all organisations: past that it answers `503 FAUCET_EMPTY` with
-     *     `Retry-After`. The tokens have no value; please take only what you need.
+     * @description Sandbox only. Sends test USDC on Arc testnet to one of your customers' wallets (their
+     *     Certa-held sandbox wallet by default), and test EURC too when `eurc` is true (only
+     *     `buy_base` locks need EURC). The grant depends on the deployment: 5 USDC and 5 EURC in
+     *     the hosted sandbox (15 of each by default); the answer says what was sent. Once per
+     *     organisation every 24 hours (`429 RATE_LIMITED` with `nextAvailableAt` before then), and
+     *     a daily total across all organisations (50 USDC in the hosted sandbox, 300 by default):
+     *     past that it answers `503 FAUCET_EMPTY` with `Retry-After`. The tokens have no value;
+     *     please take only what you need.
      */
     post: operations["sandboxFaucet"];
     delete?: never;
@@ -607,6 +683,10 @@ export interface paths {
      *     at once, or to before its default grace (`to: grace_end`), so Certa defaults it within
      *     a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
      *     own contracts move the lock's maturity instead.
+     *
+     *     A window lock moves its window with its maturity (the window keeps its length), and has
+     *     two more targets: `window_start` opens the window now, `mid_window` puts now halfway
+     *     through it. Only window locks accept those two.
      */
     post: operations["advanceLock"];
     delete?: never;
@@ -652,6 +732,195 @@ export interface paths {
      * @description Sandbox only. The quote can no longer be locked, as if its 30 seconds had passed.
      */
     post: operations["expireQuote"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/hedge-rules": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List hedge rules */
+    get: operations["listHedgeRules"];
+    put?: never;
+    /**
+     * Create a hedge rule
+     * @description A standing instruction to hedge part of a recurring payment, for example "hedge 70% of
+     *     the €40,000 monthly payroll paid on the 25th". Each payment date is a run: the rule fires
+     *     `tenorSeconds` before the payment, quotes and locks exactly as `POST /v1/quotes` and
+     *     `POST /v1/locks` would (every limit, the pause, KYB and price check applies), and the
+     *     lock matures on the payment date. A refusal is recorded on the run and sent as
+     *     `hedge_rule.failed`; it is never retried. A payment is never locked twice.
+     *
+     *     `execution: managed` locks from the customer's Certa-held sandbox wallet (sandbox only).
+     *     `execution: notify` makes no quote or lock: each run sends `hedge_rule.due`, and you
+     *     lock as usual. Minute cadences are for sandbox demos. Needs the `lock` scope.
+     */
+    post: operations["createHedgeRule"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/hedge-rules/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A hedge rule */
+    get: operations["getHedgeRule"];
+    put?: never;
+    /**
+     * Pause, resume or change a hedge rule
+     * @description Changes apply from the next run. `status: paused` stops the runs; `status: active`
+     *     resumes from the first payment whose run is not already due (payments that passed while
+     *     paused are not caught up). The cadence and tenor cannot change: create a new rule.
+     *     Needs the `lock` scope.
+     */
+    post: operations["updateHedgeRule"];
+    /**
+     * Archive a hedge rule
+     * @description Stops the rule for good. Its runs and their locks stay readable; locks already made are
+     *     not touched (cancel one with `POST /v1/locks/{id}/cancel`). Needs the `lock` scope.
+     */
+    delete: operations["archiveHedgeRule"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/hedge-rules/{id}/runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A hedge rule's run history
+     * @description One run per payment date the rule reached, newest first, with its outcome.
+     */
+    get: operations["listHedgeRuleRuns"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/hedge-rules/{id}/run-next": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Run a hedge rule's next payment now
+     * @description Sandbox only. Runs the rule's next payment at once instead of waiting for its schedule:
+     *     the same quote and lock as a scheduled run, marked `trigger: sandbox`. The rule then
+     *     moves on to the payment after. The lock still matures on the payment date.
+     */
+    post: operations["runHedgeRuleNext"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/market": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The simulated hedging market
+     * @description Sandbox only. edgeX and Hibachi are not on Arc testnet yet, so the sandbox hedges at a
+     *     simulated venue whose price follows the live EUR/USD price (Coinbase's spot price, the
+     *     ECB reference rate when Coinbase is down), polled at most once a minute. An operator can
+     *     move EUR on top of it, shock it, or freeze it as stale (`POST /v1/sandbox/market`):
+     *     quotes, the on-chain stand-in feeds and the hedge fills all follow. Public: no key.
+     *     `422 NOT_AVAILABLE_IN_MODE` when the sandbox runs on the scripted mock prices instead.
+     */
+    get: operations["getSandboxMarket"];
+    put?: never;
+    /**
+     * Move, shock, freeze or reset the simulated market
+     * @description Sandbox operators only: `Authorization: Bearer <ADMIN_API_TOKEN or SANDBOX_OPS_TOKEN>`,
+     *     not an API key. The simulated market is shared by every sandbox user, so a change
+     *     reaches every quote, the on-chain stand-in feeds and the hedger, and it ends by itself
+     *     after `ttlSeconds` (15 minutes unless set, at most an hour).
+     *
+     *     - `move`: EUR goes to `eurMoveBps` from the live price (+1000 is EUR 10% dearer), in a
+     *       straight line over `rampSeconds` (default 30).
+     *     - `shock`: the same at once.
+     *     - `stale`: the price freezes, dated two minutes back, so quotes refuse with
+     *       `503 STALE_PRICE` at once and the keeper stops pushing the on-chain feeds.
+     *     - `clear`: back to the live price.
+     *
+     *     `actor` says who set it (letters, digits, spaces, `.`, `_`, `-`; no email) and is shown
+     *     in `GET /v1/sandbox/market`.
+     */
+    post: operations["setSandboxMarket"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/hedge": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The sandbox's hedge at the simulated venue
+     * @description Sandbox only. The hedger's latest positions at the simulated venue (snapshots, about
+     *     once a minute), its newest orders, and the market they trade at. Public: no key.
+     */
+    get: operations["getSandboxHedge"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/hedge/report": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Each lock's net result against the margin its quote priced in
+     * @description Sandbox only. For one lock (`lock`, its id), or the newest locks the hedge demo made
+     *     (their `reference` starts `hedge-demo:`): the pool's side at settlement, the hedge's
+     *     slice for the lock, venue fees and funding, the net, and the margin the quote priced in
+     *     (fee + spread to the fair forward − priced hedge cost). `pass` when the net is within
+     *     0.05% of the notional of that margin. Amounts are USDC minor units, signed. Public: no
+     *     key; lock ids are not guessable, and only demo locks are listed.
+     */
+    get: operations["getSandboxHedgeReport"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -809,6 +1078,27 @@ export interface webhooks {
     patch?: never;
     trace?: never;
   };
+  "lock.drawdown": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Part of a window lock settled early
+     * @description The chain confirmed a drawdown of a window lock. `data` is the Lock, with `window` holding what is left, and `drawdown` the amounts that moved. Drawing everything that is left is followed by `lock.settled`.
+     *     Delivered to each enabled endpoint subscribed to `lock.drawdown`, signed with `Certa-Signature`.
+     */
+    post: operations["lockDrawdownWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "deposit.low": {
     parameters: {
       query?: never;
@@ -845,6 +1135,69 @@ export interface webhooks {
      *     Delivered to each enabled endpoint subscribed to `customer.kyb_updated`, signed with `Certa-Signature`.
      */
     post: operations["customerKybUpdatedWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "hedge_rule.fired": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A hedge rule locked a payment
+     * @description A run of a `managed` rule quoted and locked its payment: `outcome` is `ok` and `lockId` is the lock (then `lock.created` follows once the chain confirms it). `data` is the HedgeRuleRun.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.fired`, signed with `Certa-Signature`.
+     */
+    post: operations["hedgeRuleFiredWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "hedge_rule.failed": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A hedge rule's run did not lock
+     * @description A run ended without a lock: `outcome` is `refused` (a limit, the pause, a stale price, KYB, a payment missed while the scheduler was down…) or `failed` (the chain refused, or tries ran out), with `errorCode` and `reason`. It is not retried; the rule carries on with the next payment. `data` is the HedgeRuleRun.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.failed`, signed with `Certa-Signature`.
+     */
+    post: operations["hedgeRuleFailedWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "hedge_rule.due": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A notify rule's payment is due to be hedged
+     * @description A run of a `notify` rule: nothing was quoted or locked. `targetAmount` (in `amountCurrency`) is the share to hedge and `paymentAt` the date the lock should mature; quote and lock as usual. `data` is the HedgeRuleRun.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.due`, signed with `Certa-Signature`.
+     */
+    post: operations["hedgeRuleDueWebhook"];
     delete?: never;
     options?: never;
     head?: never;
@@ -930,6 +1283,14 @@ export interface components {
       tenorSeconds?: number;
       /** @description Send this or `tenorSeconds`, not both. */
       maturity?: components["schemas"]["Timestamp"];
+      /**
+       * @description Makes a window lock: the customer may draw down part of the notional at the locked
+       *     rate from this time until maturity (`POST /v1/locks/{id}/drawdowns`), and the rest
+       *     settles at maturity. Must be before maturity; a time already past opens the window as
+       *     soon as the lock exists. Priced at the worse of the forwards at the window's two
+       *     ends for the customer, plus the usual margin; fee and deposit as for the full tenor.
+       */
+      windowStart?: components["schemas"]["Timestamp"];
       customerId: components["schemas"]["Uuid"];
       /** @description Which of the customer's wallets locks. Default the first. */
       wallet?: components["schemas"]["Address"];
@@ -955,6 +1316,8 @@ export interface components {
       partnerMarkup: components["schemas"]["Amount"];
       deposit: components["schemas"]["Amount"];
       maturity: components["schemas"]["Timestamp"];
+      /** @description Window locks only, when drawdowns may start; null for a regular quote. */
+      windowStart?: components["schemas"]["Timestamp"] | null;
       expiresAt: components["schemas"]["Timestamp"];
       createdAt: components["schemas"]["Timestamp"];
       /** @enum {string} */
@@ -1004,8 +1367,12 @@ export interface components {
       partnerMarkup: components["schemas"]["Amount"];
       deposit: components["schemas"]["Amount"];
       maturity: components["schemas"]["Timestamp"];
+      /** @description A window lock's window and what is left of it after its drawdowns; null for a regular lock. The amounts above are the lock as quoted. */
+      window?: components["schemas"]["LockWindow"] | null;
       createdAt: components["schemas"]["Timestamp"];
       openedAt?: components["schemas"]["Timestamp"] | null;
+      /** @description When the chain confirmed the lock (the block time of its creation), or null while pending. For a `managed` lock the API sets it, and `status: active`, from the transaction's receipt before it answers; for an `unsigned` lock it is set when the chain is next read (within about 15 seconds in the hosted sandbox). */
+      confirmedAt?: components["schemas"]["Timestamp"] | null;
       closedAt?: components["schemas"]["Timestamp"] | null;
       chain: {
         chainId: number;
@@ -1020,6 +1387,58 @@ export interface components {
       transactions: components["schemas"]["Transaction"][];
       /** @description For `managed`, the transactions Certa sent. Empty for `unsigned`. */
       submitted: components["schemas"]["TxHash"][];
+    };
+    LockWindow: {
+      /** @description Drawdowns are allowed from then until maturity. */
+      windowStart: components["schemas"]["Timestamp"];
+      /** @description How many drawdowns the chain has confirmed. */
+      drawdowns: number;
+      /** @description USDC notional drawn so far. */
+      drawnUsdc: components["schemas"]["Amount"];
+      /** @description What is left to settle at maturity (or cancel), and the deposit still held for it. */
+      remaining: components["schemas"]["WindowRemainder"];
+    };
+    WindowRemainder: {
+      usdcNotional: components["schemas"]["Amount"];
+      deliverAmount: components["schemas"]["Amount"];
+      receiveAmount: components["schemas"]["Amount"];
+      deposit: components["schemas"]["Amount"];
+    };
+    DrawdownRequest: {
+      /** @description How much of the USDC leg to settle now, in USDC minor units; at most what is left. */
+      usdcAmount: components["schemas"]["Amount"];
+      execution?: components["schemas"]["Execution"];
+    };
+    DrawdownResult: {
+      lockId: components["schemas"]["Uuid"];
+      usdcAmount: components["schemas"]["Amount"];
+      /** @description What the customer delivers for this drawdown. */
+      deliverAmount: components["schemas"]["Amount"];
+      /** @description What the receiver gets for it, at the locked rate. */
+      receiveAmount: components["schemas"]["Amount"];
+      /** @description The share of the deposit that comes back with it. */
+      depositReleased: components["schemas"]["Amount"];
+      /** @description What will be left once the chain confirms it. */
+      remaining: components["schemas"]["WindowRemainder"];
+      /** @description For `unsigned`, what the wallet signs, in order. Empty for `managed`. */
+      transactions: components["schemas"]["Transaction"][];
+      /** @description For `managed`, the transactions Certa sent. Empty for `unsigned`. */
+      submitted: components["schemas"]["TxHash"][];
+    };
+    /** @description One drawdown of a window lock, as the chain confirmed it. */
+    Drawdown: {
+      id: components["schemas"]["Uuid"];
+      /** @description 1 for the lock's first drawdown. */
+      seq: number;
+      usdcAmount: components["schemas"]["Amount"];
+      deliverAmount: components["schemas"]["Amount"];
+      receiveAmount: components["schemas"]["Amount"];
+      depositReleased: components["schemas"]["Amount"];
+      txHash: components["schemas"]["TxHash"];
+      at: components["schemas"]["Timestamp"];
+    };
+    LockWithDrawdown: components["schemas"]["LockFields"] & {
+      drawdown: components["schemas"]["Drawdown"];
     };
     CancelRequest: {
       execution?: components["schemas"]["Execution"];
@@ -1123,14 +1542,18 @@ export interface components {
       | "lock.settled"
       | "lock.cancelled"
       | "lock.defaulted"
+      | "lock.drawdown"
       | "deposit.low"
-      | "customer.kyb_updated";
+      | "customer.kyb_updated"
+      | "hedge_rule.fired"
+      | "hedge_rule.failed"
+      | "hedge_rule.due";
     Event: {
       id: components["schemas"]["Uuid"];
       type: components["schemas"]["EventType"];
       mode: components["schemas"]["Mode"];
       createdAt: components["schemas"]["Timestamp"];
-      /** @description The object the event is about (a Quote, Lock or Customer) as it was then. */
+      /** @description The object the event is about (a Quote, Lock, Customer or HedgeRuleRun) as it was then. */
       data: {
         [key: string]: unknown;
       };
@@ -1142,6 +1565,10 @@ export interface components {
     /** @description An event about a lock (`lock.*` and `deposit.low`). */
     LockEvent: components["schemas"]["Event"] & {
       data?: components["schemas"]["Lock"];
+    };
+    /** @description A window lock's drawdown (`lock.drawdown`). */
+    LockDrawdownEvent: components["schemas"]["Event"] & {
+      data?: components["schemas"]["LockWithDrawdown"];
     };
     /** @description An event about a customer (`customer.kyb_updated`). */
     CustomerEvent: components["schemas"]["Event"] & {
@@ -1155,6 +1582,40 @@ export interface components {
       url: string;
       events: components["schemas"]["EventType"][];
       description?: string;
+    };
+    /** @enum {string} */
+    DeliveryStatus: "pending" | "succeeded" | "failed" | "cancelled";
+    WebhookDelivery: {
+      id: components["schemas"]["Uuid"];
+      eventId: components["schemas"]["Uuid"];
+      eventType: components["schemas"]["EventType"];
+      endpointId: components["schemas"]["Uuid"];
+      status: components["schemas"]["DeliveryStatus"];
+      attempts: number;
+      /** @description When a pending delivery is next tried; for a finished one, when it finished. */
+      nextAttemptAt: components["schemas"]["Timestamp"];
+      lastStatusCode: number | null;
+      lastError: string | null;
+      /** @description The event id, when this delivery is a replay of it. */
+      replayOf: components["schemas"]["Uuid"] | null;
+      createdAt: components["schemas"]["Timestamp"];
+      updatedAt: components["schemas"]["Timestamp"];
+      /** @description Each HTTP attempt, first to last. */
+      log: components["schemas"]["DeliveryAttempt"][];
+    };
+    DeliveryAttempt: {
+      attempt: number;
+      /**
+       * @description `delivered`: your receiver answered 2xx.
+       * @enum {string}
+       */
+      outcome: "delivered" | "failed";
+      /** @description What your receiver answered; null when no answer came (timeout, refused). */
+      httpStatus: number | null;
+      error: string | null;
+      startedAt: components["schemas"]["Timestamp"];
+      finishedAt: components["schemas"]["Timestamp"];
+      durationMs: number;
     };
     Webhook: components["schemas"]["WebhookFields"];
     WebhookFields: {
@@ -1263,6 +1724,289 @@ export interface components {
       bps: number;
       expiresAt: components["schemas"]["Timestamp"];
       createdAt: components["schemas"]["Timestamp"];
+    };
+    /** @enum {string} */
+    HedgeRuleStatus: "active" | "paused" | "archived";
+    /**
+     * @description When the payments fall, in UTC. `monthly`: day 1–31 (shorter months use their last
+     *     day). `weekly`: ISO weekday, 1 Monday to 7 Sunday. `minutes`: every N minutes on the
+     *     clock (sandbox demos only).
+     */
+    HedgeCadence:
+      | {
+          /** @constant */
+          type: "monthly";
+          dayOfMonth: number;
+          hourUtc: number;
+        }
+      | {
+          /** @constant */
+          type: "weekly";
+          dayOfWeek: number;
+          hourUtc: number;
+        }
+      | {
+          /** @constant */
+          type: "minutes";
+          everyMinutes: number;
+        };
+    /** @description Your label for the rule. Each lock's reference is this and the payment date. */
+    HedgeRuleName: string;
+    HedgeRuleRequest: {
+      customerId: components["schemas"]["Uuid"];
+      name: components["schemas"]["HedgeRuleName"];
+      pair: components["schemas"]["Pair"];
+      /** @description `sell_base` for a euro payment made from USDC (deliver USDC, receive EURC). */
+      side: components["schemas"]["Side"];
+      /** @description The recurring payment, minor units of `amountCurrency`. */
+      amount: components["schemas"]["Amount"];
+      /**
+       * @description The payment's currency. `USDC`: each lock's notional is the hedged share. `EURC`:
+       *     the notional is sized at the indicative forward a moment before the quote, so the
+       *     EURC leg lands within a few basis points of the hedged share.
+       * @enum {string}
+       */
+      amountCurrency: "USDC" | "EURC";
+      /** @description The share of each payment to hedge, basis points (7000 = 70%). */
+      hedgeBps: number;
+      cadence: components["schemas"]["HedgeCadence"];
+      /**
+       * @description How long before each payment the rule fires, which is each lock's tenor: the lock
+       *     matures on the payment date. From the shortest lock plus a quote's life and five
+       *     minutes (1 hour 5 minutes 30 seconds by default) to the longest lock (365 days).
+       */
+      tenorSeconds: number;
+      /**
+       * @description `managed` (default; sandbox only): Certa locks from the customer's sandbox wallet. `notify`: no lock, a `hedge_rule.due` event per payment.
+       * @enum {string}
+       */
+      execution?: "managed" | "notify";
+      /** @description The largest USDC notional one run may lock; a larger share is capped (the run says `capped`). */
+      maxPerRunUsdc?: components["schemas"]["Amount"];
+    };
+    HedgeRuleUpdate: {
+      /** @enum {string} */
+      status?: "active" | "paused";
+      name?: components["schemas"]["HedgeRuleName"];
+      amount?: components["schemas"]["Amount"];
+      hedgeBps?: number;
+      /** @description null removes the cap. */
+      maxPerRunUsdc?: components["schemas"]["Amount"] | null;
+    };
+    HedgeRule: {
+      id: components["schemas"]["Uuid"];
+      mode: components["schemas"]["Mode"];
+      customerId: components["schemas"]["Uuid"];
+      name: components["schemas"]["HedgeRuleName"];
+      pair: components["schemas"]["Pair"];
+      side: components["schemas"]["Side"];
+      amount: components["schemas"]["Amount"];
+      /** @enum {string} */
+      amountCurrency: "USDC" | "EURC";
+      hedgeBps: number;
+      cadence: components["schemas"]["HedgeCadence"];
+      tenorSeconds: number;
+      /** @enum {string} */
+      execution: "managed" | "notify";
+      maxPerRunUsdc: components["schemas"]["Amount"] | null;
+      status: components["schemas"]["HedgeRuleStatus"];
+      /** @description The next payment the rule will hedge; null unless active. */
+      nextPaymentAt: components["schemas"]["Timestamp"] | null;
+      /** @description When that payment's run is due (nextPaymentAt minus tenorSeconds); null unless active. */
+      nextRunAt: components["schemas"]["Timestamp"] | null;
+      createdAt: components["schemas"]["Timestamp"];
+      updatedAt: components["schemas"]["Timestamp"];
+    };
+    /**
+     * @description One payment a rule reached. `outcome`: `running` (in progress, or waiting to be tried
+     *     again), `ok` (locked, or for `notify` rules the event sent), `refused` (a refusal,
+     *     recorded and not retried: `errorCode` is the API error code, or `MISSED` for a payment
+     *     due while the scheduler was down, or `RULE_PAUSED`) or `failed` (the chain refused, or
+     *     tries ran out).
+     */
+    HedgeRuleRun: {
+      id: components["schemas"]["Uuid"];
+      ruleId: components["schemas"]["Uuid"];
+      mode: components["schemas"]["Mode"];
+      customerId: components["schemas"]["Uuid"];
+      pair: components["schemas"]["Pair"];
+      side: components["schemas"]["Side"];
+      /** @description The payment date this run hedges; the lock matures then. */
+      paymentAt: components["schemas"]["Timestamp"];
+      /** @description When the run was due (paymentAt minus the rule's tenor). */
+      scheduledAt: components["schemas"]["Timestamp"];
+      firedAt: components["schemas"]["Timestamp"];
+      finishedAt: components["schemas"]["Timestamp"] | null;
+      /** @enum {string} */
+      trigger: "schedule" | "sandbox";
+      /** @enum {string} */
+      outcome: "running" | "ok" | "refused" | "failed";
+      attempts: number;
+      /** @description The share to hedge (amount × hedgeBps), minor units of amountCurrency. */
+      targetAmount: components["schemas"]["Amount"];
+      /** @enum {string} */
+      amountCurrency: "USDC" | "EURC";
+      /** @description The USDC notional quoted, once quoted. */
+      usdcNotional: components["schemas"]["Amount"] | null;
+      /** @description The notional was cut to the rule's maxPerRunUsdc. */
+      capped: boolean;
+      quoteId: components["schemas"]["Uuid"] | null;
+      /** @description The lock (GET /v1/locks/{id}), when the run locked. */
+      lockId: components["schemas"]["Uuid"] | null;
+      errorCode: string | null;
+      reason: string | null;
+      createdAt: components["schemas"]["Timestamp"];
+    };
+    /** @description An event about a hedge rule's run (`hedge_rule.*`). */
+    HedgeRuleRunEvent: components["schemas"]["Event"] & {
+      data?: components["schemas"]["HedgeRuleRun"];
+    };
+    /** @description Signed integer minor units (6 decimals); positive is earned by Certa. */
+    SignedAmount: string;
+    SandboxMarketOverlay: {
+      /** @enum {string} */
+      kind: "move" | "shock" | "stale";
+      eurMoveBps: number;
+      rampSeconds: number;
+      setAt: components["schemas"]["Timestamp"];
+      expiresAt: components["schemas"]["Timestamp"];
+      setBy: string;
+    };
+    SandboxMarket: {
+      /** @description Shown wherever these results are. */
+      label: string;
+      pair: components["schemas"]["Pair"];
+      /** @description EURC per USDC the simulated market trades at now. */
+      rate: components["schemas"]["DecimalString"];
+      /** @description The same with 18 decimals, as an integer. */
+      rateScaled: string;
+      /** @description EUR/USD now, with any move applied. */
+      eurUsd: components["schemas"]["DecimalString"];
+      /** @description The live EUR/USD price the market follows. */
+      liveEurUsd: components["schemas"]["DecimalString"];
+      /** @description Where the live price came from (coinbase, ecb-frankfurter, fixed or the fallback). */
+      source: string;
+      /**
+       * @description `degraded`: the source has not answered lately, so the last price is kept.
+       * @enum {string}
+       */
+      sourceStatus: "live" | "fixed" | "degraded";
+      fetchedAt: components["schemas"]["Timestamp"] | null;
+      /** @description The EUR move in force now, bps from the live price. */
+      shiftBps: number;
+      stale: boolean;
+      /** @description When the price feeds say this price is from. */
+      updatedAt: components["schemas"]["Timestamp"];
+      overlay: components["schemas"]["SandboxMarketOverlay"] | null;
+      venue: {
+        name: string;
+        /** @description Fee per fill, basis points of its size. */
+        feeBps: number;
+        /** @description Annual funding, basis points to 0.01 (positive means longs pay). */
+        fundingBps: number;
+      };
+      /** @description The newest changes first (at most 10). */
+      history: {
+        at: components["schemas"]["Timestamp"];
+        by: string;
+        /** @enum {string} */
+        action: "set" | "clear";
+        kind: string | null;
+        eurMoveBps: number | null;
+      }[];
+    };
+    SandboxHedge: {
+      label: string;
+      market: components["schemas"]["SandboxMarket"];
+      /** @description The newest snapshot per venue and pair. */
+      positions: {
+        venue: string;
+        pair: components["schemas"]["Pair"];
+        /** @description USDC, signed (negative is short USDC, that is long EUR). */
+        size: components["schemas"]["SignedAmount"];
+        entryRate: components["schemas"]["DecimalString"] | null;
+        margin: components["schemas"]["SignedAmount"];
+        equity: components["schemas"]["SignedAmount"];
+        takenAt: components["schemas"]["Timestamp"];
+      }[];
+      /** @description The hedger's newest orders first. */
+      orders: {
+        id: components["schemas"]["Uuid"];
+        venue: string;
+        /** @enum {string} */
+        side: "buy" | "sell";
+        size: components["schemas"]["Amount"];
+        filled: components["schemas"]["Amount"];
+        avgRate: components["schemas"]["DecimalString"] | null;
+        mid: components["schemas"]["DecimalString"] | null;
+        fee: components["schemas"]["Amount"];
+        status: string;
+        createdAt: components["schemas"]["Timestamp"];
+      }[];
+    };
+    SandboxPricedMargin: {
+      fee: components["schemas"]["SignedAmount"];
+      /** @description The rate's distance from the fair forward, in USDC. */
+      spread: components["schemas"]["SignedAmount"];
+      /** @description The venue fee, slippage and funding the quote allowed for. */
+      hedgeCost: components["schemas"]["SignedAmount"];
+      total: components["schemas"]["SignedAmount"];
+    };
+    SandboxLockHedge: {
+      lockId: components["schemas"]["Uuid"];
+      onchainId: string | null;
+      reference: string | null;
+      status: string;
+      side: components["schemas"]["Side"];
+      usdcNotional: components["schemas"]["Amount"];
+      /** @description The EURC leg (received on sell_base, delivered on buy_base). */
+      eurcAmount: components["schemas"]["Amount"];
+      rate: components["schemas"]["DecimalString"];
+      /** @description How the quote was priced (EURC per USDC; bps of the notional). */
+      quote: {
+        spot: components["schemas"]["DecimalString"];
+        forward: components["schemas"]["DecimalString"];
+        hedgeCostBps: string;
+        bufferBps: string;
+      } | null;
+      openedAt: components["schemas"]["Timestamp"] | null;
+      closedAt: components["schemas"]["Timestamp"] | null;
+      /** @description The hedge's entry fill for this lock. */
+      entryRate: components["schemas"]["DecimalString"] | null;
+      entryMid: components["schemas"]["DecimalString"] | null;
+      /** @description The fill that closed the slice; null while it is open. */
+      exitRate: components["schemas"]["DecimalString"] | null;
+      /** @description Where the lock is marked (the mid at settlement, or now). */
+      markMid: components["schemas"]["DecimalString"];
+      /**
+       * @description `settled`: marked at the closing fill. `mark`: at the market now. `pending`: not on-chain yet.
+       * @enum {string}
+       */
+      basis: "settled" | "mark" | "pending";
+      fee: components["schemas"]["SignedAmount"];
+      lockPnl: components["schemas"]["SignedAmount"];
+      hedgePnl: components["schemas"]["SignedAmount"];
+      venueFees: components["schemas"]["SignedAmount"];
+      funding: components["schemas"]["SignedAmount"];
+      net: components["schemas"]["SignedAmount"];
+      pricedMargin: components["schemas"]["SandboxPricedMargin"] | null;
+      deviation: components["schemas"]["SignedAmount"] | null;
+      /** @description net − priced margin, basis points of the notional. */
+      deviationBps: number | null;
+      tolerance: components["schemas"]["Amount"];
+      pass: boolean | null;
+    };
+    SandboxHedgeReport: {
+      label: string;
+      /** @description The target, basis points of the notional (5 is 0.05%). */
+      toleranceBps: number;
+      locks: components["schemas"]["SandboxLockHedge"][];
+      summary: {
+        count: number;
+        passed: number;
+        failed: number;
+        open: number;
+      };
     };
   };
   responses: {
@@ -1664,6 +2408,80 @@ export interface operations {
       503: components["responses"]["Unavailable"];
     };
   };
+  listDrawdowns: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+        startingAfter?: components["parameters"]["StartingAfter"];
+      };
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of drawdowns, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page"] & {
+            data: components["schemas"]["Drawdown"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  createDrawdown: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DrawdownRequest"];
+      };
+    };
+    responses: {
+      /** @description The drawdown's amounts, what will be left, and what to sign or what Certa sent. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DrawdownResult"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
   listCustomers: {
     parameters: {
       query?: {
@@ -1993,6 +2811,42 @@ export interface operations {
       429: components["responses"]["RateLimited"];
     };
   };
+  listWebhookDeliveries: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+        startingAfter?: components["parameters"]["StartingAfter"];
+        status?: components["schemas"]["DeliveryStatus"];
+      };
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of deliveries, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page"] & {
+            data: components["schemas"]["WebhookDelivery"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
   listEvents: {
     parameters: {
       query?: {
@@ -2090,6 +2944,38 @@ export interface operations {
       404: components["responses"]["NotFound"];
       409: components["responses"]["Conflict"];
       422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  listEventDeliveries: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The event's deliveries, oldest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            data: components["schemas"]["WebhookDelivery"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
       429: components["responses"]["RateLimited"];
     };
   };
@@ -2557,7 +3443,7 @@ export interface operations {
       content: {
         "application/json": {
           /** @enum {string} */
-          to: "maturity" | "grace_end";
+          to: "maturity" | "grace_end" | "window_start" | "mid_window";
         };
       };
     };
@@ -2657,6 +3543,360 @@ export interface operations {
       422: components["responses"]["Unprocessable"];
       429: components["responses"]["RateLimited"];
       503: components["responses"]["Unavailable"];
+    };
+  };
+  listHedgeRules: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+        startingAfter?: components["parameters"]["StartingAfter"];
+        customerId?: components["schemas"]["Uuid"];
+        status?: components["schemas"]["HedgeRuleStatus"];
+      };
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of rules, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page"] & {
+            data: components["schemas"]["HedgeRule"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  createHedgeRule: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleRequest"];
+      };
+    };
+    responses: {
+      /** @description The rule, active, with its first payment and run time. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRule"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  getHedgeRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rule. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRule"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  updateHedgeRule: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleUpdate"];
+      };
+    };
+    responses: {
+      /** @description The rule as it now is. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRule"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  archiveHedgeRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rule, archived. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRule"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  listHedgeRuleRuns: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+        startingAfter?: components["parameters"]["StartingAfter"];
+      };
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of runs, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page"] & {
+            data: components["schemas"]["HedgeRuleRun"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  runHedgeRuleNext: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The run, with its outcome (`ok`, `refused` or `failed`) and lock. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRuleRun"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  getSandboxMarket: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The market now. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxMarket"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  setSandboxMarket: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** @enum {string} */
+          kind: "move" | "shock" | "stale" | "clear";
+          eurMoveBps?: number;
+          rampSeconds?: number;
+          /** @default 900 */
+          ttlSeconds?: number;
+          actor: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The market as it now stands. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxMarket"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
+  getSandboxHedge: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Positions, orders and the market. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxHedge"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  getSandboxHedgeReport: {
+    parameters: {
+      query?: {
+        lock?: components["schemas"]["Uuid"];
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The reports, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SandboxHedgeReport"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      404: components["responses"]["NotFound"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
     };
   };
   createSiteInterest: {
@@ -2915,6 +4155,43 @@ export interface operations {
       };
     };
   };
+  lockDrawdownWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LockDrawdownEvent"] & {
+          /** @constant */
+          type?: "lock.drawdown";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
   depositLowWebhook: {
     parameters: {
       query?: never;
@@ -2976,6 +4253,117 @@ export interface operations {
         "application/json": components["schemas"]["CustomerEvent"] & {
           /** @constant */
           type?: "customer.kyb_updated";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  hedgeRuleFiredWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleRunEvent"] & {
+          /** @constant */
+          type?: "hedge_rule.fired";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  hedgeRuleFailedWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleRunEvent"] & {
+          /** @constant */
+          type?: "hedge_rule.failed";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  hedgeRuleDueWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleRunEvent"] & {
+          /** @constant */
+          type?: "hedge_rule.due";
         };
       };
     };

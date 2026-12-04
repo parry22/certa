@@ -33,34 +33,36 @@ model AuditLog {
 /// Every signed quote, with every pricing component, so pricing can be audited later.
 /// Immutable once written.
 model Quote {
-  id             String   @id @db.Uuid
-  apiKeyHash     String   @map("api_key_hash")
+  id             String    @id @db.Uuid
+  apiKeyHash     String    @map("api_key_hash")
   pair           String
   side           String
   customer       String
   receiver       String
-  usdcNotional   Decimal  @map("usdc_notional") @db.Decimal(78, 0)
-  deliverAmount  Decimal  @map("deliver_amount") @db.Decimal(78, 0)
-  receiveAmount  Decimal  @map("receive_amount") @db.Decimal(78, 0)
+  usdcNotional   Decimal   @map("usdc_notional") @db.Decimal(78, 0)
+  deliverAmount  Decimal   @map("deliver_amount") @db.Decimal(78, 0)
+  receiveAmount  Decimal   @map("receive_amount") @db.Decimal(78, 0)
   /// Quote per base, 18 decimals, as an integer.
-  rate           Decimal  @db.Decimal(78, 0)
-  fee            Decimal  @db.Decimal(78, 0)
-  partnerMarkup  Decimal  @map("partner_markup") @db.Decimal(78, 0)
-  deposit        Decimal  @db.Decimal(78, 0)
-  maturity       DateTime @db.Timestamptz(3)
-  expiry         DateTime @db.Timestamptz(3)
-  nonce          Decimal  @db.Decimal(78, 0)
-  partnerId      String   @map("partner_id")
+  rate           Decimal   @db.Decimal(78, 0)
+  fee            Decimal   @db.Decimal(78, 0)
+  partnerMarkup  Decimal   @map("partner_markup") @db.Decimal(78, 0)
+  deposit        Decimal   @db.Decimal(78, 0)
+  maturity       DateTime  @db.Timestamptz(3)
+  expiry         DateTime  @db.Timestamptz(3)
+  nonce          Decimal   @db.Decimal(78, 0)
+  partnerId      String    @map("partner_id")
+  /// Window locks (2026-12-04): when drawdowns may start. Null on a regular quote.
+  windowStart    DateTime? @map("window_start") @db.Timestamptz(3)
   /// Spot, forward, hedge cost, buffer, inputs and the parameter version used.
   components     Json
-  paramsVersion  Int      @map("params_version")
+  paramsVersion  Int       @map("params_version")
   digest         String
   signature      String
   /// Phase 4: the partner, its customer and the mode. Null on quotes from the pricing service.
-  organisationId String?  @map("organisation_id") @db.Uuid
-  customerId     String?  @map("customer_id") @db.Uuid
+  organisationId String?   @map("organisation_id") @db.Uuid
+  customerId     String?   @map("customer_id") @db.Uuid
   mode           String?
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([customer])
   @@index([organisationId, createdAt])
@@ -115,35 +117,69 @@ model IndexerCursor {
 
 /// Mirror of LockManager locks, written only by the indexer. Contracts are the source of truth.
 model Lock {
-  id            String    @id @default(uuid()) @db.Uuid
-  chainId       Int       @map("chain_id")
-  onchainId     Decimal   @map("onchain_id") @db.Decimal(78, 0)
+  id            String         @id @default(uuid()) @db.Uuid
+  chainId       Int            @map("chain_id")
+  onchainId     Decimal        @map("onchain_id") @db.Decimal(78, 0)
   customer      String
   receiver      String
   pair          String
   side          String
   /// active | settled | cancelled | defaulted
   status        String
-  usdcNotional  Decimal   @map("usdc_notional") @db.Decimal(78, 0)
-  deliverAmount Decimal   @map("deliver_amount") @db.Decimal(78, 0)
-  receiveAmount Decimal   @map("receive_amount") @db.Decimal(78, 0)
-  rate          Decimal   @db.Decimal(78, 0)
-  deposit       Decimal   @db.Decimal(78, 0)
-  reserve       Decimal   @db.Decimal(78, 0)
-  fee           Decimal   @db.Decimal(78, 0)
-  partnerMarkup Decimal   @map("partner_markup") @db.Decimal(78, 0)
-  partnerId     String    @map("partner_id")
-  openedAt      DateTime  @map("opened_at") @db.Timestamptz(3)
-  maturity      DateTime  @db.Timestamptz(3)
-  closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
-  createTx      String    @map("create_tx")
-  closeTx       String?   @map("close_tx")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  usdcNotional  Decimal        @map("usdc_notional") @db.Decimal(78, 0)
+  deliverAmount Decimal        @map("deliver_amount") @db.Decimal(78, 0)
+  receiveAmount Decimal        @map("receive_amount") @db.Decimal(78, 0)
+  rate          Decimal        @db.Decimal(78, 0)
+  deposit       Decimal        @db.Decimal(78, 0)
+  reserve       Decimal        @db.Decimal(78, 0)
+  fee           Decimal        @db.Decimal(78, 0)
+  partnerMarkup Decimal        @map("partner_markup") @db.Decimal(78, 0)
+  partnerId     String         @map("partner_id")
+  openedAt      DateTime       @map("opened_at") @db.Timestamptz(3)
+  maturity      DateTime       @db.Timestamptz(3)
+  closedAt      DateTime?      @map("closed_at") @db.Timestamptz(3)
+  createTx      String         @map("create_tx")
+  closeTx       String?        @map("close_tx")
+  /// standard (LockManager) | window (WindowLockManager, 2026-12-04). For a window lock the
+  /// amounts above are the remainder after drawdowns, as getLock returns them; the original
+  /// notional is usdcNotional + drawnUsdc.
+  kind          String         @default("standard")
+  windowStart   DateTime?      @map("window_start") @db.Timestamptz(3)
+  drawnUsdc     Decimal        @default(0) @map("drawn_usdc") @db.Decimal(78, 0)
+  drawdowns     Int            @default(0)
+  drawdownRows  LockDrawdown[]
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@unique([chainId, onchainId])
   @@index([status, pair])
   @@map("lock")
+}
+
+/// One drawdown of a window lock (WindowLockManager.LockDrawdown), written only by the indexer.
+/// Append-only.
+model LockDrawdown {
+  id              String   @id @default(uuid()) @db.Uuid
+  chainId         Int      @map("chain_id")
+  lockId          String   @map("lock_id") @db.Uuid
+  lock            Lock     @relation(fields: [lockId], references: [id])
+  onchainId       Decimal  @map("onchain_id") @db.Decimal(78, 0)
+  /// 1 for the lock's first drawdown.
+  seq             Int
+  usdcAmount      Decimal  @map("usdc_amount") @db.Decimal(78, 0)
+  deliverAmount   Decimal  @map("deliver_amount") @db.Decimal(78, 0)
+  receiveAmount   Decimal  @map("receive_amount") @db.Decimal(78, 0)
+  depositReleased Decimal  @map("deposit_released") @db.Decimal(78, 0)
+  /// The pool reserve held for the remainder after this drawdown.
+  reserveAfter    Decimal  @map("reserve_after") @db.Decimal(78, 0)
+  txHash          String   @map("tx_hash")
+  logIndex        Int      @map("log_index")
+  at              DateTime @db.Timestamptz(3)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([chainId, txHash, logIndex])
+  @@index([lockId, seq])
+  @@map("lock_drawdown")
 }
 
 /// One order sent to a venue by the hedger.
@@ -451,6 +487,9 @@ model ApiLock {
   status          String
   /// The mirror row, once the chain has the lock.
   lockId          String?  @unique @map("lock_id") @db.Uuid
+  /// When the chain confirmed the lock (the block time of LockCreated). Set by the API from the
+  /// receipt of a lock it sent itself (managed), or by the indexer, whichever comes first.
+  confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz(3)
   /// Transactions Certa sent for managed execution.
   submittedTxs    String[] @default([]) @map("submitted_txs")
   /// The last warnings sent, so a reminder or deposit.low goes out once.
@@ -518,7 +557,28 @@ model WebhookDelivery {
 
   @@index([status, nextAttemptAt])
   @@index([eventId])
+  @@index([endpointId, createdAt])
   @@map("webhook_delivery")
+}
+
+/// One HTTP attempt of a webhook delivery: the delivery log (GET /v1/webhooks/{id}/deliveries).
+/// Append-only, written by the delivery worker after each send.
+model WebhookDeliveryAttempt {
+  id          String   @id @default(uuid()) @db.Uuid
+  deliveryId  String   @map("delivery_id") @db.Uuid
+  /// 1 for the first attempt; the delivery's `attempts` when it was claimed.
+  attempt     Int
+  /// delivered (a 2xx answer) | failed
+  outcome     String
+  /// The receiver's HTTP status; null when no answer came (timeout, refused address).
+  httpStatus  Int?     @map("http_status")
+  error       String?
+  startedAt   DateTime @map("started_at") @db.Timestamptz(3)
+  finishedAt  DateTime @map("finished_at") @db.Timestamptz(3)
+  durationMs  Int      @map("duration_ms")
+
+  @@unique([deliveryId, attempt])
+  @@map("webhook_delivery_attempt")
 }
 
 /// Idempotency-Key records, kept 24 hours.
@@ -656,4 +716,92 @@ model PnlDay {
 
   @@unique([chainId, day])
   @@map("pnl_day")
+}
+
+// ---------------------------------------------------------------- Hedge rules (2026-12-04)
+
+/// A standing instruction to hedge part of a recurring payment ("hedge 70% of the monthly euro
+/// payroll, paid on the 25th"). Each payment date is a slot: the keeper fires the slot
+/// `tenorSeconds` before it, quotes and locks through the same code as POST /v1/quotes and
+/// POST /v1/locks, and the lock matures on the payment date. Never deleted: DELETE archives.
+model HedgeRule {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  mode           String
+  customerId     String   @map("customer_id") @db.Uuid
+  /// The owner's label; each lock's reference is "<name> · <payment date>".
+  name           String
+  pair           String
+  /// sell_base: deliver USDC, receive EURC (a euro payroll paid from dollars). buy_base: reverse.
+  side           String
+  /// The recurring payment, minor units of `amountCurrency` (USDC or EURC).
+  amount         Decimal  @db.Decimal(78, 0)
+  amountCurrency String   @map("amount_currency")
+  /// Share of `amount` to hedge each period, basis points (1–10,000; 7,000 = 70%).
+  hedgeBps       Int      @map("hedge_bps")
+  /// monthly | weekly | minutes (minutes: local and sandbox only, for demos)
+  cadence        String
+  /// monthly: 1–31 (shorter months use their last day).
+  dayOfMonth     Int?     @map("day_of_month")
+  /// weekly: ISO day, 1 = Monday … 7 = Sunday.
+  dayOfWeek      Int?     @map("day_of_week")
+  /// monthly and weekly: the payment's hour, UTC.
+  hourUtc        Int      @default(9) @map("hour_utc")
+  /// minutes: a payment every this many minutes.
+  everyMinutes   Int?     @map("every_minutes")
+  /// How long before each payment the rule fires: the lock's tenor.
+  tenorSeconds   Int      @map("tenor_seconds")
+  /// managed (Certa-held sandbox wallet signs, as managed locks) | notify (hedge_rule.due only)
+  execution      String
+  /// Largest USDC notional one run may lock (minor units); null: no cap of its own.
+  maxPerRunUsdc  Decimal? @map("max_per_run_usdc") @db.Decimal(78, 0)
+  /// active | paused | archived
+  status         String
+  /// The next payment date to hedge, and when its run is due (nextSlotAt − tenorSeconds).
+  nextSlotAt     DateTime @map("next_slot_at") @db.Timestamptz(3)
+  nextFireAt     DateTime @map("next_fire_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, nextFireAt])
+  @@index([organisationId, createdAt])
+  @@map("hedge_rule")
+}
+
+/// One slot of a hedge rule, claimed once: (rule, slot) is unique, so retries and a second
+/// keeper can never book the same payment twice.
+model HedgeRuleRun {
+  id             String    @id @default(uuid()) @db.Uuid
+  ruleId         String    @map("rule_id") @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  mode           String
+  /// The payment date this run hedges; the lock matures then.
+  slotAt         DateTime  @map("slot_at") @db.Timestamptz(3)
+  /// When the run was due (slotAt − the rule's tenor).
+  scheduledAt    DateTime  @map("scheduled_at") @db.Timestamptz(3)
+  /// When a keeper (or the sandbox's run-next) picked it up.
+  firedAt        DateTime  @map("fired_at") @db.Timestamptz(3)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(3)
+  /// schedule | sandbox
+  trigger        String
+  /// running | ok | refused | failed
+  outcome        String
+  attempts       Int       @default(0)
+  /// amount × hedgeBps, minor units of the rule's amountCurrency.
+  targetAmount   Decimal   @map("target_amount") @db.Decimal(78, 0)
+  /// The USDC notional quoted (after any max-per-run cap).
+  usdcNotional   Decimal?  @map("usdc_notional") @db.Decimal(78, 0)
+  capped         Boolean   @default(false)
+  quoteId        String?   @map("quote_id") @db.Uuid
+  /// The /v1 lock (api_lock.id).
+  lockId         String?   @map("lock_id") @db.Uuid
+  errorCode      String?   @map("error_code")
+  reason         String?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([ruleId, slotAt])
+  @@index([ruleId, createdAt])
+  @@index([outcome, firedAt])
+  @@map("hedge_rule_run")
 }

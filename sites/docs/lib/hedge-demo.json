@@ -1,0 +1,638 @@
+{
+  "kind": "certa.hedge-demo",
+  "version": 1,
+  "label": "Simulated hedging market following the live EUR/USD price; edgeX/Hibachi are not on Arc testnet yet",
+  "mode": "memory",
+  "generatedAt": "2026-12-04T05:20:44.258Z",
+  "market": {
+    "eurUsd": "1.081215",
+    "source": "coinbase"
+  },
+  "settings": {
+    "usdcNotional": "3000000",
+    "side": "sell_base",
+    "tenorSeconds": 86400,
+    "venueFeeBps": "2",
+    "venueFundingBps": -158.5,
+    "toleranceBpsOfNotional": 5
+  },
+  "scenarios": [
+    {
+      "name": "eur_up_10",
+      "label": "EUR +10%",
+      "kind": "move",
+      "eurMoveBps": 1000,
+      "lock": {
+        "id": "4ff93e68-9482-44e8-9d4d-f1c2290f6eb4",
+        "side": "sell_base",
+        "usdcNotional": "3000000",
+        "rate": "924207399705540785",
+        "eurcAmount": "2772622",
+        "fee": "9000",
+        "tenorSeconds": 86400,
+        "quotedSpot": "0.924885260205761501",
+        "forward": "0.924845087871659031",
+        "bufferBps": "2.895037",
+        "hedgeCostBps": "4.000044"
+      },
+      "attribution": {
+        "lockKey": "memory:1",
+        "side": "sell_base",
+        "usdcNotional": "3000000",
+        "rate": "924207399705540785",
+        "entryRate": "924885259512606011",
+        "exitRate": "840804782635379293",
+        "markMid": "840804782005237728",
+        "fee": "9000",
+        "lockPnl": "-297582",
+        "hedgePnl": "299780",
+        "venueFees": "-1200",
+        "funding": "-131",
+        "net": "9867",
+        "priced": {
+          "fee": "9000",
+          "spread": "2069",
+          "hedgeCost": "1200",
+          "total": "9869"
+        },
+        "deviation": "-2",
+        "deviationBps": -0.01,
+        "toleranceMinor": "1500",
+        "pass": true
+      },
+      "path": [
+        {
+          "t": 0,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10597"
+        },
+        {
+          "t": 7203,
+          "eurMoveBps": 83,
+          "mid": "917271903407479421",
+          "lockPnl": "-22683",
+          "hedgePnl": "24881",
+          "net": "10587"
+        },
+        {
+          "t": 14405,
+          "eurMoveBps": 167,
+          "mid": "909693380747281893",
+          "lockPnl": "-47865",
+          "hedgePnl": "50063",
+          "net": "10576"
+        },
+        {
+          "t": 21608,
+          "eurMoveBps": 250,
+          "mid": "902327083127572196",
+          "lockPnl": "-72747",
+          "hedgePnl": "74945",
+          "net": "10565"
+        },
+        {
+          "t": 28810,
+          "eurMoveBps": 333,
+          "mid": "895079125332199265",
+          "lockPnl": "-97628",
+          "hedgePnl": "99826",
+          "net": "10554"
+        },
+        {
+          "t": 36013,
+          "eurMoveBps": 417,
+          "mid": "887861438231507632",
+          "lockPnl": "-122810",
+          "hedgePnl": "125008",
+          "net": "10543"
+        },
+        {
+          "t": 43215,
+          "eurMoveBps": 500,
+          "mid": "880843104957868096",
+          "lockPnl": "-147692",
+          "hedgePnl": "149890",
+          "net": "10532"
+        },
+        {
+          "t": 50418,
+          "eurMoveBps": 583,
+          "mid": "873934857985223000",
+          "lockPnl": "-172573",
+          "hedgePnl": "174771",
+          "net": "10522"
+        },
+        {
+          "t": 57620,
+          "eurMoveBps": 667,
+          "mid": "867052836041775101",
+          "lockPnl": "-197755",
+          "hedgePnl": "199953",
+          "net": "10511"
+        },
+        {
+          "t": 64823,
+          "eurMoveBps": 750,
+          "mid": "860358381586754884",
+          "lockPnl": "-222637",
+          "hedgePnl": "224835",
+          "net": "10500"
+        },
+        {
+          "t": 72025,
+          "eurMoveBps": 833,
+          "mid": "853766509928700730",
+          "lockPnl": "-247518",
+          "hedgePnl": "249716",
+          "net": "10489"
+        },
+        {
+          "t": 79228,
+          "eurMoveBps": 917,
+          "mid": "847197270500834937",
+          "lockPnl": "-272700",
+          "hedgePnl": "274898",
+          "net": "10478"
+        },
+        {
+          "t": 86430,
+          "eurMoveBps": 1000,
+          "mid": "840804782005237728",
+          "lockPnl": "-297582",
+          "hedgePnl": "299780",
+          "net": "9867"
+        }
+      ],
+      "venueCheck": {
+        "venueResult": "298448",
+        "attributed": "298449"
+      }
+    },
+    {
+      "name": "eur_down_10",
+      "label": "EUR −10%",
+      "kind": "move",
+      "eurMoveBps": -1000,
+      "lock": {
+        "id": "e96a48e3-0487-4ddf-b63c-ccaa74b76970",
+        "side": "sell_base",
+        "usdcNotional": "3000000",
+        "rate": "924207399705540785",
+        "eurcAmount": "2772622",
+        "fee": "9000",
+        "tenorSeconds": 86400,
+        "quotedSpot": "0.924885260205761501",
+        "forward": "0.924845087871659031",
+        "bufferBps": "2.895037",
+        "hedgeCostBps": "4.000044"
+      },
+      "attribution": {
+        "lockKey": "memory:2",
+        "side": "sell_base",
+        "usdcNotional": "3000000",
+        "rate": "924207399705540785",
+        "entryRate": "924885259512606011",
+        "exitRate": "1027650289887685802",
+        "markMid": "1027650289117512778",
+        "fee": "9000",
+        "lockPnl": "301979",
+        "hedgePnl": "-299781",
+        "venueFees": "-1200",
+        "funding": "-131",
+        "net": "9867",
+        "priced": {
+          "fee": "9000",
+          "spread": "2069",
+          "hedgeCost": "1200",
+          "total": "9869"
+        },
+        "deviation": "-2",
+        "deviationBps": -0.01,
+        "toleranceMinor": "1500",
+        "pass": true
+      },
+      "path": [
+        {
+          "t": 0,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10597"
+        },
+        {
+          "t": 7203,
+          "eurMoveBps": -83,
+          "mid": "932626056474499849",
+          "lockPnl": "27080",
+          "hedgePnl": "-24882",
+          "net": "10587"
+        },
+        {
+          "t": 14405,
+          "eurMoveBps": -167,
+          "mid": "940593166079285570",
+          "lockPnl": "52262",
+          "hedgePnl": "-50064",
+          "net": "10576"
+        },
+        {
+          "t": 21608,
+          "eurMoveBps": -250,
+          "mid": "948600266877704103",
+          "lockPnl": "77143",
+          "hedgePnl": "-74946",
+          "net": "10564"
+        },
+        {
+          "t": 28810,
+          "eurMoveBps": -333,
+          "mid": "956744864183057309",
+          "lockPnl": "102025",
+          "hedgePnl": "-99827",
+          "net": "10554"
+        },
+        {
+          "t": 36013,
+          "eurMoveBps": -417,
+          "mid": "965131232605406971",
+          "lockPnl": "127207",
+          "hedgePnl": "-125009",
+          "net": "10543"
+        },
+        {
+          "t": 43215,
+          "eurMoveBps": -500,
+          "mid": "973563431795538422",
+          "lockPnl": "152089",
+          "hedgePnl": "-149891",
+          "net": "10532"
+        },
+        {
+          "t": 50418,
+          "eurMoveBps": -583,
+          "mid": "982144271217756717",
+          "lockPnl": "176970",
+          "hedgePnl": "-174772",
+          "net": "10522"
+        },
+        {
+          "t": 57620,
+          "eurMoveBps": -667,
+          "mid": "990983885359221580",
+          "lockPnl": "202152",
+          "hedgePnl": "-199954",
+          "net": "10511"
+        },
+        {
+          "t": 64823,
+          "eurMoveBps": -750,
+          "mid": "999875956979201622",
+          "lockPnl": "227034",
+          "hedgePnl": "-224836",
+          "net": "10500"
+        },
+        {
+          "t": 72025,
+          "eurMoveBps": -833,
+          "mid": "1008929050077191557",
+          "lockPnl": "251915",
+          "hedgePnl": "-249717",
+          "net": "10489"
+        },
+        {
+          "t": 79228,
+          "eurMoveBps": -917,
+          "mid": "1018259672141100408",
+          "lockPnl": "277097",
+          "hedgePnl": "-274899",
+          "net": "10478"
+        },
+        {
+          "t": 86430,
+          "eurMoveBps": -1000,
+          "mid": "1027650289117512778",
+          "lockPnl": "301979",
+          "hedgePnl": "-299781",
+          "net": "9867"
+        }
+      ],
+      "venueCheck": {
+        "venueResult": "-301113",
+        "attributed": "-301112"
+      }
+    },
+    {
+      "name": "flat",
+      "label": "EUR flat",
+      "kind": "flat",
+      "eurMoveBps": 0,
+      "lock": {
+        "id": "49e55867-0644-4dd8-8371-7ab691d2f522",
+        "side": "sell_base",
+        "usdcNotional": "3000000",
+        "rate": "924207399705540785",
+        "eurcAmount": "2772622",
+        "fee": "9000",
+        "tenorSeconds": 86400,
+        "quotedSpot": "0.924885260205761501",
+        "forward": "0.924845087871659031",
+        "bufferBps": "2.895037",
+        "hedgeCostBps": "4.000044"
+      },
+      "attribution": {
+        "lockKey": "memory:3",
+        "side": "sell_base",
+        "usdcNotional": "3000000",
+        "rate": "924207399705540785",
+        "entryRate": "924885259512606011",
+        "exitRate": "924885260898917222",
+        "markMid": "924885260205761501",
+        "fee": "9000",
+        "lockPnl": "2198",
+        "hedgePnl": "-1",
+        "venueFees": "-1200",
+        "funding": "-131",
+        "net": "9866",
+        "priced": {
+          "fee": "9000",
+          "spread": "2069",
+          "hedgeCost": "1200",
+          "total": "9869"
+        },
+        "deviation": "-3",
+        "deviationBps": -0.01,
+        "toleranceMinor": "1500",
+        "pass": true
+      },
+      "path": [
+        {
+          "t": 0,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10597"
+        },
+        {
+          "t": 7203,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10586"
+        },
+        {
+          "t": 14405,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10575"
+        },
+        {
+          "t": 21608,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10564"
+        },
+        {
+          "t": 28810,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10553"
+        },
+        {
+          "t": 36013,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10542"
+        },
+        {
+          "t": 43215,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10531"
+        },
+        {
+          "t": 50418,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10521"
+        },
+        {
+          "t": 57620,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10510"
+        },
+        {
+          "t": 64823,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10499"
+        },
+        {
+          "t": 72025,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10488"
+        },
+        {
+          "t": 79228,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10477"
+        },
+        {
+          "t": 86430,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "9866"
+        }
+      ],
+      "venueCheck": {
+        "venueResult": "-1333",
+        "attributed": "-1332"
+      }
+    },
+    {
+      "name": "shock_up_20",
+      "label": "EUR +20% shock",
+      "kind": "shock",
+      "eurMoveBps": 2000,
+      "lock": {
+        "id": "c8a4149a-b28f-4046-8e74-9a51ed32d366",
+        "side": "sell_base",
+        "usdcNotional": "3000000",
+        "rate": "924207399705540785",
+        "eurcAmount": "2772622",
+        "fee": "9000",
+        "tenorSeconds": 86400,
+        "quotedSpot": "0.924885260205761501",
+        "forward": "0.924845087871659031",
+        "bufferBps": "2.895037",
+        "hedgeCostBps": "4.000044"
+      },
+      "attribution": {
+        "lockKey": "memory:4",
+        "side": "sell_base",
+        "usdcNotional": "3000000",
+        "rate": "924207399705540785",
+        "entryRate": "924885259512606011",
+        "exitRate": "770737717415764352",
+        "markMid": "770737716838134584",
+        "fee": "9000",
+        "lockPnl": "-597362",
+        "hedgePnl": "599560",
+        "venueFees": "-1200",
+        "funding": "-131",
+        "net": "9867",
+        "priced": {
+          "fee": "9000",
+          "spread": "2069",
+          "hedgeCost": "1200",
+          "total": "9869"
+        },
+        "deviation": "-2",
+        "deviationBps": -0.01,
+        "toleranceMinor": "1500",
+        "pass": true
+      },
+      "path": [
+        {
+          "t": 0,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10597"
+        },
+        {
+          "t": 7203,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10586"
+        },
+        {
+          "t": 14405,
+          "eurMoveBps": 0,
+          "mid": "924885260205761501",
+          "lockPnl": "2198",
+          "hedgePnl": "-1",
+          "net": "10575"
+        },
+        {
+          "t": 21608,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10565"
+        },
+        {
+          "t": 28810,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10554"
+        },
+        {
+          "t": 36013,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10543"
+        },
+        {
+          "t": 43215,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10532"
+        },
+        {
+          "t": 50418,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10522"
+        },
+        {
+          "t": 57620,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10511"
+        },
+        {
+          "t": 64823,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10500"
+        },
+        {
+          "t": 72025,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10489"
+        },
+        {
+          "t": 79228,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "10478"
+        },
+        {
+          "t": 86430,
+          "eurMoveBps": 2000,
+          "mid": "770737716838134584",
+          "lockPnl": "-597362",
+          "hedgePnl": "599560",
+          "net": "9867"
+        }
+      ],
+      "venueCheck": {
+        "venueResult": "598228",
+        "attributed": "598229"
+      }
+    }
+  ],
+  "allPass": true
+}

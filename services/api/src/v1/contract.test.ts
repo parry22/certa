@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
 import { operations, type SpecOperation } from "@certa/api-spec";
 import { emit } from "@certa/platform";
-import { activateLock, conforms, harness, type Harness } from "./testing.js";
+import { ADMIN_TOKEN, activateLock, conforms, harness, type Harness } from "./testing.js";
 
 dotenv({ path: "../../.env", quiet: true });
 const url = process.env.DATABASE_URL;
@@ -28,7 +28,7 @@ interface Req {
 }
 
 /** Operations whose request has nothing a client could get wrong. */
-const NOTHING_TO_VALIDATE = ["getMe", "deleteSession"];
+const NOTHING_TO_VALIDATE = ["getMe", "deleteSession", "getSandboxMarket"];
 
 /** The same request made invalid in the way the operation allows: undefined when it cannot be. */
 function invalid(op: SpecOperation, r: Req): Req | undefined {
@@ -205,6 +205,40 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       body: { previewOnly: true },
     });
 
+    // Window locks: a quote with a window, its lock, a drawdown and the list.
+    const windowQuote = await call("createQuote", {
+      method: "POST",
+      url: "/v1/quotes",
+      headers: auth,
+      body: {
+        pair: "USDC/EURC",
+        side: "sell_base",
+        usdcNotional: "1000000000",
+        tenorSeconds: 7 * 86_400,
+        windowStart: h.clock.now().toISOString(),
+        customerId,
+      },
+    });
+    const windowLock = await call("createLock", {
+      method: "POST",
+      url: "/v1/locks",
+      headers: auth,
+      body: { quoteId: windowQuote.body.id as string },
+    });
+    const windowLockId = windowLock.body.id as string;
+    await activateLock(h, windowLockId);
+    await call("createDrawdown", {
+      method: "POST",
+      url: `/v1/locks/${windowLockId}/drawdowns`,
+      headers: auth,
+      body: { usdcAmount: "250000000" },
+    });
+    await call("listDrawdowns", {
+      method: "GET",
+      url: `/v1/locks/${windowLockId}/drawdowns`,
+      headers: auth,
+    });
+
     // Customer tokens and the sandbox.
     await call("createCustomerToken", {
       method: "POST",
@@ -266,6 +300,64 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       body: { to: "maturity" },
     });
 
+    // Hedge rules.
+    const rule = await call("createHedgeRule", {
+      method: "POST",
+      url: "/v1/hedge-rules",
+      headers: auth,
+      body: {
+        customerId,
+        name: "Payroll",
+        pair: "USDC/EURC",
+        side: "sell_base",
+        amount: "10000000",
+        amountCurrency: "EURC",
+        hedgeBps: 7000,
+        cadence: { type: "monthly", dayOfMonth: 25, hourUtc: 9 },
+        tenorSeconds: 30 * 86_400,
+        execution: "notify",
+      },
+    });
+    const ruleId = rule.body.id as string;
+    await call("listHedgeRules", { method: "GET", url: "/v1/hedge-rules?limit=5", headers: auth });
+    await call("getHedgeRule", { method: "GET", url: `/v1/hedge-rules/${ruleId}`, headers: auth });
+    await call("updateHedgeRule", {
+      method: "POST",
+      url: `/v1/hedge-rules/${ruleId}`,
+      headers: auth,
+      body: { hedgeBps: 6000 },
+    });
+    await call("runHedgeRuleNext", {
+      method: "POST",
+      url: `/v1/sandbox/hedge-rules/${ruleId}/run-next`,
+      headers: auth,
+    });
+    await call("listHedgeRuleRuns", {
+      method: "GET",
+      url: `/v1/hedge-rules/${ruleId}/runs`,
+      headers: auth,
+    });
+    await call("archiveHedgeRule", {
+      method: "DELETE",
+      url: `/v1/hedge-rules/${ruleId}`,
+      headers: auth,
+    });
+
+    // The simulated hedging market (operators only for changes) and the hedge report.
+    await call("getSandboxMarket", { method: "GET", url: "/v1/sandbox/market", headers: {} });
+    await call("setSandboxMarket", {
+      method: "POST",
+      url: "/v1/sandbox/market",
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+      body: { kind: "shock", eurMoveBps: 100, ttlSeconds: 60, actor: "contract" },
+    });
+    await call("getSandboxHedge", { method: "GET", url: "/v1/sandbox/hedge?limit=5", headers: {} });
+    await call("getSandboxHedgeReport", {
+      method: "GET",
+      url: `/v1/sandbox/hedge/report?lock=${lockId}`,
+      headers: {},
+    });
+
     // Webhooks and events.
     const hook = await call("createWebhook", {
       method: "POST",
@@ -295,6 +387,16 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
     await call("replayEvent", {
       method: "POST",
       url: `/v1/events/${eventId}/replay`,
+      headers: auth,
+    });
+    await call("listWebhookDeliveries", {
+      method: "GET",
+      url: `/v1/webhooks/${hookId}/deliveries?limit=5`,
+      headers: auth,
+    });
+    await call("listEventDeliveries", {
+      method: "GET",
+      url: `/v1/events/${eventId}/deliveries`,
       headers: auth,
     });
 

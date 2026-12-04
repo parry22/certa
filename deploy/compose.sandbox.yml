@@ -18,9 +18,21 @@ x-app-env: &app-env
   DATABASE_URL: postgresql://${APP_DB_USER:-certa_svc}:${APP_DB_PASSWORD:?}@postgres:5432/certa
   REDIS_URL: redis://redis:6379
   # Mock prices are allowed only in the sandbox deployment on Arc testnet (decision 2026-12-03).
-  CERTA_ADAPTER_PRICE_FEED: mock
-  CERTA_ADAPTER_FX_VENUE: mock
+  # sim (both, together): the hedge demo's simulated market following the live EUR/USD price,
+  # which operators move with POST /v1/sandbox/market (decision 2026-12-04). Every service
+  # must agree, so they are set here once.
+  CERTA_ADAPTER_PRICE_FEED: ${CERTA_ADAPTER_PRICE_FEED:-mock}
+  CERTA_ADAPTER_FX_VENUE: ${CERTA_ADAPTER_FX_VENUE:-mock}
   CERTA_ADAPTER_KYB: mock
+  # sim only: live-price poll (seconds, 30–3600), a fixed EUR/USD instead, and the simulated
+  # venue's fee per fill and annual funding (bps). Empty means the defaults: 60 s, live, 2, 0.
+  CERTA_SIM_POLL_SECONDS: ${CERTA_SIM_POLL_SECONDS:-}
+  CERTA_SIM_FIXED_EURUSD: ${CERTA_SIM_FIXED_EURUSD:-}
+  CERTA_SIM_VENUE_FEE_BPS: ${CERTA_SIM_VENUE_FEE_BPS:-}
+  CERTA_SIM_VENUE_FUNDING_BPS: ${CERTA_SIM_VENUE_FUNDING_BPS:-}
+  # Hedge net exposure gaps above this many USDC minor units (empty: the approved $5K). The
+  # hedge demo's 1 USDC locks need it lower, e.g. 100000.
+  HEDGE_MIN_NOTIONAL_MINOR: ${HEDGE_MIN_NOTIONAL_MINOR:-}
 
 x-build: &build
   context: ..
@@ -85,6 +97,9 @@ services:
       API_TRUST_PROXY: ${API_TRUST_PROXY:-}
       # Operator routes (/admin/*: reconciliation review, waitlist export). Unset: they answer 503.
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-}
+      # Moves the simulated market (POST /v1/sandbox/market), like ADMIN_API_TOKEN but nothing
+      # else. Unset with ADMIN_API_TOKEN unset too: the market cannot be moved (503).
+      SANDBOX_OPS_TOKEN: ${SANDBOX_OPS_TOKEN:-}
       # Google OAuth client ids whose ID tokens POST /v1/auth/google accepts (comma list).
       # Unset: Google sign-in answers 503 and the apps offer sandbox-key sign-in only.
       GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
@@ -111,6 +126,10 @@ services:
       COMPLIANCE_PRIVATE_KEY: ${COMPLIANCE_PRIVATE_KEY:?}
       # Pushes the mock price to the on-chain stand-in feeds (FEEDER role).
       FEEDER_PRIVATE_KEY: ${FEEDER_PRIVATE_KEY:?}
+      # Hedge rules (2026-12-04) quote through the API's own engine, so the keeper signs quotes
+      # with the PRICER key too (no gas: the managed wallet sends the lock). Empty interval: 15 s.
+      PRICER_PRIVATE_KEY: ${PRICER_PRIVATE_KEY:?}
+      KEEPER_HEDGE_RULES_INTERVAL_S: ${KEEPER_HEDGE_RULES_INTERVAL_S:-}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
