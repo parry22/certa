@@ -1,6 +1,6 @@
 # @certa-fx/sdk
 
-TypeScript client for the [Certa API](https://docs.certa.xyz): guaranteed-rate USDC/EURC locks
+TypeScript client for the [WeaveOS API](https://docs.weaveos.xyz): guaranteed-rate USDC/EURC locks
 on Arc. No runtime dependencies: it uses `fetch` and Web Crypto, so it runs in Node 20+, Deno,
 Bun, edge runtimes and browsers.
 

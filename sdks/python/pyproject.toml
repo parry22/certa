@@ -1,7 +1,7 @@
 [project]
 name = "certa"
 version = "0.2.0"
-description = "Python client for the Certa API: guaranteed-rate USDC/EURC locks on Arc."
+description = "Python client for the WeaveOS API: guaranteed-rate USDC/EURC locks on Arc."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.urls]
-Documentation = "https://docs.certa.xyz"
+Documentation = "https://docs.weaveos.xyz"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]

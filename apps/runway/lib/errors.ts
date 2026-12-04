@@ -59,7 +59,7 @@ const WORDS: Record<string, { title: string; hint?: string }> = {
   NOT_AVAILABLE_IN_MODE: { title: "Not available in this environment" },
   PARTNER_NOT_ACTIVE: {
     title: "A markup needs an activated payout address",
-    hint: "A markup above 0 needs your organisation's payout address activated on FeeRouter first, in any mode. Quote without a markup, or ask Certa to activate it.",
+    hint: "A markup above 0 needs your organisation's payout address activated on FeeRouter first, in any mode. Quote without a markup, or ask WeaveOS to activate it.",
   },
   WALLET_SCREENING_FAILED: {
     title: "A wallet did not pass screening",

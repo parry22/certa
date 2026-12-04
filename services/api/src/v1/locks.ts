@@ -423,7 +423,7 @@ export async function managedKey(
     throw new ApiError(
       422,
       "INVALID_REQUEST",
-      "Managed execution needs the quote to be for the customer's Certa-held wallet.",
+      "Managed execution needs the quote to be for the customer's WeaveOS-held wallet.",
       "execution",
     );
   }

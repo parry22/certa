@@ -8,7 +8,7 @@ const base: HealthReport = {
   status: "ok",
   service: "risk",
   env: "local",
-  productName: "Certa",
+  productName: "WeaveOS",
   checks: { redis: "ok", worker: "ok" },
 };
 const drift = {

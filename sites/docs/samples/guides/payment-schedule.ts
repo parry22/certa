@@ -38,7 +38,7 @@ for (const r of rows) {
 // #region terms
 const terms = (q: Quote) =>
   `${q.maturity}: ${q.usdcNotional} USDC for ${q.receiveAmount} EURC at ${q.rate}, ` +
-  `fee ${q.fee}, deposit ${q.deposit} (minor units), counterparty Certa (testnet)`;
+  `fee ${q.fee}, deposit ${q.deposit} (minor units), counterparty WeaveOS (testnet)`;
 // #endregion
 
 // #region existing

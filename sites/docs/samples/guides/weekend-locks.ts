@@ -14,7 +14,7 @@ const customerId = process.env.CERTA_CUSTOMER_ID!;
 // Show the rate only with the fee, deposit, date and counterparty beside it.
 const terms = (q: Quote) =>
   `${q.usdcNotional} USDC for ${q.receiveAmount} EURC at ${q.rate} on ${q.maturity}; ` +
-  `fee ${q.fee}, deposit ${q.deposit} (minor units); counterparty Certa (testnet). ` +
+  `fee ${q.fee}, deposit ${q.deposit} (minor units); counterparty WeaveOS (testnet). ` +
   `Firm until ${q.expiresAt}.`;
 // #endregion
 

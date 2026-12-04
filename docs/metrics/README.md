@@ -1,7 +1,7 @@
 # Testnet success metrics
 
 `scripts/metrics` (package `@certa/metrics`) proves the owner's testnet success metrics against a
-running Certa API: the hosted sandbox (`https://sandbox-api.13-140-25-211.sslip.io`) by default,
+running WeaveOS API: the hosted sandbox (`https://sandbox-api.weaveos.xyz`) by default,
 or any URL in `CERTA_API_URL`. Every script checks the chain itself (Arc testnet, the sandbox
 deployment in `contracts/deployments/5042002-sandbox.json`), not only the API's answers, and
 writes one JSON result per metric to `docs/metrics/results/`. `run-all.ts` runs them in order and
@@ -82,7 +82,7 @@ to the metrics wallet and `eurc: true`; once a day per organisation) or from the
 Install once: `pnpm install`. Then, from the repository root:
 
 ```sh
-export CERTA_API_URL=https://sandbox-api.13-140-25-211.sslip.io
+export CERTA_API_URL=https://sandbox-api.weaveos.xyz
 export CERTA_API_KEY=sk_test_…               # from your shell or a git-ignored env file,
 export METRICS_WALLET_PRIVATE_KEY=0x…        # never on the command line of a shared machine
 

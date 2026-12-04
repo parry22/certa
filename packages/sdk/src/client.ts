@@ -1,5 +1,5 @@
 /**
- * The Certa API client. One instance per API key (or, for Certa's own apps on their servers,
+ * The WeaveOS API client. One instance per API key (or, for WeaveOS's own apps on their servers,
  * per signed-in session); no runtime dependencies (fetch and Web Crypto), so it runs in Node
  * 20+, Deno, Bun, edge runtimes and browsers.
  *
@@ -83,7 +83,7 @@ export interface PageParams {
 const MAX_RETRY_AFTER_S = 60;
 
 /**
- * A signed-in user's session, for Certa's own apps calling from their server: sent as the
+ * A signed-in user's session, for WeaveOS's own apps calling from their server: sent as the
  * `certa_session` cookie, which a browser never lets a page set. API keys cannot reach the
  * account routes (`account`, `apiKeys`); a session can reach those and everything else.
  */
@@ -113,7 +113,7 @@ export interface CertaOptions {
   apiKey?: string;
   /** Instead of `apiKey`: a signed-in session (server only). */
   session?: SessionAuth;
-  /** Default `https://api.certa.xyz` is not live yet; set your sandbox URL. */
+  /** Default `https://api.weaveos.xyz` is not live yet; set your sandbox URL. */
   baseUrl?: string;
   /**
    * Retries after the first attempt, for 429, 5xx, 409 IDEMPOTENCY_KEY_IN_USE and network
@@ -182,7 +182,7 @@ export class Certa {
     }
     this.#key = opts.apiKey ?? null;
     this.#session = opts.session ?? null;
-    this.baseUrl = (opts.baseUrl ?? "https://api.certa.xyz").replace(/\/+$/, "");
+    this.baseUrl = (opts.baseUrl ?? "https://api.weaveos.xyz").replace(/\/+$/, "");
     this.#maxRetries = opts.maxRetries ?? 2;
     this.#timeoutMs = opts.timeoutMs ?? 30_000;
     this.#fetch = opts.fetch ?? globalThis.fetch.bind(globalThis);
@@ -316,7 +316,7 @@ export class Certa {
     /**
      * Window locks: settle `usdcAmount` of the USDC leg now, at the locked rate, inside the
      * window (from `window.windowStart` until maturity). Returns the amounts, what will be left,
-     * and the transactions to sign (`unsigned`) or those Certa sent (`managed`).
+     * and the transactions to sign (`unsigned`) or those WeaveOS sent (`managed`).
      */
     drawdown: (id: string, body: DrawdownRequest, o?: RequestOptions) =>
       this.request<DrawdownResult>("POST", `/v1/locks/${id}/drawdowns`, { body, ...o }),
@@ -545,7 +545,7 @@ export class Certa {
   };
 
   /**
-   * Sign in with the ID token Google returned to your server's OAuth callback (Certa's own
+   * Sign in with the ID token Google returned to your server's OAuth callback (WeaveOS's own
    * apps). Server only: the session comes back as a cookie, which browsers hide from scripts.
    * Pass `sessionToken` as `session.token`. `forwardedFor` is the visitor's IP, for the API's
    * per-address rate limit.

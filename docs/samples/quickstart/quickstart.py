@@ -8,7 +8,7 @@ import os
 from certa import Certa
 
 with Certa(os.environ["CERTA_API_KEY"], base_url=os.environ["CERTA_API_URL"]) as certa:
-    # 1. A customer, with a test wallet Certa holds for them (sandbox only).
+    # 1. A customer, with a test wallet WeaveOS holds for them (sandbox only).
     customer = certa.customers.create(name="Acme GmbH", country="DE", managedWallet=True)
     certa.customers.start_kyb(customer["id"], company="Acme GmbH", country="DE")
     certa.customers.wait_for_kyb(customer["id"])  # about 5 seconds in the sandbox

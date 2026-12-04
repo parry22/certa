@@ -1,4 +1,4 @@
-"""Types of the Certa API, generated from its OpenAPI spec. Do not edit by hand."""
+"""Types of the WeaveOS API, generated from its OpenAPI spec. Do not edit by hand."""
 
 from __future__ import annotations
 

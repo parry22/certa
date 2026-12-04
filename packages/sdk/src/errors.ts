@@ -1,4 +1,4 @@
-/** An error from the Certa API, or from reaching it. */
+/** An error from the WeaveOS API, or from reaching it. */
 export class CertaError extends Error {
   override name = "CertaError";
   /**

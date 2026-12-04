@@ -9,5 +9,5 @@ type Body = (props: MDXProps & { name: string }) => JSX.Element;
 export const BODIES: Record<PostSlug, () => Promise<{ default: Body }>> = {
   "why-stablecoin-businesses-need-fx-certainty": () =>
     import("./why-stablecoin-businesses-need-fx-certainty.mdx"),
-  "how-certa-hedges-your-lock": () => import("./how-certa-hedges-your-lock.mdx"),
+  "how-weaveos-hedges-your-lock": () => import("./how-weaveos-hedges-your-lock.mdx"),
 };

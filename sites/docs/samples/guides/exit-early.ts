@@ -26,7 +26,7 @@ const { spot } = await certa.rates.get({
 const preview = await certa.locks.preview(lock.id, spot);
 console.log(
   `Locked at ${preview.lockedRate} until ${lock.maturity}: ${preview.receiveAmount} EURC ` +
-    `(fee ${lock.fee} paid, deposit ${lock.deposit} held, counterparty Certa (testnet)). ` +
+    `(fee ${lock.fee} paid, deposit ${lock.deposit} held, counterparty WeaveOS (testnet)). ` +
     `At ${preview.marketRate} the same USDC buys ${preview.valueAtMarket}: ` +
     `the lock is ${preview.gainVsMarket} EURC minor units better.`,
 );

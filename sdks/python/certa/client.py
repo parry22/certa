@@ -1,4 +1,4 @@
-"""The Certa API client (sync, on httpx). One client per API key, or (Certa's own apps, on
+"""The WeaveOS API client (sync, on httpx). One client per API key, or (WeaveOS's own apps, on
 their servers) per signed-in session.
 
 - Every POST gets an Idempotency-Key (a fresh UUID unless you pass one), kept across
@@ -63,7 +63,7 @@ from .models import (
 
 __all__ = ["DEFAULT_BASE_URL", "Certa", "GoogleSignIn"]
 
-DEFAULT_BASE_URL = "https://api.certa.xyz"
+DEFAULT_BASE_URL = "https://api.weaveos.xyz"
 T = TypeVar("T")
 Page = dict[str, Any]
 
@@ -196,7 +196,7 @@ class Locks(_Resource):
     ) -> DrawdownResult:
         """Window locks: settle usdc_amount (USDC minor units) of the USDC leg now, at the
         locked rate, inside the window. Returns the amounts, what will be left, and the
-        transactions to sign (unsigned) or those Certa sent (managed)."""
+        transactions to sign (unsigned) or those WeaveOS sent (managed)."""
         body = _clean({"usdcAmount": usdc_amount, "execution": execution})
         return self._c.request(
             "POST",
@@ -525,7 +525,7 @@ class Certa:
     """One client per API key (or session). Use as a context manager, or call close().
 
     session_token (instead of api_key) is a signed-in session from sign_in_with_google, for
-    Certa's own apps on their servers; organisation says which of the user's organisations to
+    WeaveOS's own apps on their servers; organisation says which of the user's organisations to
     act in (account routes need none).
     """
 
@@ -668,7 +668,7 @@ class Certa:
         forwarded_for: str | None = None,
         http_client: httpx.Client | None = None,
     ) -> GoogleSignIn:
-        """Sign in with the ID token Google returned to your server's OAuth callback (Certa's
+        """Sign in with the ID token Google returned to your server's OAuth callback (WeaveOS's
         own apps). Pass session_token to Certa(session_token=...). forwarded_for is the
         visitor's IP, for the API's per-address rate limit."""
         http = http_client or httpx.Client(timeout=30.0)

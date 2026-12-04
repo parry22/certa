@@ -1,4 +1,4 @@
-"""Errors from the Certa API, or from reaching it."""
+"""Errors from the WeaveOS API, or from reaching it."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Certa: guaranteed-rate USDC/EURC locks on Arc."""
+"""WeaveOS: guaranteed-rate USDC/EURC locks on Arc."""
 
 from .client import DEFAULT_BASE_URL, Certa, GoogleSignIn
 from .errors import CertaError

@@ -93,7 +93,7 @@ describe("<certa-lock-button>", () => {
     fetchMock.mockResolvedValueOnce(respond(201, quote));
     const el = mount({
       tenor: "3600",
-      counterparty: "Certa (testnet)",
+      counterparty: "WeaveOS (testnet)",
       "terms-url": "https://t.test",
     });
     await settle();
@@ -112,7 +112,7 @@ describe("<certa-lock-button>", () => {
     expect(t).toContain("9.18 EURC");
     expect(t).toContain("0.9180 EURC per USDC");
     expect(t).toContain("10.00 USDC");
-    expect(t).toContain("Locked with Certa (testnet)");
+    expect(t).toContain("Locked with WeaveOS (testnet)");
     expect(el.shadowRoot!.querySelector("a")!.getAttribute("href")).toBe("https://t.test");
     expect(el.shadowRoot!.querySelector("button")!.textContent).toBe("Lock rate");
   });

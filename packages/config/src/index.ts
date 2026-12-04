@@ -1,5 +1,5 @@
 /**
- * Per-environment configuration for Certa.
+ * Per-environment configuration for WeaveOS.
  *
  * One code path for every environment; only these values differ. Secrets are never
  * stored here — they come from environment variables at runtime.
@@ -59,7 +59,7 @@ const configSchema = z.object({
   tokens: z.object({ USDC: tokenSchema, EURC: tokenSchema }),
   contracts: z.record(z.string(), address),
   fees: z.object({
-    /** Certa fee in basis points (30 = 0.30%). */
+    /** WeaveOS fee in basis points (30 = 0.30%). */
     defaultBps: z.number().int().min(0).max(100), // LockManager maxFeeBps
     /** Fee per customer tier, basis points; on-chain cap is 1% (100 bps). */
     tiers: z.record(z.string(), z.number().int().min(0).max(100)),
@@ -183,7 +183,7 @@ const TESTNET_TOKENS = {
 
 const USDC_6 = 1_000_000n;
 const DEFAULTS = {
-  productName: "Certa",
+  productName: "WeaveOS",
   fees: { defaultBps: 30, tiers: { standard: 30 } },
   risk: {
     maxPerLockUsdcMinor: (100_000n * USDC_6).toString(), // raised from $50K on 2026-12-03 (owner decision)

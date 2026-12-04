@@ -4,7 +4,7 @@
  *   <certa-lock-button
  *     api-url="https://sandbox.example.com" token="ct_test_…" customer-id="…"
  *     pair="USDC/EURC" side="sell_base" amount="10000000" tenor="604800"
- *     theme="auto" terms-url="https://…" counterparty="Certa (testnet)">
+ *     theme="auto" terms-url="https://…" counterparty="WeaveOS (testnet)">
  *   </certa-lock-button>
  *
  * The token is a customer token from your server (POST /v1/customer-tokens), never an API key.
@@ -389,7 +389,7 @@ export class CertaLockButton extends HTMLElement {
     const focused = this.#root.activeElement;
     const locale = this.#attr("locale") || undefined;
     const terms = this.#attr("terms-url");
-    setText(ui.counterparty, this.#attr("counterparty") || "Certa");
+    setText(ui.counterparty, this.#attr("counterparty") || "WeaveOS");
     show(ui.terms, Boolean(terms));
     if (terms && ui.termsLink.getAttribute("href") !== terms)
       ui.termsLink.setAttribute("href", terms);
