@@ -108,6 +108,12 @@ export interface Chain {
   balance(token: Address, who: Address): Promise<bigint>;
 }
 
+/** Retries for Arc's public RPC: 6 more tries, 0.25 s, 0.5 s, 1 s, … 8 s apart (16 s in all). */
+const RPC_PATIENCE = {
+  retryCount: 6,
+  retryDelay: 250,
+} as const;
+
 export function arc(config: CertaConfig = sandboxConfig()): Chain {
   const c = config.contracts;
   const need = (name: string) => {
@@ -115,7 +121,12 @@ export function arc(config: CertaConfig = sandboxConfig()): Chain {
     if (!a) throw new Error(`The sandbox deployment has no ${name} address.`);
     return a as Address;
   };
-  const client = createPublicClient({ transport: http(config.chain.rpcUrl) }) as PublicClient;
+  // Arc's public RPC rate-limits by IP in bursts: wait it out (16 s at most) rather than
+  // stop a 100-lock run on one refused read. Receipt timings start after signing, so a wait
+  // here can only make a figure worse, never better.
+  const client = createPublicClient({
+    transport: http(config.chain.rpcUrl, RPC_PATIENCE),
+  }) as PublicClient;
   const explorer = (opt("METRICS_EXPLORER_URL") ?? config.chain.explorerUrl ?? "").replace(
     /\/+$/,
     "",
@@ -171,7 +182,7 @@ export class Wallet {
         nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
         rpcUrls: { default: { http: [chain.config.chain.rpcUrl] } },
       }),
-      transport: http(chain.config.chain.rpcUrl),
+      transport: http(chain.config.chain.rpcUrl, RPC_PATIENCE),
     });
   }
 
