@@ -360,6 +360,102 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       </p>
     </>
   ),
+  "window-locks": () => (
+    <>
+      <p>
+        A regular lock settles once, at maturity. A window lock fixes the rate now and lets the
+        customer use it in parts: any amount, as often as needed, from the start of a window until
+        maturity. Whatever is left settles at maturity, like a regular lock. Use it when the payment
+        date is not known to the day, or when one amount is paid out in several parts.
+      </p>
+      <h2>1. Quote with a window</h2>
+      <p>
+        Add <code>windowStart</code> to the quote: when drawdowns may start. It must be before
+        maturity; now is fine (the whole tenor is usable). The quote carries it back.
+      </p>
+      <Code>{guideSample("window-locks.ts", "quote")}</Code>
+      <ul>
+        <li>
+          <strong>The rate is priced at the worse end of the window for the customer</strong>: Certa
+          takes the forward to the window&apos;s start and to maturity and quotes the less
+          favourable one, so it holds whenever the customer draws. It can differ slightly from a
+          lock that settles at maturity only.
+        </li>
+        <li>
+          The fee ({F.fee}) and the deposit ({F.deposit}) are on the whole notional, paid when the
+          lock is created, as for a regular lock. Limits (up to {F.maxPerLock} a lock) count the
+          whole notional too.
+        </li>
+      </ul>
+      <h2>2. Lock</h2>
+      <Code>{guideSample("window-locks.ts", "lock")}</Code>
+      <p>
+        The lock carries a <code>window</code> object: <code>windowStart</code>, the number of{" "}
+        <code>drawdowns</code>, <code>drawnUsdc</code>, and <code>remaining</code> (the USDC leg,
+        the amounts to deliver and receive, and the deposit still to settle). A regular lock has{" "}
+        <code>window: null</code>.
+      </p>
+      <h2>3. Draw down inside the window</h2>
+      <p>
+        In the sandbox, move the window to now with time travel (
+        <code>&quot;window_start&quot;</code>, or <code>&quot;mid_window&quot;</code> to be halfway
+        through it; the window keeps its length):
+      </p>
+      <Code>{guideSample("window-locks.ts", "advance")}</Code>
+      <p>
+        Then draw down part of the USDC leg with <code>POST /v1/locks/{"{id}"}/drawdowns</code>:
+      </p>
+      <Code>{guideSample("window-locks.ts", "drawdown")}</Code>
+      <p>In Python:</p>
+      <Code>{guideSample("window-locks.py", "drawdown")}</Code>
+      <ul>
+        <li>
+          <strong>At the locked rate, exactly.</strong> Selling USDC, the customer receives{" "}
+          <code>usdcAmount × rate</code> EURC, rounded down; buying USDC, they deliver{" "}
+          <code>usdcAmount × rate</code> EURC, rounded up. The last part (a drawdown of everything
+          left, or the settlement at maturity) takes exactly what is left, so the parts always add
+          up to the lock&apos;s terms.
+        </li>
+        <li>
+          <strong>The deposit comes back pro rata</strong>: <code>depositReleased</code> is the
+          deposit still held times the share of what is left being drawn, rounded down. The rest
+          comes back with the last part.
+        </li>
+        <li>
+          <strong>Drawing everything that is left settles the lock</strong> (
+          <code>lock.settled</code>); nothing is left for maturity.
+        </li>
+        <li>
+          Only the customer&apos;s wallet can draw down. Unsigned, the call returns two
+          transactions: approve <code>WindowSettlement</code> for the delivery, then{" "}
+          <code>drawdown</code>. Each confirmed drawdown sends a <code>lock.drawdown</code> event,
+          with the lock and the <code>drawdown</code>.
+        </li>
+      </ul>
+      <Code>{guideSample("window-locks.ts", "refused")}</Code>
+      <p>
+        More than is left is refused with{" "}
+        <Link href="/errors#invalid_request">INVALID_REQUEST</Link> (its detail gives what is left);
+        before the window or from maturity, with <Link href="/errors#wrong_state">WRONG_STATE</Link>
+        .
+      </p>
+      <h2>4. See what was drawn</h2>
+      <Code>{guideSample("window-locks.ts", "list")}</Code>
+      <h2>5. Settle the rest at maturity</h2>
+      <p>
+        From maturity no more drawdowns are taken: settle what is left with{" "}
+        <code>POST /v1/locks/{"{id}"}/settle</code>, as for a regular lock. It delivers{" "}
+        <code>window.remaining</code>, not the original amounts, and returns the rest of the
+        deposit. Without delivery {F.graceHours} hours after maturity, the remainder defaults (see{" "}
+        <Link href="/concepts#defaults">Defaults</Link>): only the deposit still held is kept.
+      </p>
+      <Code>{guideSample("window-locks.ts", "settle")}</Code>
+      <p>
+        Cancelling a window lock early prices the cancellation on what is left, the same way as{" "}
+        <Link href="/guides/exit-early">exiting a regular lock</Link>.
+      </p>
+    </>
+  ),
   "exit-early": () => (
     <>
       <p>

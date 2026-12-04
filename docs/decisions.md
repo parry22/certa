@@ -1203,3 +1203,57 @@ Four rows of the review's "Still open" table. No contract, fee, buffer, limit or
 
 The Quickstart samples (and the docs page around them) now lock 3 USDC, and say the faucet's grant
 depends on the deployment (5 USDC in the hosted sandbox, at most 50 a day: owner decision).
+
+## Window locks (2026-12-04)
+
+Owner metric: "Flexible (window) locks: customer uses the rate early, mid-window and at expiry,
+all correct." A window lock fixes a rate for a notional and a window `[windowStart, maturity)`:
+inside it the customer draws down any part of the USDC leg at the locked rate, any number of
+times; what is left settles at maturity (or cancels, or defaults) as a regular lock does.
+
+| Decision                               | What, and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Additive contracts                     | No deployed contract changes. `WindowLockManager` is new (EIP-712 domain "Certa WindowLockManager" v1, a `WindowQuote` with `windowStart`) and `WindowSettlement` is `Settlement` plus `drawdown`. Both reuse CertaPool, RiskManager, FeeRouter and CollateralEscrow through roles                                                                                                                                                                                            |
+| Lock ids above 10^12                   | Window lock ids start above `1_000_000_000_000`, so they never collide with LockManager's in the shared escrow, pool and fee router. Services route by id (`isWindowLockId`): the keeper, the API's settle and cancel, sandbox time travel                                                                                                                                                                                                                                    |
+| Configuration read from LockManager    | KYB allowlist, pairs, tenor and notional bounds and the PRICER key are read from LockManager, so compliance and pricing keys are managed once                                                                                                                                                                                                                                                                                                                                 |
+| A float of its own                     | Settlement's lock manager is immutable, so WindowSettlement is a second instance with its own USDC and EURC float, topped up by the treasury (`fundFloat`, TREASURY role) like Settlement's. A drawdown or settlement the float cannot pay is owed to the receiver (claimable), as in Settlement                                                                                                                                                                              |
+| Pricing at the worse end of the window | The forward is the worst for the customer across the window: F is monotonic in time, so it is the lower of F(windowStart) and F(maturity) when they sell USDC, the higher when they buy. Hedge cost, buffer, fee and deposit are as for a regular lock to maturity (buffer over the whole tenor). Risk limits (per lock, per customer, pool utilisation) count the whole notional at creation; each drawdown releases its part                                                |
+| Drawdown rounding                      | Selling USDC: deliver the amount, receive `floor(usdc × rate)`. Buying USDC: receive the amount, deliver `ceil(usdc × rate)`. Deposit back `floor(deposit × usdc / remaining)`. Each capped at what is left; a drawdown of everything left (or the settlement at maturity) takes exactly the remainder, so the parts add up to the lock's terms. The API computes the same figures (`drawdownAmounts`) from the chain's remainder (the mirror can trail a confirmed drawdown) |
+| Reserve shrinks with the remainder     | After each drawdown the pool reserve becomes `ceil(reserve at creation × remaining / notional)`. If re-reserving would fail because the pool is over-reserved (reserved > total after a loss), the lock keeps its larger reserve: never a revert in the customer's path                                                                                                                                                                                                       |
+| The mirror holds the remainder         | `lock` rows (kind `window`) hold what `getLock` returns: the remainder, with `drawnUsdc` and `drawdowns`; `lock_drawdown` rows (append-only, like the other ledgers) hold each drawdown. The API's lock has `window` (null on a regular lock) with `remaining`; settle, cancel and previews use the remainder                                                                                                                                                                 |
+| `deposit.low` on quote amounts         | The keeper's deposit check compares the deposit with the mark-to-market loss on the quote's amounts. A drawdown shrinks both pro rata, so the ratio, and the alert, are unchanged: no special case                                                                                                                                                                                                                                                                            |
+| Sandbox time travel keeps the window   | `SandboxWindowLockManager.advanceMaturity` moves `windowStart` by the same amount as maturity, so the window keeps its length. `POST /v1/sandbox/locks/{id}/advance` adds `window_start` (opens now) and `mid_window` (now halfway); `maturity` and `grace_end` work as before. Nothing moves later                                                                                                                                                                           |
+| API, events, SDKs                      | `windowStart` on `POST /v1/quotes`; `POST /v1/locks/{id}/drawdowns` (`unsigned` returns approve + `drawdown`; `managed` sends them) and `GET` for the list; webhook `lock.drawdown`. TypeScript SDK `locks.drawdown` / `locks.drawdowns`, Python `locks.drawdown` / `locks.drawdowns`. Runway creates window locks and draws down from the lock page. Guide: "Use a rate in parts: window locks"                                                                              |
+| Proof                                  | `scripts/metrics/window-locks.ts` (local stack: `scripts/metrics/window-locks-local.sh`): a window lock drawn early, mid-window and at expiry, both sides, checked against the chain (amounts at the locked rate, remainder, deposit, reserve, escrow, pool, wallet balances with gas, float paid not owed) and against the API                                                                                                                                               |
+
+### Deploying to the Arc sandbox
+
+Not run by the agent that built this (no transactions on a public network). With the sandbox
+deployer's key in `.env` as `DEPLOYER_PRIVATE_KEY`, and the hosted keeper's and time-travel
+addresses:
+
+1. `cd contracts && KEEPER_ADDRESS=0x… SANDBOX_TIME_TRAVEL_ADDRESS=0x… pnpm deploy:window:sandbox:testnet`
+   (`sh ./scripts/deploy-testnet.sh script/DeploySandboxWindowLocks.s.sol`). It deploys
+   SandboxWindowLockManager and WindowSettlement, adds them to `deployments/5042002-sandbox.json`
+   and syncs `packages/config/src/deployments.json`. Roles it grants (the deployer must be admin
+   of the existing contracts): OPERATOR on CertaPool, RiskManager and FeeRouter to
+   WindowLockManager; OPERATOR on CollateralEscrow to WindowLockManager and WindowSettlement;
+   OPERATOR on WindowLockManager to WindowSettlement; KEEPER and TREASURY on WindowSettlement to
+   the deployer, KEEPER to `KEEPER_ADDRESS`; TIME_TRAVEL on the window manager to the deployer and
+   `SANDBOX_TIME_TRAVEL_ADDRESS`.
+2. Optional, idempotent: `GrantSandboxRoles` (it now also grants the window contracts'
+   TIME_TRAVEL and KEEPER).
+3. Fund the float as TREASURY: approve, then `WindowSettlement.fundFloat(EURC, …)` and
+   `fundFloat(USDC, …)`. FundSandbox does not do this.
+4. Commit the synced `packages/config/src/deployments.json` and redeploy the API, indexer and
+   keeper: with `WindowLockManager` and `WindowSettlement` in the config, window quotes and
+   drawdowns are on (without them, `windowStart` and drawdowns answer 503 `UNAVAILABLE`).
+
+### Still open
+
+| Item                                 | Why, and what it would take                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mainnet window locks                 | Only the sandbox deploy is scripted to run; `DeployWindowLocks` (production manager) exists but needs the same sign-off as the rest of mainnet                            |
+| One float or two                     | WindowSettlement's float is separate from Settlement's, so the treasury funds two. Merging needs a Settlement that accepts more than one lock manager (a contract change) |
+| Over-reserved pool keeps the reserve | After a loss that leaves the pool over-reserved, a drawn-down lock keeps its full reserve until it closes. Fine for testnet; a rebalancing pass could release it later    |
+| Hedging per drawdown                 | Exposure is the mirror's remainder, so the hedge target falls once the indexer has a drawdown, on the hedger's next pass; there is no event-driven partial unwind         |
