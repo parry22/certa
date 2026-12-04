@@ -75,6 +75,83 @@ database that already mirrors another LockManager's locks.
 5. **Check.** `GET https://<api>/health` answers `ok`; the docs' "Get a sandbox key" works;
    run the Quickstart against the hosted API.
 
+## Plain compose behind an existing Caddy (the Alpha VPS today)
+
+The Alpha VPS's ports 80 and 443 belong to TryPost's Caddy (`trypost-caddy`, from
+`/opt/trypost`), so the sandbox runs with plain `docker compose` behind it instead of Coolify
+(owner decision 2026-12-04). `compose.sandbox.vps.yml` puts `api` and `docs` on Caddy's network
+(`EDGE_NETWORK=trypost_default`) as `certa-sandbox-api` and `certa-sandbox-docs`; nothing else
+is exposed and nothing listens on the host.
+
+| Path                     | What                                                             |
+| ------------------------ | ---------------------------------------------------------------- |
+| `/opt/certa/src`         | The repository at the deployed commit (copied, no git)           |
+| `/opt/certa/sandbox.env` | Every variable in step 3's table, plus `EDGE_NETWORK` (mode 600) |
+| `/opt/trypost/Caddyfile` | Two site blocks at the end, one per public host                  |
+
+Hosts: `sandbox-api.13-140-25-211.sslip.io` and `sandbox-docs.13-140-25-211.sslip.io` (sslip.io
+resolves to the IP in the name; Caddy gets the certificates). To move to other hosts, change
+`CERTA_API_URL` and `CERTA_DOCS_URL`, the two site blocks, and rebuild `docs` (the API URL is
+built into its pages).
+
+**Never build on the VPS.** Its 8 GB are shared with TryPost and another service, and the
+image build ran it out of memory and stalled TryPost for about 20 minutes (2026-12-04). Build
+the images on another machine for `linux/amd64`, named as compose expects
+(`certa-sandbox-<service>`), and load them over SSH. The docs image takes the public API URL
+as a build argument:
+
+```bash
+for t in api indexer keeper hedger risk migrate; do
+  docker build --platform linux/amd64 -f deploy/Dockerfile --target $t -t certa-sandbox-$t .
+done
+docker build --platform linux/amd64 -f deploy/Dockerfile --target docs -t certa-sandbox-docs \
+  --build-arg NEXT_PUBLIC_CERTA_SANDBOX_API_URL=https://sandbox-api.13-140-25-211.sslip.io .
+docker save $(docker images --format '{{.Repository}}' | grep '^certa-sandbox-') |
+  gzip | ssh root@13.140.25.211 'gunzip | docker load'
+```
+
+On the VPS (the compose files need the source copy only for the compose files and the SQL):
+
+```bash
+cd /opt/certa/src
+dc() { docker compose -p certa-sandbox -f deploy/compose.sandbox.yml \
+  -f deploy/compose.sandbox.vps.yml --env-file /opt/certa/sandbox.env "$@"; }
+dc up -d --no-build           # first run: migrate creates the schema and certa_app
+```
+
+The services' login (step 4), once, through stdin so the password never shows in a process
+list, then start again so the services connect with it:
+
+```bash
+set -a; . /opt/certa/sandbox.env; set +a
+{ printf '\\set login %s\n\\set password %s\n' "$APP_DB_USER" "$APP_DB_PASSWORD"
+  cat packages/db/scripts/app-login.sql; } |
+  dc exec -T postgres psql -v ON_ERROR_STOP=1 -U certa -d certa
+dc up -d --no-build
+```
+
+**Caddy.** Append the site blocks to `/opt/trypost/Caddyfile` without replacing the file (it is
+bind-mounted by inode: write with `cat >>`, never `sed -i`), check, then reload. A reload keeps
+TryPost serving, and Caddy keeps the old config if the new one is invalid:
+
+```caddyfile
+sandbox-api.13-140-25-211.sslip.io {
+	reverse_proxy certa-sandbox-api:4000
+}
+sandbox-docs.13-140-25-211.sslip.io {
+	reverse_proxy certa-sandbox-docs:3010
+}
+```
+
+```bash
+docker exec trypost-caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker exec -w /etc/caddy trypost-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+`API_TRUST_PROXY=172.18.0.0/16` (the `trypost_default` subnet) so rate limits count visitors,
+not Caddy. Updating: build and load new images, copy the new source to `/opt/certa/src`, then
+`dc up -d --no-build`. Each service has a memory and CPU cap (`compose.sandbox.vps.yml`).
+
 ## Prices
 
 The sandbox quotes on mock prices: the real price-feed adapter is not written yet, and test

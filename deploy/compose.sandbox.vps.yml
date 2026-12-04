@@ -1,0 +1,56 @@
+# The hosted sandbox with plain `docker compose` behind a reverse proxy that already runs on
+# the VPS (owner decision 2026-12-04: the Alpha VPS's ports 80 and 443 belong to TryPost's
+# Caddy, so no Coolify). Use it on top of compose.sandbox.yml:
+#
+#   docker compose -p certa-sandbox -f deploy/compose.sandbox.yml \
+#     -f deploy/compose.sandbox.vps.yml --env-file /opt/certa/sandbox.env up -d --no-build
+#
+# Images are built elsewhere and loaded (deploy/README.md): building on the VPS ran it out of
+# memory and stalled TryPost for about 20 minutes on 2026-12-04.
+#
+# `api` and `docs` also join the proxy's Docker network (EDGE_NETWORK, e.g. trypost_default)
+# under names no other service uses, so the proxy reaches them by name and nothing listens on
+# the host. Everything else stays on this project's own network.
+#
+# Every service has a memory and CPU cap (about 3.3 GB and 5 CPUs in total at most, most of it
+# never used) so the sandbox can never starve the other services on the VPS.
+x-small: &small
+  mem_limit: 256m
+  cpus: 0.5
+x-medium: &medium
+  mem_limit: 384m
+  cpus: 0.75
+
+services:
+  postgres: *medium
+  redis:
+    mem_limit: 128m
+    cpus: 0.25
+  migrate: *medium
+  indexer: *medium
+  keeper: *medium
+  risk: *small
+  hedger:
+    # Runs the risk loop and the daily reconciliation too while venues are mocks.
+    mem_limit: 512m
+    cpus: 0.75
+
+  api:
+    mem_limit: 512m
+    cpus: 1
+    networks:
+      default: {}
+      edge:
+        aliases: [certa-sandbox-api]
+
+  docs:
+    <<: *small
+    networks:
+      default: {}
+      edge:
+        aliases: [certa-sandbox-docs]
+
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:?the reverse proxy's Docker network}

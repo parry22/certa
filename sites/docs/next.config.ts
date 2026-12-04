@@ -22,6 +22,11 @@ const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: repoRoot,
   turbopack: { root: repoRoot },
+  // Fewer build workers where memory is capped (the VPS image build sets NEXT_BUILD_CPUS=1):
+  // Next starts one per host CPU, and each holds its own copy of the pages being rendered.
+  ...(process.env.NEXT_BUILD_CPUS
+    ? { experimental: { cpus: Number(process.env.NEXT_BUILD_CPUS) } }
+    : {}),
 };
 
 export default nextConfig;
