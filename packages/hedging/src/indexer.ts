@@ -3,6 +3,10 @@
  * table kept in step (created, cancelled, settled, defaulted). After each batch commits, the
  * pairs it touched are handed to the hedger.
  *
+ * Window locks (2026-12-04) come from WindowLockManager, a second lock stream with its own
+ * cursor into the same mirror: LockWindow sets the window, and each LockDrawdown shrinks the
+ * row to the remainder (as getLock returns it) and adds a `lock_drawdown` row.
+ *
  * The other contracts (Settlement, RiskManager, CertaPool, HedgeVault) are recorded into
  * `chain_event` only, each from its own cursor, so payouts, pauses, pool flows and hedge
  * margin moves have an append-only on-chain trail.
@@ -22,6 +26,8 @@ import {
   POOL_EVENTS,
   RISK_MANAGER_EVENTS,
   SETTLEMENT_EVENTS,
+  WINDOW_LOCK_MANAGER_EVENTS,
+  WINDOW_SETTLEMENT_EVENTS,
   lockKey,
   pairOfId,
   sideOf,
@@ -104,6 +110,8 @@ export interface IndexerDeps {
   onLockEvent: (pair: Pair) => Promise<void>;
   /** Other contracts whose events are recorded into chain_event (no mirror). */
   streams?: readonly EventStream[];
+  /** WindowLockManager, where deployed: window locks into the same mirror, own cursor. */
+  windowLockManager?: Address;
   /**
    * Called inside the batch's transaction after a lock row changes (the public API links its
    * locks and queues webhooks here), so the change and its effects commit together.
@@ -116,7 +124,9 @@ export type MirroredLockChange =
   | { kind: "created"; mirrorId: string; quoteNonce: bigint }
   | { kind: "closed"; mirrorId: string; status: "settled" | "cancelled" | "defaulted" }
   /** The sandbox moved the lock's maturity earlier (MaturityAdvanced). */
-  | { kind: "maturity"; mirrorId: string };
+  | { kind: "maturity"; mirrorId: string }
+  /** Part of a window lock settled early (LockDrawdown); the row holds the remainder. */
+  | { kind: "drawdown"; mirrorId: string; drawdownId: string };
 
 /** A contract whose events are recorded as they are. */
 export interface EventStream {
@@ -127,6 +137,7 @@ export interface EventStream {
 
 export const STREAM_ABIS: Record<string, Abi> = {
   Settlement: SETTLEMENT_EVENTS,
+  WindowSettlement: WINDOW_SETTLEMENT_EVENTS,
   RiskManager: RISK_MANAGER_EVENTS,
   CertaPool: POOL_EVENTS,
   HedgeVault: HEDGE_VAULT_EVENTS,
@@ -154,10 +165,22 @@ function jsonArgs(v: unknown): Prisma.InputJsonValue {
   return v as Prisma.InputJsonValue;
 }
 
+type LockContract = "LockManager" | "WindowLockManager";
+
 export class Indexer {
   readonly cursorId: string;
+  /** WindowLockManager's cursor, where one is configured. */
+  readonly windowCursorId: string | null;
+  /**
+   * A window lock's LockCreated waits here for its LockWindow (the next log of the same
+   * transaction, so the same batch) before the API hears of it, with the window known.
+   */
+  readonly #pendingWindow = new Map<string, { mirrorId: string; quoteNonce: bigint }>();
   constructor(private readonly d: IndexerDeps) {
     this.cursorId = Indexer.cursorOf(d.chainId, "LockManager", d.lockManager);
+    this.windowCursorId = d.windowLockManager
+      ? Indexer.cursorOf(d.chainId, "WindowLockManager", d.windowLockManager)
+      : null;
   }
 
   static cursorOf(chainId: number, contract: string, address: Address) {
@@ -195,8 +218,16 @@ export class Indexer {
     const head = await this.d.source.head();
     const safe = head - this.d.confirmations;
     let applied = await this.#pollStream(safe, this.cursorId, this.d.lockManager, (tx, log) =>
-      this.#apply(tx, log),
+      this.#apply(tx, log, "LockManager"),
     );
+    if (this.d.windowLockManager && this.windowCursorId) {
+      applied += await this.#pollStream(
+        safe,
+        this.windowCursorId,
+        this.d.windowLockManager,
+        (tx, log) => this.#apply(tx, log, "WindowLockManager"),
+      );
+    }
     for (const st of this.d.streams ?? []) {
       const id = Indexer.cursorOf(this.d.chainId, st.contract, st.address);
       applied += await this.#pollStream(safe, id, st.address, (tx, log) =>
@@ -270,10 +301,15 @@ export class Indexer {
   }
 
   /** Apply one log; returns the pair whose exposure it changed, if any. */
-  async #apply(tx: Db, log: RawLog): Promise<Pair | null> {
+  async #apply(tx: Db, log: RawLog, contract: LockContract): Promise<Pair | null> {
     let ev;
     try {
-      ev = decodeEventLog({ abi: LOCK_MANAGER_EVENTS, topics: log.topics, data: log.data });
+      // WindowLockManager's ABI is LockManager's lock events plus the window ones.
+      ev = decodeEventLog({
+        abi: contract === "WindowLockManager" ? WINDOW_LOCK_MANAGER_EVENTS : LOCK_MANAGER_EVENTS,
+        topics: log.topics,
+        data: log.data,
+      });
     } catch {
       return null; // AccessControl role events and the EIP-712 domain event
     }
@@ -284,7 +320,7 @@ export class Indexer {
           blockNumber: log.blockNumber,
           txHash: log.transactionHash,
           logIndex: log.logIndex,
-          contract: "LockManager",
+          contract,
           name: ev.eventName,
           args: jsonArgs(ev.args),
         },
@@ -293,6 +329,30 @@ export class Indexer {
     });
     if (created.count === 0) return null; // seen before: already applied
     // Admin events (KybSet, PairSet, ParamsSet) are recorded only.
+    if (ev.eventName === "LockWindow") {
+      const row = await tx.lock.update({
+        where: {
+          chainId_onchainId: { chainId: this.d.chainId, onchainId: ev.args.lockId.toString() },
+        },
+        data: { windowStart: new Date(Number(ev.args.windowStart) * 1000) },
+      });
+      const pending = this.#pendingWindow.get(row.id);
+      if (pending) {
+        this.#pendingWindow.delete(row.id);
+        await this.d.onLockChange?.(tx, { kind: "created", ...pending });
+      }
+      return null;
+    }
+    if (ev.eventName === "WindowAdvanced") {
+      await tx.lock.update({
+        where: {
+          chainId_onchainId: { chainId: this.d.chainId, onchainId: ev.args.lockId.toString() },
+        },
+        data: { windowStart: new Date(Number(ev.args.toWindowStart) * 1000) },
+      });
+      return null; // MaturityAdvanced, in the same transaction, tells the API
+    }
+    if (ev.eventName === "LockDrawdown") return this.#drawdown(tx, log, ev.args);
     if (ev.eventName === "MaturityAdvanced") {
       const where = {
         chainId_onchainId: { chainId: this.d.chainId, onchainId: ev.args.lockId.toString() },
@@ -340,8 +400,14 @@ export class Indexer {
           openedAt: new Date(Number(l.createdAt) * 1000),
           maturity: new Date(Number(l.maturity) * 1000),
           createTx: log.transactionHash,
+          ...(contract === "WindowLockManager" ? { kind: "window" } : {}),
         },
       });
+      if (contract === "WindowLockManager") {
+        // Reported with its LockWindow, next.
+        this.#pendingWindow.set(row.id, { mirrorId: row.id, quoteNonce: ev.args.quoteNonce });
+        return pair;
+      }
       await this.d.onLockChange?.(tx, {
         kind: "created",
         mirrorId: row.id,
@@ -357,5 +423,60 @@ export class Indexer {
     });
     await this.d.onLockChange?.(tx, { kind: "closed", mirrorId: row.id, status });
     return row.pair as Pair;
+  }
+
+  /**
+   * A window lock drawdown: the mirror row becomes the remainder (what getLock returns), the
+   * reserve is the event's, and the drawdown gets its own row. A full drawdown is followed by
+   * LockClosed(Settled), which closes the row as usual.
+   */
+  async #drawdown(
+    tx: Db,
+    log: RawLog,
+    a: {
+      lockId: bigint;
+      usdcAmount: bigint;
+      deliverAmount: bigint;
+      receiveAmount: bigint;
+      depositReleased: bigint;
+      reserve: bigint;
+    },
+  ): Promise<Pair> {
+    const where = {
+      chainId_onchainId: { chainId: this.d.chainId, onchainId: a.lockId.toString() },
+    };
+    const row = await tx.lock.findUniqueOrThrow({ where });
+    const big = (v: { toFixed(): string }) => BigInt(v.toFixed());
+    const seq = row.drawdowns + 1;
+    await tx.lock.update({
+      where,
+      data: {
+        usdcNotional: (big(row.usdcNotional) - a.usdcAmount).toString(),
+        deliverAmount: (big(row.deliverAmount) - a.deliverAmount).toString(),
+        receiveAmount: (big(row.receiveAmount) - a.receiveAmount).toString(),
+        deposit: (big(row.deposit) - a.depositReleased).toString(),
+        reserve: a.reserve.toString(),
+        drawnUsdc: (big(row.drawnUsdc) + a.usdcAmount).toString(),
+        drawdowns: seq,
+      },
+    });
+    const d = await tx.lockDrawdown.create({
+      data: {
+        chainId: this.d.chainId,
+        lockId: row.id,
+        onchainId: a.lockId.toString(),
+        seq,
+        usdcAmount: a.usdcAmount.toString(),
+        deliverAmount: a.deliverAmount.toString(),
+        receiveAmount: a.receiveAmount.toString(),
+        depositReleased: a.depositReleased.toString(),
+        reserveAfter: a.reserve.toString(),
+        txHash: log.transactionHash,
+        logIndex: log.logIndex,
+        at: log.blockTimestamp,
+      },
+    });
+    await this.d.onLockChange?.(tx, { kind: "drawdown", mirrorId: row.id, drawdownId: d.id });
+    return row.pair as Pair; // exposure shrank: rehedge
   }
 }

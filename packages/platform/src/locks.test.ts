@@ -158,6 +158,80 @@ describe.skipIf(!url)("linking chain locks to /v1 locks", { timeout: 30_000 }, (
     expect(settled.data).toMatchObject({ id, maturity: advanced.toISOString() });
   });
 
+  it("window locks: lock.drawdown carries the drawdown and the remainder", async () => {
+    const n = nonce();
+    const q = await quote(n);
+    const windowStart = new Date(T0.getTime() + 86_400_000);
+    // quote is append-only: the window would be written with the row; here the mirror has it.
+    const m = await db.lock.update({
+      where: { id: (await mirror()).id },
+      data: { kind: "window", windowStart },
+    });
+    const id = await linkLockChange(db, { kind: "created", mirrorId: m.id, quoteNonce: n }, T0);
+    const created = await db.event.findFirstOrThrow({
+      where: { organisationId: orgId, type: "lock.created" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect((created.data as { window: unknown }).window).toEqual({
+      windowStart: windowStart.toISOString(),
+      drawdowns: 0,
+      drawnUsdc: "0",
+      remaining: {
+        usdcNotional: "1000000000",
+        deliverAmount: "1000000000",
+        receiveAmount: "918000000",
+        deposit: "50000000",
+      },
+    });
+
+    // What the indexer does on LockDrawdown: shrink the row, add the drawdown.
+    await db.lock.update({
+      where: { id: m.id },
+      data: {
+        usdcNotional: "600000000",
+        deliverAmount: "600000000",
+        receiveAmount: "550800000",
+        deposit: "30000000",
+        drawnUsdc: "400000000",
+        drawdowns: 1,
+      },
+    });
+    const d = await db.lockDrawdown.create({
+      data: {
+        chainId: 31337,
+        lockId: m.id,
+        onchainId: m.onchainId,
+        seq: 1,
+        usdcAmount: "400000000",
+        deliverAmount: "400000000",
+        receiveAmount: "367200000",
+        depositReleased: "20000000",
+        reserveAfter: "0",
+        txHash: `0x${"ef".repeat(32)}`,
+        logIndex: Math.floor(Math.random() * 1e6),
+        at: T0,
+      },
+    });
+    expect(
+      await linkLockChange(db, { kind: "drawdown", mirrorId: m.id, drawdownId: d.id }, T0),
+    ).toBe(id);
+    const ev = await db.event.findFirstOrThrow({
+      where: { organisationId: orgId, type: "lock.drawdown" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(ev.data).toMatchObject({
+      id,
+      status: "active",
+      usdcNotional: q.usdcNotional.toFixed(),
+      window: {
+        drawdowns: 1,
+        drawnUsdc: "400000000",
+        remaining: { usdcNotional: "600000000", receiveAmount: "550800000", deposit: "30000000" },
+      },
+      drawdown: { seq: 1, usdcAmount: "400000000", receiveAmount: "367200000" },
+    });
+  });
+
   it("leaves pricing-service locks alone", async () => {
     const n = nonce();
     await quote(n, false);

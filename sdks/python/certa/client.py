@@ -36,6 +36,7 @@ from .models import (
     Cancellation,
     Customer,
     CustomerToken,
+    DrawdownResult,
     Event,
     FaucetGrant,
     Kyb,
@@ -181,6 +182,29 @@ class Locks(_Resource):
         return self._c.request(
             "GET", f"/v1/locks/{lock_id}/preview", query={"marketRate": market_rate}
         )
+
+    def drawdown(
+        self,
+        lock_id: str,
+        usdc_amount: str,
+        *,
+        execution: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> DrawdownResult:
+        """Window locks: settle usdc_amount (USDC minor units) of the USDC leg now, at the
+        locked rate, inside the window. Returns the amounts, what will be left, and the
+        transactions to sign (unsigned) or those Certa sent (managed)."""
+        body = _clean({"usdcAmount": usdc_amount, "execution": execution})
+        return self._c.request(
+            "POST",
+            f"/v1/locks/{lock_id}/drawdowns",
+            body=body,
+            idempotency_key=idempotency_key,
+        )
+
+    def drawdowns(self, lock_id: str, **query: Any) -> Page:
+        """A window lock's confirmed drawdowns, newest first (limit, startingAfter)."""
+        return self._c.request("GET", f"/v1/locks/{lock_id}/drawdowns", query=query)
 
     def wait_for(
         self,
@@ -363,7 +387,9 @@ class Sandbox(_Resource):
     def advance(
         self, lock_id: str, to: str = "maturity", *, idempotency_key: str | None = None
     ) -> LockWithTransactions:
-        """Move a lock's maturity to now (to="maturity") or past its grace (to="grace_end")."""
+        """Move a lock's maturity to now (to="maturity") or past its grace (to="grace_end").
+        A window lock moves its window too, and can go to "window_start" (the window opens
+        now) or "mid_window" (now is halfway through it)."""
         return self._c.request(
             "POST",
             f"/v1/sandbox/locks/{lock_id}/advance",

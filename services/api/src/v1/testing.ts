@@ -24,11 +24,12 @@ import {
   MemoryRateLimiter,
   MemoryRiskReader,
   createSigner,
+  createWindowCancelSigner,
   defaultParams,
 } from "@certa/quoting";
 import { buildApi } from "../app.js";
 import type { QuotingDeps } from "./quotes.js";
-import { LOCK_ABI, type LockChain, type TxCall } from "./locks.js";
+import { LOCK_ABI, WINDOW_LOCK_ABI, type LockChain, type TxCall } from "./locks.js";
 import {
   DEFAULT_FAUCET_FLOORS,
   memoryAlertGate,
@@ -46,6 +47,11 @@ export function conforms(opId: string, res: LightMyRequestResponse) {
 }
 
 export const LOCK_MANAGER = "0xC02E072328C2469Dee00E07AF5585E76322bd2b4" as Address;
+/** Window locks (2026-12-04): the harness's WindowLockManager and WindowSettlement. */
+export const WINDOW_LOCK_MANAGER = "0x00000000000000000000000000000000000057a1" as Address;
+export const WINDOW_SETTLEMENT = "0x00000000000000000000000000000000000057a2" as Address;
+/** WindowLockManager's ids start above this (as on-chain). */
+const WINDOW_ID_OFFSET = 1_000_000_000_000n;
 /** The /admin bearer token the harness's API accepts. */
 export const ADMIN_TOKEN = "a".repeat(40);
 /** The Google OAuth client id the harness's API accepts ID tokens for. */
@@ -133,6 +139,8 @@ export function harness(
     chainId: config.chain.id,
     lockManager: LOCK_MANAGER,
     settlement: "0x00000000000000000000000000000000005e771E",
+    windowLockManager: WINDOW_LOCK_MANAGER,
+    windowSettlement: WINDOW_SETTLEMENT,
     usdc: config.tokens.USDC.address as Address,
     eurc: config.tokens.EURC.address as Address,
     failSends: false,
@@ -145,8 +153,12 @@ export function harness(
         throw Object.assign(new Error("x"), { shortMessage: "execution reverted" });
       sends.push({ key, calls });
       for (const call of calls) {
-        const f = decodeFunctionData({ abi: LOCK_ABI, data: call.data });
-        if (f.functionName === "createLock") chain.usedNonces.add(f.args[0].nonce);
+        const abi = call.to === WINDOW_LOCK_MANAGER ? WINDOW_LOCK_ABI : LOCK_ABI;
+        const f = decodeFunctionData({ abi: [...LOCK_ABI, ...WINDOW_LOCK_ABI], data: call.data });
+        if (f.functionName === "createLock") {
+          const g = decodeFunctionData({ abi, data: call.data });
+          if (g.functionName === "createLock") chain.usedNonces.add(g.args[0].nonce);
+        }
       }
       return calls.map(
         (_, i) =>
@@ -205,10 +217,11 @@ export function harness(
         depth: parseMoney("2000000", "USDC"),
       }),
       risk,
-      signer: createSigner(KEY, config.chain.id, LOCK_MANAGER),
+      signer: createSigner(KEY, config.chain.id, LOCK_MANAGER, WINDOW_LOCK_MANAGER),
       limiter: new MemoryRateLimiter(opts.quotesPerMinute ?? 10_000),
       params: new MemoryParamsStore(defaultParams(config)),
     },
+    windowCancelSigner: createWindowCancelSigner(KEY, config.chain.id, WINDOW_LOCK_MANAGER),
     partnerActive: async (id) => partners.has(id),
   };
   const app = buildApi({
@@ -321,11 +334,15 @@ export function harness(
   };
 }
 
-/** What the indexer does when LockCreated arrives: mirror row, link, active. */
+/**
+ * What the indexer does when LockCreated arrives: mirror row, link, active. A window quote's
+ * lock is a WindowLockManager lock (id above its offset, kind window, the window set).
+ */
 export async function activateLock(h: Harness, apiLockId: string) {
   const a = await h.db.apiLock.findUniqueOrThrow({ where: { id: apiLockId } });
   const q = await h.db.quote.findUniqueOrThrow({ where: { id: a.quoteId } });
-  const onchainId = String(Math.floor(Math.random() * 1e12));
+  const n = BigInt(Math.floor(Math.random() * 1e12));
+  const onchainId = String(q.windowStart ? WINDOW_ID_OFFSET + 1n + n : n);
   const m = await h.db.lock.create({
     data: {
       chainId: h.config.chain.id,
@@ -347,6 +364,7 @@ export async function activateLock(h: Harness, apiLockId: string) {
       openedAt: h.clock.now(),
       maturity: q.maturity,
       createTx: `0x${"cd".repeat(32)}`,
+      ...(q.windowStart ? { kind: "window", windowStart: q.windowStart } : {}),
     },
   });
   await h.db.apiLock.update({ where: { id: a.id }, data: { status: "active", lockId: m.id } });

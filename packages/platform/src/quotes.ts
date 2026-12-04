@@ -24,6 +24,8 @@ export type QuoteRow = {
   createdAt?: Date;
   digest: string;
   signature: string;
+  /** Window locks (2026-12-04): when drawdowns may start. */
+  windowStart?: Date | null;
 };
 
 export type QuoteStatus = "open" | "used" | "expired";
@@ -45,6 +47,8 @@ export function quoteData(q: QuoteRow, status: QuoteStatus, signer: string) {
     partnerMarkup: str(q.partnerMarkup),
     deposit: str(q.deposit),
     maturity: q.maturity.toISOString(),
+    /** Window locks: drawdowns allowed from then until maturity; null on a regular quote. */
+    windowStart: q.windowStart?.toISOString() ?? null,
     expiresAt: q.expiry.toISOString(),
     createdAt: (q.createdAt ?? q.expiry).toISOString(),
     status,

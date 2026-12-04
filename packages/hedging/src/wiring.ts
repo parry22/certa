@@ -247,15 +247,20 @@ export function wireEngine(
       utilisationBps: () => Promise.reject(new Error("no pool")),
       totalAssets: () => Promise.reject(new Error("no pool")),
     };
-    /** The LockManager indexer's cursor: the last block the lock mirror is complete up to. */
+    /**
+     * The last block the lock mirror is complete up to: the LockManager indexer's cursor, or,
+     * where window locks are deployed, the lower of it and WindowLockManager's (both streams
+     * write the mirror).
+     */
     const mirrorBlock = async (): Promise<bigint | null> => {
-      const id = Indexer.cursorOf(
-        config.chain.id,
-        "LockManager",
-        chainAddresses(config.contracts).LockManager,
-      );
-      const c = await db.indexerCursor.findUnique({ where: { id } });
-      return c ? c.blockNumber : null;
+      const a = chainAddresses(config.contracts);
+      const ids = [Indexer.cursorOf(config.chain.id, "LockManager", a.LockManager)];
+      if (a.WindowLockManager) {
+        ids.push(Indexer.cursorOf(config.chain.id, "WindowLockManager", a.WindowLockManager));
+      }
+      const rows = await db.indexerCursor.findMany({ where: { id: { in: ids } } });
+      if (rows.length < ids.length) return null;
+      return rows.reduce((m, r) => (r.blockNumber < m ? r.blockNumber : m), rows[0]!.blockNumber);
     };
     const loop = new RiskLoop({
       snapshot: {

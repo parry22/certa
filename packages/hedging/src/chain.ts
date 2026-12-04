@@ -38,6 +38,28 @@ export const LOCK_MANAGER_EVENTS = parseAbi([
   "event ParamsSet(Params params)",
 ]);
 
+/**
+ * WindowLockManager (window locks, 2026-12-04): LockManager's lock events plus the window and
+ * each drawdown. SandboxWindowLockManager also emits MaturityAdvanced and WindowAdvanced.
+ */
+export const WINDOW_LOCK_MANAGER_EVENTS = parseAbi([
+  "struct Lock { address customer; address receiver; bytes32 pairId; uint8 side; uint8 status; uint64 createdAt; uint64 maturity; address deliverToken; address receiveToken; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 usdcNotional; uint256 deposit; uint256 reserve; bytes32 partnerId; }",
+  "event LockCreated(uint256 indexed lockId, address indexed customer, bytes32 indexed pairId, Lock lock, uint256 fee, uint256 partnerMarkup, uint256 quoteNonce)",
+  "event LockWindow(uint256 indexed lockId, uint64 windowStart)",
+  "event LockDrawdown(uint256 indexed lockId, uint256 usdcAmount, uint256 deliverAmount, uint256 receiveAmount, uint256 depositReleased, uint256 reserve)",
+  "event LockCancelled(uint256 indexed lockId, uint256 cost, uint256 refunded)",
+  "event LockClosed(uint256 indexed lockId, uint8 status)",
+  "event MaturityAdvanced(uint256 indexed lockId, uint64 fromMaturity, uint64 toMaturity)",
+  "event WindowAdvanced(uint256 indexed lockId, uint64 fromWindowStart, uint64 toWindowStart)",
+]);
+
+/**
+ * Window lock ids start above this (WindowLockManager.ID_OFFSET), so they never collide with
+ * LockManager's in the shared escrow, pool, fee router or the mirror.
+ */
+export const WINDOW_LOCK_ID_OFFSET = 1_000_000_000_000n;
+export const isWindowLockId = (id: bigint) => id > WINDOW_LOCK_ID_OFFSET;
+
 /** Events the indexer records (chain_event only) from the other contracts. */
 export const SETTLEMENT_EVENTS = parseAbi([
   "event LockSettled(uint256 indexed lockId, address indexed receiver, address receiveToken, uint256 receiveAmount, uint256 delivered)",
@@ -48,6 +70,19 @@ export const SETTLEMENT_EVENTS = parseAbi([
   "event GracePeriodSet(uint64 gracePeriod)",
   "event PaymentDeferred(address indexed token, address indexed to, uint256 amount)",
   "event Claimed(address indexed token, address indexed account, uint256 amount)",
+]);
+
+/** WindowSettlement: Settlement's events plus each drawdown's payment. */
+export const WINDOW_SETTLEMENT_EVENTS = parseAbi([
+  "event LockSettled(uint256 indexed lockId, address indexed receiver, address receiveToken, uint256 receiveAmount, uint256 delivered)",
+  "event LockDefaulted(uint256 indexed lockId, uint256 depositSeized)",
+  "event PayoutOwed(uint256 indexed lockId, address indexed receiver, address token, uint256 amount)",
+  "event FloatFunded(address indexed token, address indexed from, uint256 amount)",
+  "event FloatWithdrawn(address indexed token, address indexed to, uint256 amount)",
+  "event GracePeriodSet(uint64 gracePeriod)",
+  "event PaymentDeferred(address indexed token, address indexed to, uint256 amount)",
+  "event Claimed(address indexed token, address indexed account, uint256 amount)",
+  "event DrawdownSettled(uint256 indexed lockId, address indexed receiver, address receiveToken, uint256 receiveAmount, uint256 delivered)",
 ]);
 
 export const FEE_ROUTER_EVENTS = parseAbi([
@@ -210,6 +245,8 @@ export interface ChainAddresses {
   LockManager: Address;
   RiskManager: Address;
   CertaPool: Address;
+  /** Window locks (2026-12-04), where deployed. */
+  WindowLockManager?: Address;
 }
 
 export function chainAddresses(contracts: Record<string, string>): ChainAddresses {
@@ -219,6 +256,9 @@ export function chainAddresses(contracts: Record<string, string>): ChainAddresse
     LockManager: contracts.LockManager as Address,
     RiskManager: contracts.RiskManager as Address,
     CertaPool: contracts.CertaPool as Address,
+    ...(contracts.WindowLockManager
+      ? { WindowLockManager: contracts.WindowLockManager as Address }
+      : {}),
   };
 }
 
@@ -240,9 +280,17 @@ export class OnchainState implements ChainState, PoolReader {
     private readonly batch = 25,
   ) {}
 
+  /** The manager that holds `id`: WindowLockManager above its id offset. */
+  #managerOf(id: bigint): Address {
+    if (!isWindowLockId(id)) return this.a.LockManager;
+    if (!this.a.WindowLockManager)
+      throw new Error(`Lock ${id} is a window lock: no WindowLockManager`);
+    return this.a.WindowLockManager;
+  }
+
   async getLock(id: bigint, at?: bigint): Promise<OnchainLock> {
     return (await this.client.readContract({
-      address: this.a.LockManager,
+      address: this.#managerOf(id),
       abi: LOCK_MANAGER_ABI,
       functionName: "getLock",
       args: [id],
@@ -250,15 +298,24 @@ export class OnchainState implements ChainState, PoolReader {
     })) as OnchainLock;
   }
 
+  /** Every lock of LockManager and, where deployed, WindowLockManager (the remainders). */
   async locks(at?: bigint): Promise<ChainLock[]> {
+    const out = await this.#locksOf(this.a.LockManager, 1n, at);
+    if (this.a.WindowLockManager) {
+      out.push(...(await this.#locksOf(this.a.WindowLockManager, WINDOW_LOCK_ID_OFFSET + 1n, at)));
+    }
+    return out;
+  }
+
+  async #locksOf(manager: Address, first: bigint, at?: bigint): Promise<ChainLock[]> {
     const next = await this.client.readContract({
-      address: this.a.LockManager,
+      address: manager,
       abi: LOCK_MANAGER_ABI,
       functionName: "nextLockId",
       ...atBlock(at),
     });
     const out: ChainLock[] = [];
-    for (let start = 1n; start < next; start += BigInt(this.batch)) {
+    for (let start = first; start < next; start += BigInt(this.batch)) {
       const ids: bigint[] = [];
       for (let id = start; id < next && id < start + BigInt(this.batch); id++) ids.push(id);
       const locks = await Promise.all(ids.map((id) => this.getLock(id, at)));

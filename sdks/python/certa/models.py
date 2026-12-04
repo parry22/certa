@@ -58,6 +58,7 @@ class QuoteRequest(TypedDict):
     usdcNotional: "Amount"
     tenorSeconds: NotRequired[int]
     maturity: NotRequired["Timestamp"]
+    windowStart: NotRequired["Timestamp"]
     customerId: "Uuid"
     wallet: NotRequired["Address"]
     receiver: NotRequired["Address"]
@@ -80,6 +81,7 @@ class Quote(TypedDict):
     partnerMarkup: "Amount"
     deposit: "Amount"
     maturity: "Timestamp"
+    windowStart: NotRequired[Union["Timestamp", None]]
     expiresAt: "Timestamp"
     createdAt: "Timestamp"
     status: Literal["open", "used", "expired"]
@@ -127,6 +129,7 @@ class Lock(TypedDict):
     partnerMarkup: "Amount"
     deposit: "Amount"
     maturity: "Timestamp"
+    window: NotRequired[Union["LockWindow", None]]
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
@@ -152,6 +155,7 @@ class LockFields(TypedDict):
     partnerMarkup: "Amount"
     deposit: "Amount"
     maturity: "Timestamp"
+    window: NotRequired[Union["LockWindow", None]]
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
@@ -177,12 +181,83 @@ class LockWithTransactions(TypedDict):
     partnerMarkup: "Amount"
     deposit: "Amount"
     maturity: "Timestamp"
+    window: NotRequired[Union["LockWindow", None]]
     createdAt: "Timestamp"
     openedAt: NotRequired[Union["Timestamp", None]]
     closedAt: NotRequired[Union["Timestamp", None]]
     chain: Dict[str, Any]
     transactions: List["Transaction"]
     submitted: List["TxHash"]
+
+
+class LockWindow(TypedDict):
+    windowStart: "Timestamp"
+    drawdowns: int
+    drawnUsdc: "Amount"
+    remaining: "WindowRemainder"
+
+
+class WindowRemainder(TypedDict):
+    usdcNotional: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    deposit: "Amount"
+
+
+class DrawdownRequest(TypedDict):
+    usdcAmount: "Amount"
+    execution: NotRequired["Execution"]
+
+
+class DrawdownResult(TypedDict):
+    lockId: "Uuid"
+    usdcAmount: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    depositReleased: "Amount"
+    remaining: "WindowRemainder"
+    transactions: List["Transaction"]
+    submitted: List["TxHash"]
+
+
+class Drawdown(TypedDict):
+    """One drawdown of a window lock, as the chain confirmed it."""
+
+    id: "Uuid"
+    seq: int
+    usdcAmount: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    depositReleased: "Amount"
+    txHash: "TxHash"
+    at: "Timestamp"
+
+
+class LockWithDrawdown(TypedDict):
+    id: "Uuid"
+    mode: "Mode"
+    status: "LockStatus"
+    quoteId: "Uuid"
+    customerId: "Uuid"
+    reference: Union["LockReference", None]
+    pair: "Pair"
+    side: "Side"
+    wallet: "Address"
+    receiver: "Address"
+    usdcNotional: "Amount"
+    deliverAmount: "Amount"
+    receiveAmount: "Amount"
+    rate: "DecimalString"
+    fee: "Amount"
+    partnerMarkup: "Amount"
+    deposit: "Amount"
+    maturity: "Timestamp"
+    window: NotRequired[Union["LockWindow", None]]
+    createdAt: "Timestamp"
+    openedAt: NotRequired[Union["Timestamp", None]]
+    closedAt: NotRequired[Union["Timestamp", None]]
+    chain: Dict[str, Any]
+    drawdown: "Drawdown"
 
 
 class CancelRequest(TypedDict):
@@ -260,7 +335,7 @@ class Limits(TypedDict):
     remaining: "Amount"
     open: NotRequired["Amount"]
 
-EventType = Literal["quote.expired", "lock.created", "lock.maturing", "lock.settled", "lock.cancelled", "lock.defaulted", "deposit.low", "customer.kyb_updated"]
+EventType = Literal["quote.expired", "lock.created", "lock.maturing", "lock.settled", "lock.cancelled", "lock.defaulted", "lock.drawdown", "deposit.low", "customer.kyb_updated"]
 
 
 class Event(TypedDict):
@@ -289,6 +364,16 @@ class LockEvent(TypedDict):
     mode: "Mode"
     createdAt: "Timestamp"
     data: "Lock"
+
+
+class LockDrawdownEvent(TypedDict):
+    """A window lock's drawdown (`lock.drawdown`)."""
+
+    id: "Uuid"
+    type: "EventType"
+    mode: "Mode"
+    createdAt: "Timestamp"
+    data: "LockWithDrawdown"
 
 
 class CustomerEvent(TypedDict):

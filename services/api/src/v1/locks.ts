@@ -6,6 +6,10 @@
  * Execution: `unsigned` returns the transactions the customer's wallet signs; `managed` signs
  * them with the customer's Certa-held testnet wallet (sandbox only). A second lock from the
  * same quote is impossible: `api_lock.quote_id` is unique and LockManager refuses a used nonce.
+ *
+ * Window locks (2026-12-04): a quote with a `windowStart` is created on WindowLockManager, and
+ * settles, cancels and defaults through WindowSettlement. Those act on what is left after the
+ * drawdowns (drawdowns.ts), so the amounts here are the mirror's remainder, not the quote's.
  */
 import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import { WAD, formatWad, parseWad } from "@certa/pricing-model";
@@ -37,6 +41,24 @@ export const LOCK_ABI = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)",
 ]);
 
+/** WindowLockManager's createLock and WindowSettlement's drawdown (window locks, 2026-12-04). */
+export const WINDOW_LOCK_ABI = parseAbi([
+  "struct WindowQuote { address customer; address receiver; bytes32 pairId; uint8 side; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 fee; uint256 partnerMarkup; uint256 deposit; uint64 windowStart; uint64 maturity; uint64 expiry; uint256 nonce; bytes32 partnerId; }",
+  "function createLock(WindowQuote q, bytes signature) returns (uint256)",
+  "function drawdown(uint256 lockId, uint256 usdcAmount)",
+  "struct Lock { address customer; address receiver; bytes32 pairId; uint8 side; uint8 status; uint64 createdAt; uint64 maturity; address deliverToken; address receiveToken; uint256 deliverAmount; uint256 receiveAmount; uint256 rate; uint256 usdcNotional; uint256 deposit; uint256 reserve; bytes32 partnerId; }",
+  "function getLock(uint256 lockId) view returns (Lock)",
+]);
+
+/** What is still to settle on a window lock, as WindowLockManager.getLock has it now. */
+export interface WindowRemainder {
+  usdcNotional: bigint;
+  deliverAmount: bigint;
+  receiveAmount: bigint;
+  deposit: bigint;
+  rate: bigint;
+}
+
 export interface TxCall {
   to: Address;
   data: Hex;
@@ -52,8 +74,18 @@ export interface LockChain {
   eurc: Address;
   /** Send the calls from the wallet of `privateKey`, in order, each confirmed before the next. */
   send(privateKey: Hex, calls: TxCall[]): Promise<Hex[]>;
-  /** LockManager.quoteNonceUsed: whether a lock was already created from the quote. */
+  /** LockManager.quoteNonceUsed (or WindowLockManager's): whether a lock was already created from the quote. */
   quoteNonceUsed(nonce: bigint): Promise<boolean>;
+  /** Window locks (2026-12-04), where deployed. */
+  windowLockManager?: Address;
+  windowSettlement?: Address;
+  /** The chain's clock (latest block, unix seconds), for the window checks. */
+  time?(): Promise<bigint>;
+  /**
+   * The remainder of a window lock read from the chain: the mirror can trail a drawdown
+   * confirmed moments ago (the indexer has not seen it yet), so drawdowns size from this.
+   */
+  windowRemainder?(onchainId: bigint): Promise<WindowRemainder>;
 }
 
 export interface LockDeps {
@@ -85,7 +117,41 @@ type QuoteRow = {
   nonce: { toFixed(): string };
   partnerId: string;
   signature: string;
+  /** Window locks: when drawdowns may start. Null on a regular quote. */
+  windowStart?: Date | null;
 };
+
+/** What the lock routes read of the mirror row. */
+type MirrorAmounts = {
+  onchainId: { toFixed(): string };
+  kind: string;
+  usdcNotional: { toFixed(): string };
+  deliverAmount: { toFixed(): string };
+  receiveAmount: { toFixed(): string };
+  deposit: { toFixed(): string };
+};
+
+/**
+ * The amounts still to settle: the quote's for a regular lock, the mirror's remainder (what
+ * WindowLockManager.getLock returns after the drawdowns) for a window lock.
+ */
+export function outstanding<Q extends QuoteRow>(q: Q, m: MirrorAmounts | null): Q {
+  if (!m || m.kind !== "window") return q;
+  return {
+    ...q,
+    usdcNotional: m.usdcNotional,
+    deliverAmount: m.deliverAmount,
+    receiveAmount: m.receiveAmount,
+    deposit: m.deposit,
+  };
+}
+
+const windowOff = () =>
+  new ApiError(
+    503,
+    "UNAVAILABLE",
+    "Window locks are not available in this environment yet: no WindowLockManager is configured.",
+  );
 
 const big = (d: { toFixed(): string }) => BigInt(d.toFixed());
 
@@ -116,6 +182,50 @@ const deliverToken = (chain: LockChain, side: string) =>
 
 export function createLockCalls(chain: LockChain, q: QuoteRow): TxCall[] {
   const upfront = big(q.deposit) + big(q.fee) + big(q.partnerMarkup);
+  if (q.windowStart) {
+    const wlm = chain.windowLockManager;
+    if (!wlm) throw windowOff();
+    return [
+      {
+        to: chain.usdc,
+        data: encodeFunctionData({
+          abi: LOCK_ABI,
+          functionName: "approve",
+          args: [wlm, upfront],
+        }),
+        description: `Approve WindowLockManager to take the deposit and fee: ${upfront} USDC minor units.`,
+      },
+      {
+        to: wlm,
+        data: encodeFunctionData({
+          abi: WINDOW_LOCK_ABI,
+          functionName: "createLock",
+          args: [
+            {
+              customer: q.customer as Address,
+              receiver: q.receiver as Address,
+              pairId: pairIdOf(q.pair),
+              side: q.side === "sell_base" ? 0 : 1,
+              deliverAmount: big(q.deliverAmount),
+              receiveAmount: big(q.receiveAmount),
+              rate: big(q.rate),
+              fee: big(q.fee),
+              partnerMarkup: big(q.partnerMarkup),
+              deposit: big(q.deposit),
+              windowStart: BigInt(Math.floor(q.windowStart.getTime() / 1000)),
+              maturity: BigInt(Math.floor(q.maturity.getTime() / 1000)),
+              expiry: BigInt(Math.floor(q.expiry.getTime() / 1000)),
+              nonce: big(q.nonce),
+              partnerId: q.partnerId as Hex,
+            },
+            q.signature as Hex,
+          ],
+        }),
+        description:
+          "Create the window lock with the signed quote (before the quote expires). Draw down from its window start; the rest settles at maturity.",
+      },
+    ];
+  }
   return [
     {
       to: chain.usdc,
@@ -156,20 +266,32 @@ export function createLockCalls(chain: LockChain, q: QuoteRow): TxCall[] {
   ];
 }
 
-export function settleCalls(chain: LockChain, q: QuoteRow, onchainId: bigint): TxCall[] {
+/**
+ * Approve and settle. `q` carries the amounts still to deliver (outstanding()); a window lock
+ * settles its remainder through WindowSettlement.
+ */
+export function settleCalls(
+  chain: LockChain,
+  q: QuoteRow,
+  onchainId: bigint,
+  window = false,
+): TxCall[] {
   const token = deliverToken(chain, q.side);
+  const settlement = window ? chain.windowSettlement : chain.settlement;
+  if (!settlement) throw windowOff();
+  const name = window ? "WindowSettlement" : "Settlement";
   return [
     {
       to: token,
       data: encodeFunctionData({
         abi: LOCK_ABI,
         functionName: "approve",
-        args: [chain.settlement, big(q.deliverAmount)],
+        args: [settlement, big(q.deliverAmount)],
       }),
-      description: `Approve Settlement to take the delivery: ${q.deliverAmount.toFixed()} minor units.`,
+      description: `Approve ${name} to take the delivery: ${q.deliverAmount.toFixed()} minor units.`,
     },
     {
-      to: chain.settlement,
+      to: settlement,
       data: encodeFunctionData({ abi: LOCK_ABI, functionName: "settle", args: [onchainId] }),
       description: "Settle: deliver, receive the locked amount and get the deposit back.",
     },
@@ -444,12 +566,13 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
     "previewSettlement",
     { kind: "principal", scope: "read" },
     async (c) => {
-      const { a, q } = await loadLock(c.db, c.principal, c.params.id);
+      const { a, q, m } = await loadLock(c.db, c.principal, c.params.id);
       const market = parseWad(c.query.marketRate);
       if (market === 0n) {
         throw new ApiError(400, "INVALID_REQUEST", "marketRate must be above zero.", "marketRate");
       }
-      return { status: 200, body: settlementPreview(a.id, q, market) };
+      // A window lock: what is left to settle after its drawdowns.
+      return { status: 200, body: settlementPreview(a.id, outstanding(q, m), market) };
     },
   );
 
@@ -469,7 +592,7 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
         throw wrongState(`This lock matures at ${a.maturity.toISOString()}; settle from then.`);
       }
       const execution = c.body.execution ?? "unsigned";
-      const calls = settleCalls(chain, q, big(m.onchainId));
+      const calls = settleCalls(chain, outstanding(q, m), big(m.onchainId), m.kind === "window");
       let submitted: Hex[] = [];
       if (execution === "managed") {
         const key = await managedKey(c.db, d, p, a.customerId, q.customer);
@@ -511,9 +634,17 @@ export function registerCancel(r: V1Router, d: LockDeps): void {
         ? await rateMoveBps(c.db, p.organisationId, c.now)
         : 0;
       const engine = d.quoting.engine;
+      // A window lock cancels its remainder on WindowLockManager, signed under its domain.
+      const window = m.kind === "window";
+      const manager = window ? chain.windowLockManager : chain.lockManager;
+      const cancelSigner = window ? d.quoting.windowCancelSigner : engine.signer;
+      if (!manager || !cancelSigner) throw windowOff();
+      const left = outstanding(q, m);
       const price = await priceCancel(
         {
           ...engine,
+          // The quote signer stays (unused here); signCancel is the right domain's.
+          signer: { ...engine.signer, signCancel: cancelSigner.signCancel },
           priceFeeds: shiftedFeeds(engine.priceFeeds, moveBps),
           quotes: new MemoryQuoteStore(),
         },
@@ -521,10 +652,10 @@ export function registerCancel(r: V1Router, d: LockDeps): void {
           onchainId: big(m.onchainId),
           pair: q.pair as "USDC/EURC",
           side: q.side as "sell_base" | "buy_base",
-          deliverAmount: big(q.deliverAmount),
-          receiveAmount: big(q.receiveAmount),
-          usdcNotional: big(q.usdcNotional),
-          deposit: big(q.deposit),
+          deliverAmount: big(left.deliverAmount),
+          receiveAmount: big(left.receiveAmount),
+          usdcNotional: big(left.usdcNotional),
+          deposit: big(left.deposit),
           maturity: a.maturity,
           status: a.status,
         },
@@ -556,13 +687,13 @@ export function registerCancel(r: V1Router, d: LockDeps): void {
           data: encodeFunctionData({
             abi: LOCK_ABI,
             functionName: "approve",
-            args: [chain.lockManager, price.fromCustomer],
+            args: [manager, price.fromCustomer],
           }),
-          description: `Approve LockManager to take what the deposit does not cover: ${price.fromCustomer} USDC minor units.`,
+          description: `Approve ${window ? "WindowLockManager" : "LockManager"} to take what the deposit does not cover: ${price.fromCustomer} USDC minor units.`,
         });
       }
       calls.push({
-        to: chain.lockManager,
+        to: manager,
         data: encodeFunctionData({
           abi: LOCK_ABI,
           functionName: "cancelLock",

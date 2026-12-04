@@ -13,7 +13,7 @@ import {
   type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { alerterFromEnv, publicClient, type TxSigner } from "@certa/hedging";
+import { alerterFromEnv, isWindowLockId, publicClient, type TxSigner } from "@certa/hedging";
 import { mockPricesAllowed, type CertaConfig } from "@certa/config";
 import type { Adapters, EmailSender } from "@certa/adapters";
 import type { PrismaClient } from "@certa/db";
@@ -24,11 +24,12 @@ import {
   RedisRateLimiter,
   chainRiskReader,
   createSigner,
+  createWindowCancelSigner,
   defaultParams,
 } from "@certa/quoting";
 import { systemClock } from "@certa/adapters";
 import type { QuotingDeps } from "./quotes.js";
-import type { LockChain } from "./locks.js";
+import { WINDOW_LOCK_ABI, type LockChain } from "./locks.js";
 import {
   faucetAmountsFromEnv,
   faucetFloorsFromEnv,
@@ -69,15 +70,26 @@ export function quotingFromEnv(
     );
   }
   const feeRouter = config.contracts.FeeRouter as Address | undefined;
+  // Window locks (2026-12-04): the same PRICER key signs under WindowLockManager's domain.
+  const windowLockManager = config.contracts.WindowLockManager as Address | undefined;
   const client = createPublicClient({ transport: http(config.chain.rpcUrl) });
   return {
+    ...(windowLockManager
+      ? {
+          windowCancelSigner: createWindowCancelSigner(
+            pricerKey,
+            config.chain.id,
+            windowLockManager,
+          ),
+        }
+      : {}),
     engine: {
       config,
       clock: systemClock,
       priceFeeds: adapters.priceFeeds,
       venue: adapters.fxVenue,
       risk: config.contracts.RiskManager ? chainRiskReader(config) : new MemoryRiskReader(config),
-      signer: createSigner(pricerKey, config.chain.id, lockManager),
+      signer: createSigner(pricerKey, config.chain.id, lockManager, windowLockManager),
       limiter: new RedisRateLimiter(redis, config.pricing.quotesPerMinutePerKey),
       params: new PrismaParamsStore(db, defaultParams(config)),
     },
@@ -101,6 +113,8 @@ export function lockChainFromConfig(config: CertaConfig): LockChain | null {
   const lockManager = c.LockManager as Address | undefined;
   const settlement = c.Settlement as Address | undefined;
   if (!lockManager || !settlement) return null;
+  const windowLockManager = c.WindowLockManager as Address | undefined;
+  const windowSettlement = c.WindowSettlement as Address | undefined;
   const client = publicClient(config.chain.rpcUrl);
   const chain = defineChain({
     id: config.chain.id,
@@ -108,10 +122,13 @@ export function lockChainFromConfig(config: CertaConfig): LockChain | null {
     nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
     rpcUrls: { default: { http: [config.chain.rpcUrl] } },
   });
+  const nonceUsed = (address: Address, nonce: bigint) =>
+    client.readContract({ address, abi: NONCE_ABI, functionName: "quoteNonceUsed", args: [nonce] });
   return {
     chainId: config.chain.id,
     lockManager,
     settlement,
+    ...(windowLockManager && windowSettlement ? { windowLockManager, windowSettlement } : {}),
     usdc: config.tokens.USDC.address as Address,
     eurc: config.tokens.EURC.address as Address,
     async send(privateKey, calls) {
@@ -126,13 +143,32 @@ export function lockChainFromConfig(config: CertaConfig): LockChain | null {
       for (const call of calls) hashes.push(await sendRaw(signer, call.to, call.data));
       return hashes;
     },
-    quoteNonceUsed: (nonce) =>
-      client.readContract({
-        address: lockManager,
-        abi: NONCE_ABI,
-        functionName: "quoteNonceUsed",
-        args: [nonce],
-      }),
+    async time() {
+      return (await client.getBlock({ blockTag: "latest" })).timestamp;
+    },
+    ...(windowLockManager
+      ? {
+          async windowRemainder(onchainId: bigint) {
+            const l = await client.readContract({
+              address: windowLockManager,
+              abi: WINDOW_LOCK_ABI,
+              functionName: "getLock",
+              args: [onchainId],
+            });
+            return {
+              usdcNotional: l.usdcNotional,
+              deliverAmount: l.deliverAmount,
+              receiveAmount: l.receiveAmount,
+              deposit: l.deposit,
+              rate: l.rate,
+            };
+          },
+        }
+      : {}),
+    // Each manager has its own nonces: a quote is used once either has taken it.
+    quoteNonceUsed: async (nonce) =>
+      (await nonceUsed(lockManager, nonce)) ||
+      (windowLockManager ? await nonceUsed(windowLockManager, nonce) : false),
   };
 }
 
@@ -163,6 +199,7 @@ export function sandboxChainFromConfig(
   const c = config.contracts;
   const settlement = c.Settlement as Address | undefined;
   const lockManager = c.LockManager as Address | undefined;
+  const windowLockManager = c.WindowLockManager as Address | undefined;
   const keyOf = (name: string) =>
     (env[name] || (config.env === "local" ? ANVIL_KEY_0 : undefined)) as Hex | undefined;
   const timeKey = keyOf("SANDBOX_TIME_TRAVEL_PRIVATE_KEY");
@@ -211,16 +248,20 @@ export function sandboxChainFromConfig(
     },
     advanceMaturity:
       config.deployment === "sandbox" && timeKey
-        ? (onchainId, maturity) =>
-            sendRaw(
+        ? async (onchainId, maturity) => {
+            // A window lock travels on SandboxWindowLockManager, which moves its window too.
+            const manager = isWindowLockId(onchainId) ? windowLockManager : lockManager;
+            if (!manager) throw new Error("No WindowLockManager is configured for window locks.");
+            return sendRaw(
               signer(timeKey),
-              lockManager,
+              manager,
               encodeFunctionData({
                 abi: SANDBOX_ABI,
                 functionName: "advanceMaturity",
                 args: [onchainId, maturity],
               }),
-            )
+            );
+          }
         : null,
     async faucetBalances() {
       const [usdc, eurc] = await Promise.all([balance("USDC"), balance("EURC")]);

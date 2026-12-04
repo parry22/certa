@@ -79,3 +79,42 @@ export interface CancelQuoteMessage {
   expiry: bigint;
   nonce: bigint;
 }
+
+/**
+ * EIP-712 shape of WindowLockManager's WindowQuote (contracts/src/libraries/WindowTypes.sol,
+ * 2026-12-04): a Quote plus `windowStart`, in the order of WINDOW_QUOTE_TYPEHASH.
+ */
+export const WINDOW_QUOTE_TYPES = {
+  WindowQuote: [
+    { name: "customer", type: "address" },
+    { name: "receiver", type: "address" },
+    { name: "pairId", type: "bytes32" },
+    { name: "side", type: "uint8" },
+    { name: "deliverAmount", type: "uint256" },
+    { name: "receiveAmount", type: "uint256" },
+    { name: "rate", type: "uint256" },
+    { name: "fee", type: "uint256" },
+    { name: "partnerMarkup", type: "uint256" },
+    { name: "deposit", type: "uint256" },
+    { name: "windowStart", type: "uint64" },
+    { name: "maturity", type: "uint64" },
+    { name: "expiry", type: "uint64" },
+    { name: "nonce", type: "uint256" },
+    { name: "partnerId", type: "bytes32" },
+  ],
+} as const;
+
+export interface WindowQuoteMessage extends QuoteMessage {
+  /** Unix seconds: drawdowns are allowed from then until maturity. */
+  windowStart: bigint;
+}
+
+/** WindowLockManager's EIP-712 domain: window quotes and their cancel quotes. */
+export function windowQuoteDomain(chainId: number, windowLockManager: Address) {
+  return {
+    name: "Certa WindowLockManager",
+    version: "1",
+    chainId,
+    verifyingContract: windowLockManager,
+  } as const;
+}

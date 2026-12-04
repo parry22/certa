@@ -34,6 +34,8 @@ export type LockQuoteRow = {
   partnerMarkup: Dec;
   deposit: Dec;
   maturity: Date;
+  /** Window locks (2026-12-04): when drawdowns may start. Null on a regular lock's quote. */
+  windowStart?: Date | null;
 };
 
 export type LockMirrorRow = {
@@ -45,7 +47,62 @@ export type LockMirrorRow = {
   closedAt: Date | null;
   createTx: string;
   closeTx: string | null;
+  /** Window locks: what remains after drawdowns (as getLock returns it) and what was drawn. */
+  kind?: string;
+  windowStart?: Date | null;
+  usdcNotional?: Dec;
+  deliverAmount?: Dec;
+  receiveAmount?: Dec;
+  deposit?: Dec;
+  drawnUsdc?: Dec;
+  drawdowns?: number;
 };
+
+/** One drawdown of a window lock, as the API presents it (GET /v1/locks/{id}/drawdowns). */
+export type LockDrawdownRow = {
+  id: string;
+  seq: number;
+  usdcAmount: Dec;
+  deliverAmount: Dec;
+  receiveAmount: Dec;
+  depositReleased: Dec;
+  txHash: string;
+  at: Date;
+};
+
+export function drawdownData(d: LockDrawdownRow) {
+  return {
+    id: d.id,
+    seq: d.seq,
+    usdcAmount: d.usdcAmount.toFixed(),
+    deliverAmount: d.deliverAmount.toFixed(),
+    receiveAmount: d.receiveAmount.toFixed(),
+    depositReleased: d.depositReleased.toFixed(),
+    txHash: d.txHash,
+    at: d.at.toISOString(),
+  };
+}
+
+/**
+ * A window lock's window and what is left of it: null on a regular lock. Before the chain has
+ * the lock, the remainder is the whole quote.
+ */
+function windowData(q: LockQuoteRow, m: LockMirrorRow | null) {
+  const start = m?.windowStart ?? q.windowStart;
+  if (!start) return null;
+  const mirrored = m?.usdcNotional !== undefined;
+  return {
+    windowStart: start.toISOString(),
+    drawdowns: m?.drawdowns ?? 0,
+    drawnUsdc: m?.drawnUsdc?.toFixed() ?? "0",
+    remaining: {
+      usdcNotional: (mirrored ? m!.usdcNotional! : q.usdcNotional).toFixed(),
+      deliverAmount: (mirrored ? m!.deliverAmount! : q.deliverAmount).toFixed(),
+      receiveAmount: (mirrored ? m!.receiveAmount! : q.receiveAmount).toFixed(),
+      deposit: (mirrored ? m!.deposit! : q.deposit).toFixed(),
+    },
+  };
+}
 
 /** The Lock object of the API: the response body and the data of every lock.* event. */
 export function lockData(a: ApiLockRow, q: LockQuoteRow, m: LockMirrorRow | null, chainId: number) {
@@ -68,6 +125,8 @@ export function lockData(a: ApiLockRow, q: LockQuoteRow, m: LockMirrorRow | null
     partnerMarkup: q.partnerMarkup.toFixed(),
     deposit: q.deposit.toFixed(),
     maturity: (m?.maturity ?? q.maturity).toISOString(),
+    /** Window locks (2026-12-04): the window and the remainder; null on a regular lock. */
+    window: windowData(q, m),
     createdAt: a.createdAt.toISOString(),
     openedAt: m?.openedAt.toISOString() ?? null,
     closedAt: m?.closedAt?.toISOString() ?? null,
@@ -86,7 +145,9 @@ export type LockChange =
   /** LockCancelled or LockClosed. */
   | { kind: "closed"; mirrorId: string; status: "settled" | "cancelled" | "defaulted" }
   /** MaturityAdvanced (sandbox time travel): the mirror row already has the new maturity. */
-  | { kind: "maturity"; mirrorId: string };
+  | { kind: "maturity"; mirrorId: string }
+  /** LockDrawdown (window locks): the mirror row already holds the remainder. */
+  | { kind: "drawdown"; mirrorId: string; drawdownId: string };
 
 const EVENT_OF: Record<"settled" | "cancelled" | "defaulted", EventType> = {
   settled: "lock.settled",
@@ -146,6 +207,22 @@ export async function linkLockChange(
     // No webhook: the keeper's settlement or default that follows sends one.
     if (!existing) return null;
     await tx.apiLock.update({ where: { id: existing.id }, data: { maturity: m.maturity } });
+    return existing.id;
+  }
+  if (change.kind === "drawdown") {
+    if (!existing) return null;
+    const q = await tx.quote.findUniqueOrThrow({ where: { id: existing.quoteId } });
+    const d = await tx.lockDrawdown.findUniqueOrThrow({ where: { id: change.drawdownId } });
+    await emit(
+      tx,
+      {
+        organisationId: existing.organisationId,
+        mode: existing.mode as Mode,
+        type: "lock.drawdown",
+        data: { ...lockData(existing, q, m, m.chainId), drawdown: drawdownData(d) },
+      },
+      now,
+    );
     return existing.id;
   }
   // cancelLock emits both LockClosed and LockCancelled: one status change, one webhook.

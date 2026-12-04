@@ -23,6 +23,8 @@ export interface QuotingDeps {
   engine: Omit<EngineDeps, "quotes" | "signer"> & {
     signer: EngineDeps["signer"] & CancelQuoteSigner;
   };
+  /** Signs cancel quotes under WindowLockManager's domain, where window locks are deployed. */
+  windowCancelSigner?: CancelQuoteSigner;
   /** Whether FeeRouter will pay a markup to this partner id (an active partner). */
   partnerActive(partnerId: string): Promise<boolean>;
 }
@@ -33,6 +35,8 @@ type QuoteBody = {
   usdcNotional: string;
   tenorSeconds?: number;
   maturity?: string;
+  /** Window locks (2026-12-04): drawdowns allowed from then until maturity. */
+  windowStart?: string;
   customerId: string;
   wallet?: string;
   receiver?: string;
@@ -180,6 +184,9 @@ export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
           ...(b.tenorSeconds !== undefined ? { tenorSeconds: b.tenorSeconds } : {}),
           ...(b.maturity !== undefined
             ? { maturity: Math.floor(Date.parse(b.maturity) / 1000) }
+            : {}),
+          ...(b.windowStart !== undefined
+            ? { windowStart: Math.floor(Date.parse(b.windowStart) / 1000) }
             : {}),
           customer: wallet,
           ...(b.receiver ? { receiver: b.receiver } : {}),

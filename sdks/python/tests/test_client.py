@@ -301,3 +301,26 @@ def test_on_behalf_of_header_only_when_given():
     certa.request("GET", "/v1/limits")
     assert calls[0].headers["certa-on-behalf-of"] == "org_123"
     assert "certa-on-behalf-of" not in calls[1].headers
+
+
+def test_window_lock_drawdowns_and_time_travel():
+    calls = []
+    page = {"data": [{"id": "d1", "seq": 1}], "hasMore": False, "nextCursor": None}
+    certa = make(
+        [
+            httpx.Response(200, json={"id": "l1", "window": {"windowStart": "t"}}),
+            httpx.Response(200, json={"lockId": "l1", "usdcAmount": "250000000"}),
+            httpx.Response(200, json=page),
+        ],
+        calls,
+    )
+    certa.sandbox.advance("l1", "window_start")
+    assert json.loads(calls[0].content) == {"to": "window_start"}
+    d = certa.locks.drawdown("l1", "250000000", execution="managed")
+    assert d["usdcAmount"] == "250000000"
+    assert str(calls[1].url) == "http://api.test/v1/locks/l1/drawdowns"
+    assert json.loads(calls[1].content) == {"usdcAmount": "250000000", "execution": "managed"}
+    assert calls[1].headers["idempotency-key"]
+    assert certa.locks.drawdowns("l1", limit=5)["data"][0]["seq"] == 1
+    assert calls[2].method == "GET"
+    assert calls[2].url.params["limit"] == "5"

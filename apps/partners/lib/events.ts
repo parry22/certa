@@ -7,6 +7,7 @@ export const EVENT_TYPES = [
   { type: "lock.settled", label: "A lock settled" },
   { type: "lock.cancelled", label: "A lock was cancelled" },
   { type: "lock.defaulted", label: "A lock defaulted" },
+  { type: "lock.drawdown", label: "Part of a window lock settled early" },
   { type: "deposit.low", label: "A customer's deposit is running low" },
   { type: "customer.kyb_updated", label: "A customer's checks changed status" },
   { type: "quote.expired", label: "A quote expired unused" },

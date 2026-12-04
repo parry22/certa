@@ -30,6 +30,7 @@ export const EVENT_TYPES = [
   "lock.settled",
   "lock.cancelled",
   "lock.defaulted",
+  "lock.drawdown",
   "deposit.low",
   "customer.kyb_updated",
 ] as const;

@@ -35,6 +35,8 @@ export const GUIDE_SAMPLES = [
   "weekend-locks.ts",
   "payment-schedule.ts",
   "exit-early.ts",
+  "window-locks.ts",
+  "window-locks.py",
 ] as const;
 export type GuideSample = (typeof GUIDE_SAMPLES)[number];
 

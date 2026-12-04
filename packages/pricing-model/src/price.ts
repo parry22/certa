@@ -11,6 +11,12 @@ import { BP, SECONDS_PER_YEAR, WAD, div, mul, sqrtWad } from "./fixed.js";
  *          = F × (1 + hedge + buffer)   when the customer buys base (delivers quote)
  *   fee    = notional × feeBps (paid upfront in USDC; markup on top, partner's)
  *
+ * Window locks (2026-12-04): the customer may draw down at any time in [windowStart, maturity],
+ * so the forward is the one worst for the customer across the window (the pool's best case):
+ * F is monotonic in t, so the worst is at one of the two ends, F(windowStart) or F(maturity),
+ * the lower when the customer sells base and the higher when they buy it. Hedge cost, buffer
+ * and fee are as for a regular lock to maturity (the buffer over the whole tenor).
+ *
  * Every quantity is an integer. Every rounding goes against the customer by at most one
  * unit of its last place. The base asset is USDC, so `notional` is the USDC leg.
  */
@@ -62,11 +68,19 @@ export interface LockRequest {
   tenorSeconds: bigint;
   /** Partner markup as a percent of notional, WAD (0.5% → 5e15), 0 to 5%. */
   markupPercent?: bigint;
+  /**
+   * Window locks only: seconds from now until the window opens (0 = open now), below
+   * tenorSeconds. The rate is then the worst forward for the customer across the window.
+   */
+  windowStartSeconds?: bigint;
 }
 
 export interface PriceBreakdown {
   t: bigint;
+  /** The forward the rate is built on: for a window lock, the worse of the two below. */
   forward: bigint;
+  /** Window locks only: the fair forward at the window start and at maturity. */
+  window?: { tStart: bigint; forwardAtStart: bigint; forwardAtMaturity: bigint };
   venueFee: bigint;
   slippage: bigint;
   funding: bigint;
@@ -122,9 +136,33 @@ export function priceLock(req: LockRequest, mkt: MarketInputs, p: PricingParams)
 
   const t = yearsOf(req.tenorSeconds);
   // Fair forward by covered interest parity.
-  const growQuote = WAD + mul(p.rateQuote, t, "halfEven");
-  const growBase = WAD + mul(p.rateBase, t, "halfEven");
-  const forward = div(mkt.spot * growQuote, growBase, "halfEven");
+  const forwardAt = (years: bigint) =>
+    div(
+      mkt.spot * (WAD + mul(p.rateQuote, years, "halfEven")),
+      WAD + mul(p.rateBase, years, "halfEven"),
+      "halfEven",
+    );
+  const atMaturity = forwardAt(t);
+  let forward = atMaturity;
+  let window: PriceBreakdown["window"];
+  if (req.windowStartSeconds !== undefined) {
+    const ws = req.windowStartSeconds;
+    if (ws < 0n || ws >= req.tenorSeconds) {
+      throw new PricingError("INVALID_REQUEST", "the window must open before maturity");
+    }
+    const tStart = yearsOf(ws);
+    const atStart = forwardAt(tStart);
+    // Worst for the customer: fewer quote units when they receive quote, more when they pay it.
+    forward =
+      req.side === "sell_base"
+        ? atStart < atMaturity
+          ? atStart
+          : atMaturity
+        : atStart > atMaturity
+          ? atStart
+          : atMaturity;
+    window = { tStart, forwardAtStart: atStart, forwardAtMaturity: atMaturity };
+  }
 
   // Hedge cost and risk buffer, as fractions of the rate.
   const slippage = div(p.slippageAtDepth * req.notionalMinor, mkt.depthMinor, "ceil");
@@ -165,6 +203,7 @@ export function priceLock(req: LockRequest, mkt: MarketInputs, p: PricingParams)
   return {
     t,
     forward,
+    ...(window ? { window } : {}),
     venueFee: p.venueFee,
     slippage,
     funding,

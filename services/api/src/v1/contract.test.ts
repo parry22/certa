@@ -205,6 +205,40 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       body: { previewOnly: true },
     });
 
+    // Window locks: a quote with a window, its lock, a drawdown and the list.
+    const windowQuote = await call("createQuote", {
+      method: "POST",
+      url: "/v1/quotes",
+      headers: auth,
+      body: {
+        pair: "USDC/EURC",
+        side: "sell_base",
+        usdcNotional: "1000000000",
+        tenorSeconds: 7 * 86_400,
+        windowStart: h.clock.now().toISOString(),
+        customerId,
+      },
+    });
+    const windowLock = await call("createLock", {
+      method: "POST",
+      url: "/v1/locks",
+      headers: auth,
+      body: { quoteId: windowQuote.body.id as string },
+    });
+    const windowLockId = windowLock.body.id as string;
+    await activateLock(h, windowLockId);
+    await call("createDrawdown", {
+      method: "POST",
+      url: `/v1/locks/${windowLockId}/drawdowns`,
+      headers: auth,
+      body: { usdcAmount: "250000000" },
+    });
+    await call("listDrawdowns", {
+      method: "GET",
+      url: `/v1/locks/${windowLockId}/drawdowns`,
+      headers: auth,
+    });
+
     // Customer tokens and the sandbox.
     await call("createCustomerToken", {
       method: "POST",
