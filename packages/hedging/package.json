@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "chain:pause-and-settle": "tsx --env-file-if-exists=../../.env scripts/pause-and-settle.ts"
+    "chain:pause-and-settle": "tsx --env-file-if-exists=../../.env scripts/pause-and-settle.ts",
+    "hedge:scenarios": "tsx scripts/hedge-scenarios.ts"
   },
   "dependencies": {
     "@certa/adapters": "workspace:*",

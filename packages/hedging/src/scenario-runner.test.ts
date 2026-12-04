@@ -8,7 +8,15 @@ import {
   pricedMargin,
   type AttributedLock,
 } from "./attribution.js";
-import { DEMO_SCENARIOS, reportJson, runMemoryScenarios } from "./scenario-runner.js";
+import {
+  DEMO_SCENARIOS,
+  apiEntryLeg,
+  apiLock,
+  apiOutcome,
+  reportJson,
+  runMemoryScenarios,
+  type ApiLockHedge,
+} from "./scenario-runner.js";
 
 const WAD = 10n ** 18n;
 const USDC = 1_000_000n;
@@ -123,5 +131,89 @@ describe("the hedge demo, in memory (owner's metric: the hedge visibly works)", 
     const carryBps = (0.0403 - 0.02445) * (30 / 365) * 10_000;
     expect(flat.deviationBps!).toBeCloseTo(carryBps - 2, 0);
     expect(flat.pass).toBe(false);
+  });
+});
+
+describe("api-mode outcomes", () => {
+  const dec = (x: bigint, dp = 18) => {
+    const s = 10n ** BigInt(dp);
+    const q = x / 10n ** BigInt(18 - dp);
+    return `${q / s}.${(q % s).toString().padStart(dp, "0")}`;
+  };
+
+  it("reads the API's report into the same outcome the memory run makes", async () => {
+    const mem = await runMemoryScenarios({
+      quote: engineQuote,
+      eurUsd: EURUSD,
+      source: "fixed",
+      usdcNotional: 3n * USDC,
+      tenorSeconds: 86_400,
+      scenarios: [DEMO_SCENARIOS[0]!],
+    });
+    const s = mem.scenarios[0]!;
+    const a = s.attribution;
+    // As GET /v1/sandbox/hedge/report shows it.
+    const view: ApiLockHedge = {
+      lockId: "00000000-0000-4000-8000-000000000001",
+      onchainId: "7",
+      reference: "hedge-demo:eur_up_10:t",
+      status: "settled",
+      side: "sell_base",
+      usdcNotional: a.usdcNotional.toString(),
+      eurcAmount: s.lock.eurcAmount.toString(),
+      rate: dec(a.rate),
+      quote: {
+        spot: s.lock.quotedSpot,
+        forward: s.lock.forward,
+        hedgeCostBps: s.lock.hedgeCostBps,
+        bufferBps: s.lock.bufferBps,
+      },
+      openedAt: "2026-12-04T09:00:00.000Z",
+      closedAt: "2026-12-05T09:00:00.000Z",
+      entryRate: dec(a.entryRate!),
+      entryMid: null,
+      exitRate: dec(a.exitRate!),
+      markMid: dec(a.markMid),
+      basis: "settled",
+      fee: a.fee.toString(),
+      lockPnl: a.lockPnl.toString(),
+      hedgePnl: a.hedgePnl.toString(),
+      venueFees: a.venueFees.toString(),
+      funding: a.funding.toString(),
+      net: a.net.toString(),
+      pricedMargin: {
+        fee: a.priced!.fee.toString(),
+        spread: a.priced!.spread.toString(),
+        hedgeCost: a.priced!.hedgeCost.toString(),
+        total: a.priced!.total.toString(),
+      },
+      deviation: a.deviation!.toString(),
+      deviationBps: a.deviationBps,
+      tolerance: a.toleranceMinor.toString(),
+      pass: a.pass,
+    };
+    const out = apiOutcome(DEMO_SCENARIOS[0]!, view, [], 3_600);
+    expect(out.attribution).toEqual({ ...a, lockKey: "7" });
+    expect(out.path).toEqual([
+      {
+        t: 86_400,
+        eurMoveBps: 1_000,
+        mid: a.markMid,
+        lockPnl: a.lockPnl,
+        hedgePnl: a.hedgePnl,
+        net: a.net,
+      },
+    ]);
+    // The lock read back marks the same way along the path.
+    expect(lockPnlAt(apiLock(view), a.markMid)).toBe(a.lockPnl);
+    expect(pricedMargin(apiLock(view))).toEqual(a.priced);
+    expect(apiEntryLeg({ ...view, venueFees: "-600" })).toMatchObject({
+      fee: 600n,
+      filled: 3n * USDC,
+    });
+    // Not settled yet: no verdict.
+    expect(
+      apiOutcome(DEMO_SCENARIOS[0]!, { ...view, basis: "mark" }, [], 3_600).attribution.pass,
+    ).toBe(null);
   });
 });

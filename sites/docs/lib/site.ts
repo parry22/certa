@@ -12,5 +12,6 @@ export const NAV = [
   { href: "/guides", label: "Guides" },
   { href: "/reference", label: "API reference" },
   { href: "/errors", label: "Errors" },
+  { href: "/hedge-demo", label: "Hedge demo" },
   { href: "/changelog", label: "Changelog" },
 ] as const;

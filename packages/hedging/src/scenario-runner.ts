@@ -373,3 +373,145 @@ export function demoReport(
 export function reportJson(r: DemoReport): string {
   return `${JSON.stringify(plain(r), null, 2)}\n`;
 }
+
+/** A lock's hedge report as GET /v1/sandbox/hedge/report shows it (amounts as strings). */
+export interface ApiLockHedge {
+  lockId: string;
+  onchainId: string | null;
+  reference: string | null;
+  status: string;
+  side: LockSide;
+  usdcNotional: string;
+  eurcAmount: string;
+  rate: string;
+  quote: { spot: string; forward: string; hedgeCostBps: string; bufferBps: string } | null;
+  openedAt: string | null;
+  closedAt: string | null;
+  entryRate: string | null;
+  entryMid: string | null;
+  exitRate: string | null;
+  markMid: string;
+  basis: "settled" | "mark" | "pending";
+  fee: string;
+  lockPnl: string;
+  hedgePnl: string;
+  venueFees: string;
+  funding: string;
+  net: string;
+  pricedMargin: { fee: string; spread: string; hedgeCost: string; total: string } | null;
+  deviation: string | null;
+  deviationBps: number | null;
+  tolerance: string;
+  pass: boolean | null;
+}
+
+const wadOrNull = (s: string | null) => (s === null ? null : wadOf(s));
+
+/** The lock as attribution sees it, from its API report. */
+export function apiLock(v: ApiLockHedge): AttributedLock {
+  return {
+    key: v.onchainId ?? v.lockId,
+    side: v.side,
+    usdcNotional: BigInt(v.usdcNotional),
+    eurcAmount: BigInt(v.eurcAmount),
+    rate: wadOf(v.rate),
+    fee: BigInt(v.fee),
+    quote: v.quote
+      ? {
+          spot: wadOf(v.quote.spot),
+          forward: wadOf(v.quote.forward),
+          hedgeCostBps: v.quote.hedgeCostBps,
+          bufferBps: v.quote.bufferBps,
+        }
+      : null,
+  };
+}
+
+/**
+ * The hedge's entry leg for marking a lock along its path (api mode): the report's entry fill,
+ * paying the entry fee the report charged the slice while it was open (`venueFees`, basis mark).
+ */
+export function apiEntryLeg(v: ApiLockHedge): HedgeLeg | null {
+  if (v.entryRate === null) return null;
+  return {
+    rate: wadOf(v.entryRate),
+    mid: wadOrNull(v.entryMid),
+    filled: BigInt(v.usdcNotional),
+    fee: -BigInt(v.venueFees),
+    at: new Date(v.openedAt ?? 0),
+  };
+}
+
+/** A scenario's outcome from a run against a stack: the settled report and the sampled path. */
+export function apiOutcome(
+  s: DemoScenario,
+  v: ApiLockHedge,
+  path: PathPoint[],
+  tenorSeconds: number,
+): ScenarioOutcome {
+  const lock = apiLock(v);
+  const p = v.pricedMargin;
+  const t =
+    v.openedAt && v.closedAt
+      ? Math.round((Date.parse(v.closedAt) - Date.parse(v.openedAt)) / 1000)
+      : (path.at(-1)?.t ?? 0);
+  const attribution: LockAttribution = {
+    lockKey: lock.key,
+    side: v.side,
+    usdcNotional: lock.usdcNotional,
+    rate: lock.rate,
+    entryRate: wadOrNull(v.entryRate),
+    exitRate: wadOrNull(v.exitRate),
+    markMid: wadOf(v.markMid),
+    fee: lock.fee,
+    lockPnl: BigInt(v.lockPnl),
+    hedgePnl: BigInt(v.hedgePnl),
+    venueFees: BigInt(v.venueFees),
+    funding: BigInt(v.funding),
+    net: BigInt(v.net),
+    priced: p
+      ? {
+          fee: BigInt(p.fee),
+          spread: BigInt(p.spread),
+          hedgeCost: BigInt(p.hedgeCost),
+          total: BigInt(p.total),
+        }
+      : null,
+    deviation: v.deviation === null ? null : BigInt(v.deviation),
+    deviationBps: v.deviationBps,
+    toleranceMinor: BigInt(v.tolerance),
+    // Only a settled slice counts: one still marked at the market has not been closed.
+    pass: v.basis === "settled" ? v.pass : null,
+  };
+  return {
+    name: s.name,
+    label: s.label,
+    kind: s.kind,
+    eurMoveBps: s.eurMoveBps,
+    lock: {
+      id: v.lockId,
+      side: v.side,
+      usdcNotional: lock.usdcNotional,
+      rate: lock.rate,
+      eurcAmount: lock.eurcAmount,
+      fee: lock.fee,
+      tenorSeconds,
+      quotedSpot: v.quote?.spot ?? "",
+      forward: v.quote?.forward ?? "",
+      bufferBps: v.quote?.bufferBps ?? "",
+      hedgeCostBps: v.quote?.hedgeCostBps ?? "",
+    },
+    attribution,
+    path: [
+      ...path,
+      {
+        t,
+        eurMoveBps: s.eurMoveBps,
+        mid: attribution.markMid,
+        lockPnl: attribution.lockPnl,
+        hedgePnl: attribution.hedgePnl,
+        net: attribution.net,
+      },
+    ],
+  };
+}

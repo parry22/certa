@@ -64,6 +64,21 @@ describe("pushFeeds", () => {
     expect(pushes.map(([, a]) => a)).toEqual([91_800_000n, 91_800_000n]);
   });
 
+  it("pushes a 20% EUR shock from the simulated market in one pass, both feeds alike", async () => {
+    // Decision 2026-12-04 (hedge demo): neither the keeper nor PushedPriceFeed limits a jump, so
+    // a shock reaches the chain at the next pass. EUR 20% dearer: 0.918 / 1.2 = 0.765 EURC.
+    const shocked = async () => (918n * WAD) / 1200n;
+    const { chain, pushes } = fakeChain({
+      primary: { answer: 91_800_000n, updatedAt: NOW - 60 },
+      secondary: { answer: 91_800_000n, updatedAt: NOW - 60 },
+    });
+    expect(await pushFeeds(shocked, chain, silent)).toEqual({ pushed: 2 });
+    expect(pushes).toEqual([
+      ["primary", 76_500_000n],
+      ["secondary", 76_500_000n],
+    ]);
+  });
+
   it("ignores a move under 5 bps", async () => {
     const { chain } = fakeChain({
       primary: { answer: 91_760_000n, updatedAt: NOW - 60 },

@@ -1203,3 +1203,141 @@ Four rows of the review's "Still open" table. No contract, fee, buffer, limit or
 
 The Quickstart samples (and the docs page around them) now lock 3 USDC, and say the faucet's grant
 depends on the deployment (5 USDC in the hosted sandbox, at most 50 a day: owner decision).
+
+## Hedge demo: simulated market (2026-12-04)
+
+Owner's metric "The hedge visibly works": time travel each lock to settlement under four EUR
+scenarios (+10%, −10%, flat, a 20% shock); in each, Certa's net result lands within ±0.05% of
+the notional of the margin the quote priced in, shown on a chart where the lock's P&L and the
+hedge's mirror each other and the net stays flat. edgeX and Hibachi are not on Arc testnet, so
+the sandbox hedges at a simulated venue. Every place the results appear carries the label
+"Simulated hedging market following the live EUR/USD price; edgeX/Hibachi are not on Arc
+testnet yet".
+
+### Design
+
+- **Adapters `sim`** (`CERTA_ADAPTER_PRICE_FEED=sim` and `CERTA_ADAPTER_FX_VENUE=sim`, both or
+  neither; refused wherever mock prices are refused, so local and the sandbox deployment only).
+  Two price feeds and a venue (`SimVenue`, a `MockVenue` with a fee per fill and funding,
+  defaults 2 bps and 0) read one `SimMarket`: the live EUR/USD price (Coinbase's spot, the ECB
+  rate through Frankfurter when Coinbase fails; sane band 0.5–2), polled at most once per
+  `CERTA_SIM_POLL_SECONDS` (30–3600, default 60) across every process (a Redis `SET NX PX`
+  claim), with an operator overlay on top. When the source is down the last price is kept and
+  the API's `/health` reports `market.status: degraded`; health never fails on it.
+  `CERTA_SIM_FIXED_EURUSD` fixes the price instead (offline runs, tests).
+- **Overlay**, shared in Redis (`certa:sandbox:market:*`) by the API, keeper and hedger:
+  `move` (to `eurMoveBps` from the live price, linear over `rampSeconds`, at most 600), `shock`
+  (at once), `stale` (the price freezes, dated two minutes back, so quotes refuse
+  `503 STALE_PRICE` at once and the keeper stops pushing), `clear`. Moves are capped at ±30%.
+  Every overlay expires: `ttlSeconds` default 900, at most 3600 (a Redis TTL, so it ends even if
+  no process runs). Each change is recorded with who made it (the last 50; the API shows 10).
+- **Routes** (`services/api/src/v1/sandbox-market.ts`, one registration line in `v1/index.ts`):
+  `GET /v1/sandbox/market` (public), `POST /v1/sandbox/market` (operators),
+  `GET /v1/sandbox/hedge` (the hedger's positions and newest orders) and
+  `GET /v1/sandbox/hedge/report` (per lock, read-only). All answer `422 NOT_AVAILABLE_IN_MODE`
+  outside local and the sandbox, or when the stack runs on the scripted mock prices.
+- **Who may move it**: `Authorization: Bearer` with `ADMIN_API_TOKEN` or the new
+  `SANDBOX_OPS_TOKEN` (constant-time compare), never an API key: the market is shared by every
+  sandbox user, like the on-chain stand-in feeds. Neither set: `503`. The body's `actor`
+  (letters, digits, spaces, `._-`; no emails) is recorded as `"<actor> (sandbox-ops token)"`
+  and logged.
+- **`HEDGE_MIN_NOTIONAL_MINOR`** overrides `hedging.rebalanceThresholdUsdcMinor` (whole USDC
+  minor units). Refused in production, where the approved $5K threshold stays. Unset anywhere:
+  unchanged.
+- **Per-lock attribution** (`packages/hedging/src/attribution.ts`, `attribution-db.ts`). The
+  hedger trades the pool's net book, so a lock's slice is found by time: its entry is the first
+  filled order in the hedge's direction after the lock opened, its exit the first the other way
+  after it closed (each within ten minutes). Lock P&L is the pool's side marked at the exit
+  order's mid (`N − EURC/mid` for sell_base); hedge P&L is the slice of N opened and closed at
+  the fills; venue fees are each order's fee pro rata; funding accrues at the configured rate
+  while the slice is open. Priced margin = fee + N·(forward − rate)/forward − N·hedge cost bps,
+  all from the quote's stored components. `pass` means |net − priced| ≤ 5 bps of N, given only
+  once the slice has closed (basis `settled`). The hedger now records the mid with each order
+  (`reason.mid`). The public list shows only locks whose `reference` starts `hedge-demo:`; any
+  lock can be read by its id (not guessable). Other users' locks share the hedge, so a demo
+  lock's slice is clean only while the runner's locks are the only flow in their window; the
+  report says `mark` when no exit order follows.
+
+### Guards against a 20% jump (checked)
+
+- **Oracle**: `OracleAdapter` checks staleness (3600 s) and that the two feeds agree within
+  15 bps; it has no jump limit, and `PushedPriceFeed` has no heartbeat or jump limit either. The
+  keeper pushes both feeds in one pass whenever either is 20 minutes old or 5 bps off, so a
+  shock reaches the chain within `KEEPER_FEED_INTERVAL_S` (60 s); in the seconds between the two
+  pushes OracleAdapter refuses with `PricesDisagree`. Test: keeper `feeds.test.ts`.
+- **LockManager** checks a quote against the oracle (300 bps) at lock creation only. Settlement
+  is physical and reads no price, so a shock never blocks settlement. Right after an overlay is
+  cleared the chain lags the market by up to a minute and new locks revert; the scenario runner
+  quotes again until one goes through.
+- **Risk monitor**: a market move over 200 bps in 5 minutes is a soft breach (alert, buffers
+  ×2), as intended. All feeds stale would be a hard breach and pause new locks on-chain, which
+  only the owner's ADMIN key can undo in the hosted sandbox, so in sim mode the risk loop reads
+  the market ignoring the `stale` drill (it still watches the live price). The drill pauses
+  quotes (STALE_PRICE), never the chain.
+
+### Results
+
+`pnpm --filter @certa/hedging hedge:scenarios --live`, in memory: the real quote engine and
+hedger on the simulated market and venue; 3 USDC sell_base locks of one day; EUR/USD 1.08104
+from Coinbase; venue fee 2 bps a fill, funding 0. The committed run is
+`sites/docs/lib/hedge-demo.json`, charted at `/hedge-demo` in the docs.
+
+| Scenario       | Lock P&L | Hedge P&L | Venue fees | Net     | Priced margin | Net − priced | Result |
+| -------------- | -------- | --------- | ---------- | ------- | ------------- | ------------ | ------ |
+| EUR +10%       | −0.2982  | +0.3000   | −0.0012    | +0.0096 | 0.0099        | −1.04 bps    | Pass   |
+| EUR −10%       | +0.3014  | −0.3000   | −0.0012    | +0.0092 | 0.0099        | −2.11 bps    | Pass   |
+| EUR flat       | +0.0016  | 0.0000    | −0.0012    | +0.0094 | 0.0099        | −1.57 bps    | Pass   |
+| EUR +20% shock | −0.5981  | +0.6000   | −0.0012    | +0.0097 | 0.0099        | −0.51 bps    | Pass   |
+
+Amounts in USDC. Priced margin = fee 0.0090 + spread to the forward 0.0015 − priced hedge cost
+0.0006. What is left over, in bps of the notional:
+
+- **Second venue fee, −2 bps.** The quote prices one venue fill (`hedgeCostBps` covers the
+  entry); the hedge pays a second on close.
+- **Carry, +0.43 bps a day.** The lock is priced at the forward
+  (`F = S(1 + r_USD·t)/(1 + r_EUR·t)`), the perp hedge is struck at spot, and with no funding at
+  the venue Certa keeps the forward points, (4.03% − 2.445%) × t.
+- **Sizing, ±(spread × move).** The hedge is sized on the lock's USDC; the lock pays a fixed
+  EURC amount, so the two differ by the rate's spread to the mid (about 5 bps) times the move:
+  ±0.5 bps at 10%, 1 bps at 20%.
+
+### Long tenors: not within ±0.05%, and why
+
+A 30-day 50,000 USDC lock deviates by +10.96 bps flat (+14 at EUR +10%, +7.9 at −10%, +17 at the
+shock): the carry, 1.585% × 30/365 = 13.0 bps, less the 2 bps second fee, ± the sizing term.
+Setting the sim venue's funding to the carry (−158 bps a year, shorts paying longs) does not
+close it, because the quote engine adds the venue's funding cost on top of the forward points,
+so the carry is charged twice. Three changes would close it; each changes production pricing or
+the hedger, so none is made here (owner decision):
+
+1. Price venue funding net of the forward points (or set the forward points from the venue's
+   funding), not both.
+2. Price the venue fee as a round trip (two fills), not one.
+3. Size each hedge on the lock's EURC leg rather than its USDC notional.
+
+The demo therefore uses short tenors: one day in memory, one hour against a stack. A test
+(`scenario-runner.test.ts`) pins the 30-day number to the carry so it cannot drift unnoticed.
+
+### Running it
+
+- In memory (CI; no chain, database or network unless `--live`):
+  `pnpm --filter @certa/hedging hedge:scenarios [--live | --eurusd 1.08] [--notional 3] [--tenor 86400] [--out FILE]`.
+  Writes the JSON report and exits 1 unless every scenario passes.
+- Against a stack running `sim` with `HEDGE_MIN_NOTIONAL_MINOR` at most the notional (local, or
+  the hosted sandbox):
+  `CERTA_SANDBOX_KEY=sk_test_… SANDBOX_OPS_TOKEN=… pnpm --filter @certa/hedging hedge:scenarios --api <url>`.
+  One customer with a Certa-held wallet, one faucet grant, four 1 USDC one-hour locks
+  (`reference: hedge-demo:<scenario>:<run>`), each hedged, moved (a 45 s ramp, or a shock),
+  advanced to maturity, settled (managed), and read back from the report once the hedge has
+  closed. The key and token come from the environment only, never flags, and are never printed.
+- The docs page reads `GET /v1/sandbox/hedge/report` and shows the sandbox's newest fully
+  settled demo run, or the committed run when there is none.
+
+### Still open
+
+| Item                           | Note                                                                                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hosted run                     | Set `CERTA_ADAPTER_PRICE_FEED=sim`, `CERTA_ADAPTER_FX_VENUE=sim`, `HEDGE_MIN_NOTIONAL_MINOR=100000` and `SANDBOX_OPS_TOKEN` on the sandbox, then run api mode |
+| Pricing gap on long tenors     | The three changes above (owner decision)                                                                                                                      |
+| Hedger restart                 | The simulated venue's book lives in the hedger process; a restart starts it flat, and the next sweep re-hedges the open book at the market then               |
+| Shared hedge in a busy sandbox | Attribution by time is exact only while the demo's locks are the only flow in their window                                                                    |
