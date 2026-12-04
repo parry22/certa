@@ -657,3 +657,91 @@ model PnlDay {
   @@unique([chainId, day])
   @@map("pnl_day")
 }
+
+// ---------------------------------------------------------------- Hedge rules (2026-12-04)
+
+/// A standing instruction to hedge part of a recurring payment ("hedge 70% of the monthly euro
+/// payroll, paid on the 25th"). Each payment date is a slot: the keeper fires the slot
+/// `tenorSeconds` before it, quotes and locks through the same code as POST /v1/quotes and
+/// POST /v1/locks, and the lock matures on the payment date. Never deleted: DELETE archives.
+model HedgeRule {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  mode           String
+  customerId     String   @map("customer_id") @db.Uuid
+  /// The owner's label; each lock's reference is "<name> · <payment date>".
+  name           String
+  pair           String
+  /// sell_base: deliver USDC, receive EURC (a euro payroll paid from dollars). buy_base: reverse.
+  side           String
+  /// The recurring payment, minor units of `amountCurrency` (USDC or EURC).
+  amount         Decimal  @db.Decimal(78, 0)
+  amountCurrency String   @map("amount_currency")
+  /// Share of `amount` to hedge each period, basis points (1–10,000; 7,000 = 70%).
+  hedgeBps       Int      @map("hedge_bps")
+  /// monthly | weekly | minutes (minutes: local and sandbox only, for demos)
+  cadence        String
+  /// monthly: 1–31 (shorter months use their last day).
+  dayOfMonth     Int?     @map("day_of_month")
+  /// weekly: ISO day, 1 = Monday … 7 = Sunday.
+  dayOfWeek      Int?     @map("day_of_week")
+  /// monthly and weekly: the payment's hour, UTC.
+  hourUtc        Int      @default(9) @map("hour_utc")
+  /// minutes: a payment every this many minutes.
+  everyMinutes   Int?     @map("every_minutes")
+  /// How long before each payment the rule fires: the lock's tenor.
+  tenorSeconds   Int      @map("tenor_seconds")
+  /// managed (Certa-held sandbox wallet signs, as managed locks) | notify (hedge_rule.due only)
+  execution      String
+  /// Largest USDC notional one run may lock (minor units); null: no cap of its own.
+  maxPerRunUsdc  Decimal? @map("max_per_run_usdc") @db.Decimal(78, 0)
+  /// active | paused | archived
+  status         String
+  /// The next payment date to hedge, and when its run is due (nextSlotAt − tenorSeconds).
+  nextSlotAt     DateTime @map("next_slot_at") @db.Timestamptz(3)
+  nextFireAt     DateTime @map("next_fire_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, nextFireAt])
+  @@index([organisationId, createdAt])
+  @@map("hedge_rule")
+}
+
+/// One slot of a hedge rule, claimed once: (rule, slot) is unique, so retries and a second
+/// keeper can never book the same payment twice.
+model HedgeRuleRun {
+  id             String    @id @default(uuid()) @db.Uuid
+  ruleId         String    @map("rule_id") @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  mode           String
+  /// The payment date this run hedges; the lock matures then.
+  slotAt         DateTime  @map("slot_at") @db.Timestamptz(3)
+  /// When the run was due (slotAt − the rule's tenor).
+  scheduledAt    DateTime  @map("scheduled_at") @db.Timestamptz(3)
+  /// When a keeper (or the sandbox's run-next) picked it up.
+  firedAt        DateTime  @map("fired_at") @db.Timestamptz(3)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(3)
+  /// schedule | sandbox
+  trigger        String
+  /// running | ok | refused | failed
+  outcome        String
+  attempts       Int       @default(0)
+  /// amount × hedgeBps, minor units of the rule's amountCurrency.
+  targetAmount   Decimal   @map("target_amount") @db.Decimal(78, 0)
+  /// The USDC notional quoted (after any max-per-run cap).
+  usdcNotional   Decimal?  @map("usdc_notional") @db.Decimal(78, 0)
+  capped         Boolean   @default(false)
+  quoteId        String?   @map("quote_id") @db.Uuid
+  /// The /v1 lock (api_lock.id).
+  lockId         String?   @map("lock_id") @db.Uuid
+  errorCode      String?   @map("error_code")
+  reason         String?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([ruleId, slotAt])
+  @@index([ruleId, createdAt])
+  @@index([outcome, firedAt])
+  @@map("hedge_rule_run")
+}

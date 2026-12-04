@@ -15,6 +15,9 @@ export const EVENT_TYPES = [
   "lock.defaulted",
   "deposit.low",
   "customer.kyb_updated",
+  "hedge_rule.fired",
+  "hedge_rule.failed",
+  "hedge_rule.due",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

@@ -98,6 +98,44 @@ describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
     expect(err).toMatchObject({ status: 404, code: "NOT_FOUND" });
   });
 
+  it("runs a hedge rule: create, run-next, read the runs, pause and archive", async () => {
+    const fetch = injectFetch(h);
+    const account = await Certa.signup(
+      "http://api.test",
+      { email: "rules@example.com" },
+      { fetch },
+    );
+    const certa = new Certa({ apiKey: account.apiKey.secret!, baseUrl: "http://api.test", fetch });
+    const customer = await certa.customers.create({
+      name: "Acme GmbH",
+      country: "DE",
+      wallets: [],
+      managedWallet: true,
+    });
+    await h.db.customer.update({ where: { id: customer.id }, data: { kybStatus: "approved" } });
+    const rule = await certa.hedgeRules.create({
+      customerId: customer.id,
+      name: "Payroll",
+      pair: "USDC/EURC",
+      side: "sell_base",
+      amount: "10000000",
+      amountCurrency: "USDC",
+      hedgeBps: 7000,
+      cadence: { type: "monthly", dayOfMonth: 25, hourUtc: 9 },
+      tenorSeconds: 30 * 86_400,
+    });
+    expect(rule.status).toBe("active");
+    const run = await certa.sandbox.runHedgeRuleNext(rule.id);
+    expect(run).toMatchObject({ outcome: "ok", usdcNotional: "7000000", ruleId: rule.id });
+    expect((await certa.locks.get(run.lockId!)).maturity).toBe(rule.nextPaymentAt);
+    expect((await certa.hedgeRules.runs(rule.id)).data.map((r) => r.id)).toEqual([run.id]);
+    expect((await certa.hedgeRules.pause(rule.id)).status).toBe("paused");
+    expect((await certa.hedgeRules.list({ status: "paused" })).data.map((r) => r.id)).toEqual([
+      rule.id,
+    ]);
+    expect((await certa.hedgeRules.archive(rule.id)).status).toBe("archived");
+  });
+
   it("signs in with Google, makes an organisation and manages its keys with the session", async () => {
     const fetch = injectFetch(h);
     const idToken = await h.googleIdToken();

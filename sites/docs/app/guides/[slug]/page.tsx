@@ -434,6 +434,114 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       </p>
     </>
   ),
+  "hedge-rules": () => (
+    <>
+      <p>
+        A customer pays the same euro bill every month, such as a payroll. Instead of locking each
+        one by hand, create a hedge rule: &quot;hedge 70% of the monthly euro payroll, locked 30
+        days before payday&quot;. Certa then quotes and locks each payday on schedule, through the
+        same checks as a lock you make yourself, and records every run.
+      </p>
+      <h2>1. Create the rule</h2>
+      <Code>{guideSample("hedge-rules.ts", "create")}</Code>
+      <ul>
+        <li>
+          <code>cadence</code> is when the payments fall, in UTC: <code>monthly</code> on a day
+          (shorter months use their last day) or <code>weekly</code> on a weekday. The sandbox also
+          takes <code>minutes</code>, every N minutes, for demos.
+        </li>
+        <li>
+          <code>tenorSeconds</code> is how long before each payment the rule locks: every lock
+          matures on its payment date. It runs from {F.minTenorHours} hour plus a quote&apos;s{" "}
+          {F.quoteTtlSeconds} seconds and five minutes, up to {F.maxTenorDays} days.
+        </li>
+        <li>
+          With <code>amountCurrency: &quot;EURC&quot;</code>, each lock&apos;s USDC notional is
+          sized at the forward rate a moment before the quote, so the EURC it receives lands within
+          a few basis points of the hedged share. With <code>USDC</code>, the notional is the hedged
+          share. <code>maxPerRunUsdc</code> caps a run; a capped run says so.
+        </li>
+        <li>
+          <code>execution: &quot;managed&quot;</code> locks from the customer&apos;s sandbox wallet,
+          which needs the deposit ({F.deposit}) and fee ({F.fee}) each time. With{" "}
+          <code>notify</code>, Certa sends a <code>hedge_rule.due</code> event at each run instead,
+          and you quote and lock with the customer&apos;s own wallet.
+        </li>
+      </ul>
+      <h2>2. Try it now in the sandbox</h2>
+      <Code>{guideSample("hedge-rules.ts", "run-next")}</Code>
+      <p>
+        The next payday runs at once, as the schedule would run it; the rule then waits for the
+        payday after. Outside the sandbox this is{" "}
+        <Link href="/errors#not_available_in_mode">NOT_AVAILABLE_IN_MODE</Link>.
+      </p>
+      <h2>3. Read what each run did</h2>
+      <Code>{guideSample("hedge-rules.ts", "runs")}</Code>
+      <table>
+        <thead>
+          <tr>
+            <th>Outcome</th>
+            <th>Meaning</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <code>ok</code>
+            </td>
+            <td>Locked (the run has its quote and lock), or for notify rules the event sent</td>
+          </tr>
+          <tr>
+            <td>
+              <code>refused</code>
+            </td>
+            <td>
+              The API refused it, for example{" "}
+              <Link href="/errors#limit_exceeded">LIMIT_EXCEEDED</Link> or{" "}
+              <Link href="/errors#kyb_required">KYB_REQUIRED</Link>. Not tried again:{" "}
+              <code>errorCode</code> and <code>reason</code> say why. <code>MISSED</code> is a
+              payday that passed while the scheduler was down.
+            </td>
+          </tr>
+          <tr>
+            <td>
+              <code>failed</code>
+            </td>
+            <td>The chain refused the lock, or three tries ran out</td>
+          </tr>
+          <tr>
+            <td>
+              <code>running</code>
+            </td>
+            <td>
+              In progress, or waiting to be tried again after a short outage (
+              <Link href="/errors#stale_price">STALE_PRICE</Link>, an expired quote)
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        Each payday is run once, even with several schedulers or a crash halfway: a run that resumes
+        checks whether its quote was already locked before trying again. Every lock&apos;s reference
+        is the rule&apos;s name and the payment date, so it shows in your lock list.
+      </p>
+      <h2>4. Listen for the events</h2>
+      <Code>{guideSample("hedge-rules.ts", "events")}</Code>
+      <p>
+        <code>hedge_rule.fired</code> follows each lock, <code>hedge_rule.failed</code> each run
+        that did not lock, and <code>hedge_rule.due</code> each run of a notify rule. The data is
+        the run. The lock&apos;s own events (<code>lock.created</code>…) follow as usual.
+      </p>
+      <h2>5. Pause, resume or stop</h2>
+      <Code>{guideSample("hedge-rules.ts", "pause")}</Code>
+      <p>
+        A paused rule does nothing; resuming starts from the next payday that is still at least{" "}
+        <code>tenorSeconds</code> away, so it never locks late. You can change the amount, share,
+        name and cap with <code>update</code>; to change the schedule, archive the rule and create a
+        new one.
+      </p>
+    </>
+  ),
 };
 
 export default async function Guide({ params }: { params: Promise<{ slug: string }> }) {

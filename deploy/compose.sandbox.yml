@@ -111,6 +111,10 @@ services:
       COMPLIANCE_PRIVATE_KEY: ${COMPLIANCE_PRIVATE_KEY:?}
       # Pushes the mock price to the on-chain stand-in feeds (FEEDER role).
       FEEDER_PRIVATE_KEY: ${FEEDER_PRIVATE_KEY:?}
+      # Hedge rules (2026-12-04) quote through the API's own engine, so the keeper signs quotes
+      # with the PRICER key too (no gas: the managed wallet sends the lock). Empty interval: 15 s.
+      PRICER_PRIVATE_KEY: ${PRICER_PRIVATE_KEY:?}
+      KEEPER_HEDGE_RULES_INTERVAL_S: ${KEEPER_HEDGE_RULES_INTERVAL_S:-}
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }

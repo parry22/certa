@@ -3,6 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./hedge-rules": {
+      "types": "./dist/hedge-rules/index.d.ts",
+      "default": "./dist/hedge-rules/index.js"
+    }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx watch --clear-screen=false --env-file-if-exists=../../.env src/index.ts",

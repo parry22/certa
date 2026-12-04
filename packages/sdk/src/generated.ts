@@ -658,6 +658,107 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/hedge-rules": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List hedge rules */
+    get: operations["listHedgeRules"];
+    put?: never;
+    /**
+     * Create a hedge rule
+     * @description A standing instruction to hedge part of a recurring payment, for example "hedge 70% of
+     *     the €40,000 monthly payroll paid on the 25th". Each payment date is a run: the rule fires
+     *     `tenorSeconds` before the payment, quotes and locks exactly as `POST /v1/quotes` and
+     *     `POST /v1/locks` would (every limit, the pause, KYB and price check applies), and the
+     *     lock matures on the payment date. A refusal is recorded on the run and sent as
+     *     `hedge_rule.failed`; it is never retried. A payment is never locked twice.
+     *
+     *     `execution: managed` locks from the customer's Certa-held sandbox wallet (sandbox only).
+     *     `execution: notify` makes no quote or lock: each run sends `hedge_rule.due`, and you
+     *     lock as usual. Minute cadences are for sandbox demos. Needs the `lock` scope.
+     */
+    post: operations["createHedgeRule"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/hedge-rules/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A hedge rule */
+    get: operations["getHedgeRule"];
+    put?: never;
+    /**
+     * Pause, resume or change a hedge rule
+     * @description Changes apply from the next run. `status: paused` stops the runs; `status: active`
+     *     resumes from the first payment whose run is not already due (payments that passed while
+     *     paused are not caught up). The cadence and tenor cannot change: create a new rule.
+     *     Needs the `lock` scope.
+     */
+    post: operations["updateHedgeRule"];
+    /**
+     * Archive a hedge rule
+     * @description Stops the rule for good. Its runs and their locks stay readable; locks already made are
+     *     not touched (cancel one with `POST /v1/locks/{id}/cancel`). Needs the `lock` scope.
+     */
+    delete: operations["archiveHedgeRule"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/hedge-rules/{id}/runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A hedge rule's run history
+     * @description One run per payment date the rule reached, newest first, with its outcome.
+     */
+    get: operations["listHedgeRuleRuns"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v1/sandbox/hedge-rules/{id}/run-next": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Run a hedge rule's next payment now
+     * @description Sandbox only. Runs the rule's next payment at once instead of waiting for its schedule:
+     *     the same quote and lock as a scheduled run, marked `trigger: sandbox`. The rule then
+     *     moves on to the payment after. The lock still matures on the payment date.
+     */
+    post: operations["runHedgeRuleNext"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/site/interest": {
     parameters: {
       query?: never;
@@ -845,6 +946,69 @@ export interface webhooks {
      *     Delivered to each enabled endpoint subscribed to `customer.kyb_updated`, signed with `Certa-Signature`.
      */
     post: operations["customerKybUpdatedWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "hedge_rule.fired": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A hedge rule locked a payment
+     * @description A run of a `managed` rule quoted and locked its payment: `outcome` is `ok` and `lockId` is the lock (then `lock.created` follows once the chain confirms it). `data` is the HedgeRuleRun.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.fired`, signed with `Certa-Signature`.
+     */
+    post: operations["hedgeRuleFiredWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "hedge_rule.failed": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A hedge rule's run did not lock
+     * @description A run ended without a lock: `outcome` is `refused` (a limit, the pause, a stale price, KYB, a payment missed while the scheduler was down…) or `failed` (the chain refused, or tries ran out), with `errorCode` and `reason`. It is not retried; the rule carries on with the next payment. `data` is the HedgeRuleRun.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.failed`, signed with `Certa-Signature`.
+     */
+    post: operations["hedgeRuleFailedWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "hedge_rule.due": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A notify rule's payment is due to be hedged
+     * @description A run of a `notify` rule: nothing was quoted or locked. `targetAmount` (in `amountCurrency`) is the share to hedge and `paymentAt` the date the lock should mature; quote and lock as usual. `data` is the HedgeRuleRun.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.due`, signed with `Certa-Signature`.
+     */
+    post: operations["hedgeRuleDueWebhook"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1124,13 +1288,16 @@ export interface components {
       | "lock.cancelled"
       | "lock.defaulted"
       | "deposit.low"
-      | "customer.kyb_updated";
+      | "customer.kyb_updated"
+      | "hedge_rule.fired"
+      | "hedge_rule.failed"
+      | "hedge_rule.due";
     Event: {
       id: components["schemas"]["Uuid"];
       type: components["schemas"]["EventType"];
       mode: components["schemas"]["Mode"];
       createdAt: components["schemas"]["Timestamp"];
-      /** @description The object the event is about (a Quote, Lock or Customer) as it was then. */
+      /** @description The object the event is about (a Quote, Lock, Customer or HedgeRuleRun) as it was then. */
       data: {
         [key: string]: unknown;
       };
@@ -1263,6 +1430,142 @@ export interface components {
       bps: number;
       expiresAt: components["schemas"]["Timestamp"];
       createdAt: components["schemas"]["Timestamp"];
+    };
+    /** @enum {string} */
+    HedgeRuleStatus: "active" | "paused" | "archived";
+    /**
+     * @description When the payments fall, in UTC. `monthly`: day 1–31 (shorter months use their last
+     *     day). `weekly`: ISO weekday, 1 Monday to 7 Sunday. `minutes`: every N minutes on the
+     *     clock (sandbox demos only).
+     */
+    HedgeCadence:
+      | {
+          /** @constant */
+          type: "monthly";
+          dayOfMonth: number;
+          hourUtc: number;
+        }
+      | {
+          /** @constant */
+          type: "weekly";
+          dayOfWeek: number;
+          hourUtc: number;
+        }
+      | {
+          /** @constant */
+          type: "minutes";
+          everyMinutes: number;
+        };
+    /** @description Your label for the rule. Each lock's reference is this and the payment date. */
+    HedgeRuleName: string;
+    HedgeRuleRequest: {
+      customerId: components["schemas"]["Uuid"];
+      name: components["schemas"]["HedgeRuleName"];
+      pair: components["schemas"]["Pair"];
+      /** @description `sell_base` for a euro payment made from USDC (deliver USDC, receive EURC). */
+      side: components["schemas"]["Side"];
+      /** @description The recurring payment, minor units of `amountCurrency`. */
+      amount: components["schemas"]["Amount"];
+      /**
+       * @description The payment's currency. `USDC`: each lock's notional is the hedged share. `EURC`:
+       *     the notional is sized at the indicative forward a moment before the quote, so the
+       *     EURC leg lands within a few basis points of the hedged share.
+       * @enum {string}
+       */
+      amountCurrency: "USDC" | "EURC";
+      /** @description The share of each payment to hedge, basis points (7000 = 70%). */
+      hedgeBps: number;
+      cadence: components["schemas"]["HedgeCadence"];
+      /**
+       * @description How long before each payment the rule fires, which is each lock's tenor: the lock
+       *     matures on the payment date. From the shortest lock plus a quote's life and five
+       *     minutes (1 hour 5 minutes 30 seconds by default) to the longest lock (365 days).
+       */
+      tenorSeconds: number;
+      /**
+       * @description `managed` (default; sandbox only): Certa locks from the customer's sandbox wallet. `notify`: no lock, a `hedge_rule.due` event per payment.
+       * @enum {string}
+       */
+      execution?: "managed" | "notify";
+      /** @description The largest USDC notional one run may lock; a larger share is capped (the run says `capped`). */
+      maxPerRunUsdc?: components["schemas"]["Amount"];
+    };
+    HedgeRuleUpdate: {
+      /** @enum {string} */
+      status?: "active" | "paused";
+      name?: components["schemas"]["HedgeRuleName"];
+      amount?: components["schemas"]["Amount"];
+      hedgeBps?: number;
+      /** @description null removes the cap. */
+      maxPerRunUsdc?: components["schemas"]["Amount"] | null;
+    };
+    HedgeRule: {
+      id: components["schemas"]["Uuid"];
+      mode: components["schemas"]["Mode"];
+      customerId: components["schemas"]["Uuid"];
+      name: components["schemas"]["HedgeRuleName"];
+      pair: components["schemas"]["Pair"];
+      side: components["schemas"]["Side"];
+      amount: components["schemas"]["Amount"];
+      /** @enum {string} */
+      amountCurrency: "USDC" | "EURC";
+      hedgeBps: number;
+      cadence: components["schemas"]["HedgeCadence"];
+      tenorSeconds: number;
+      /** @enum {string} */
+      execution: "managed" | "notify";
+      maxPerRunUsdc: components["schemas"]["Amount"] | null;
+      status: components["schemas"]["HedgeRuleStatus"];
+      /** @description The next payment the rule will hedge; null unless active. */
+      nextPaymentAt: components["schemas"]["Timestamp"] | null;
+      /** @description When that payment's run is due (nextPaymentAt minus tenorSeconds); null unless active. */
+      nextRunAt: components["schemas"]["Timestamp"] | null;
+      createdAt: components["schemas"]["Timestamp"];
+      updatedAt: components["schemas"]["Timestamp"];
+    };
+    /**
+     * @description One payment a rule reached. `outcome`: `running` (in progress, or waiting to be tried
+     *     again), `ok` (locked, or for `notify` rules the event sent), `refused` (a refusal,
+     *     recorded and not retried: `errorCode` is the API error code, or `MISSED` for a payment
+     *     due while the scheduler was down, or `RULE_PAUSED`) or `failed` (the chain refused, or
+     *     tries ran out).
+     */
+    HedgeRuleRun: {
+      id: components["schemas"]["Uuid"];
+      ruleId: components["schemas"]["Uuid"];
+      mode: components["schemas"]["Mode"];
+      customerId: components["schemas"]["Uuid"];
+      pair: components["schemas"]["Pair"];
+      side: components["schemas"]["Side"];
+      /** @description The payment date this run hedges; the lock matures then. */
+      paymentAt: components["schemas"]["Timestamp"];
+      /** @description When the run was due (paymentAt minus the rule's tenor). */
+      scheduledAt: components["schemas"]["Timestamp"];
+      firedAt: components["schemas"]["Timestamp"];
+      finishedAt: components["schemas"]["Timestamp"] | null;
+      /** @enum {string} */
+      trigger: "schedule" | "sandbox";
+      /** @enum {string} */
+      outcome: "running" | "ok" | "refused" | "failed";
+      attempts: number;
+      /** @description The share to hedge (amount × hedgeBps), minor units of amountCurrency. */
+      targetAmount: components["schemas"]["Amount"];
+      /** @enum {string} */
+      amountCurrency: "USDC" | "EURC";
+      /** @description The USDC notional quoted, once quoted. */
+      usdcNotional: components["schemas"]["Amount"] | null;
+      /** @description The notional was cut to the rule's maxPerRunUsdc. */
+      capped: boolean;
+      quoteId: components["schemas"]["Uuid"] | null;
+      /** @description The lock (GET /v1/locks/{id}), when the run locked. */
+      lockId: components["schemas"]["Uuid"] | null;
+      errorCode: string | null;
+      reason: string | null;
+      createdAt: components["schemas"]["Timestamp"];
+    };
+    /** @description An event about a hedge rule's run (`hedge_rule.*`). */
+    HedgeRuleRunEvent: components["schemas"]["Event"] & {
+      data?: components["schemas"]["HedgeRuleRun"];
     };
   };
   responses: {
@@ -2659,6 +2962,243 @@ export interface operations {
       503: components["responses"]["Unavailable"];
     };
   };
+  listHedgeRules: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+        startingAfter?: components["parameters"]["StartingAfter"];
+        customerId?: components["schemas"]["Uuid"];
+        status?: components["schemas"]["HedgeRuleStatus"];
+      };
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of rules, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page"] & {
+            data: components["schemas"]["HedgeRule"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  createHedgeRule: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleRequest"];
+      };
+    };
+    responses: {
+      /** @description The rule, active, with its first payment and run time. */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRule"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  getHedgeRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rule. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRule"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  updateHedgeRule: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleUpdate"];
+      };
+    };
+    responses: {
+      /** @description The rule as it now is. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRule"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  archiveHedgeRule: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The rule, archived. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRule"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  listHedgeRuleRuns: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+        startingAfter?: components["parameters"]["StartingAfter"];
+      };
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of runs, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page"] & {
+            data: components["schemas"]["HedgeRuleRun"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  runHedgeRuleNext: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The run, with its outcome (`ok`, `refused` or `failed`) and lock. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HedgeRuleRun"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
   createSiteInterest: {
     parameters: {
       query?: never;
@@ -2976,6 +3516,117 @@ export interface operations {
         "application/json": components["schemas"]["CustomerEvent"] & {
           /** @constant */
           type?: "customer.kyb_updated";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  hedgeRuleFiredWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleRunEvent"] & {
+          /** @constant */
+          type?: "hedge_rule.fired";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  hedgeRuleFailedWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleRunEvent"] & {
+          /** @constant */
+          type?: "hedge_rule.failed";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  hedgeRuleDueWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HedgeRuleRunEvent"] & {
+          /** @constant */
+          type?: "hedge_rule.due";
         };
       };
     };

@@ -6,6 +6,7 @@ export const NAV = [
   { href: "/locks", label: "Exposure" },
   { href: "/new", label: "New lock" },
   { href: "/schedule", label: "Schedule" },
+  { href: "/auto-hedge", label: "Auto-hedge" },
   { href: "/account", label: "Account" },
 ];
 

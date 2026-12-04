@@ -32,6 +32,9 @@ export const EVENT_TYPES = [
   "lock.defaulted",
   "deposit.low",
   "customer.kyb_updated",
+  "hedge_rule.fired",
+  "hedge_rule.failed",
+  "hedge_rule.due",
 ] as const;
 
 const CUSTOMER_ID = "3b241101-e2bb-4255-8caf-4136c566a962";

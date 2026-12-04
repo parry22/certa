@@ -28,6 +28,7 @@ import {
 } from "@certa/quoting";
 import { buildApi } from "../app.js";
 import type { QuotingDeps } from "./quotes.js";
+import type { HedgeRunnerDeps } from "../hedge-rules/runner.js";
 import { LOCK_ABI, type LockChain, type TxCall } from "./locks.js";
 import {
   DEFAULT_FAUCET_FLOORS,
@@ -88,12 +89,15 @@ export interface Harness {
   };
   /** The faucet's low-balance alerts (gate on the SimClock), and what they sent. */
   faucetAlerts: FaucetAlerts & { sent: Array<{ subject: string; text: string }> };
+  /** What the keeper's hedge-rule runner gets: the API's own quote engine and lock chain. */
+  hedgeRunner: HedgeRunnerDeps;
   post(
     path: string,
     body: unknown,
     headers?: Record<string, string>,
   ): Promise<LightMyRequestResponse>;
   get(path: string, headers?: Record<string, string>): Promise<LightMyRequestResponse>;
+  del(path: string, headers?: Record<string, string>): Promise<LightMyRequestResponse>;
   signIn(email?: string): Promise<string>;
   /** An ID token as Google would sign it for GOOGLE_CLIENT; `claims` override the defaults. */
   googleIdToken(claims?: Record<string, unknown>): Promise<string>;
@@ -303,6 +307,18 @@ export function harness(
     chain,
     sandbox,
     faucetAlerts,
+    hedgeRunner: {
+      db,
+      quoting,
+      locks: {
+        env: "local",
+        chain,
+        secretBox: new SecretBox(LOCAL_ENCRYPTION_KEY),
+        config,
+        quoting,
+      },
+      now: () => clock.now(),
+    },
     setSignupsLeft: (n: number) => {
       signupsLeft = n;
     },
@@ -311,6 +327,8 @@ export function harness(
     },
     post,
     get,
+    del: (path: string, headers: Record<string, string> = {}) =>
+      app.inject({ method: "DELETE", url: path, headers }),
     signIn,
     googleIdToken,
     partner,

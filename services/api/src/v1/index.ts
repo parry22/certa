@@ -20,6 +20,8 @@ import {
 } from "./sandbox.js";
 import { memoryIpLimiter, registerSite, type IpLimiter } from "./site.js";
 import { registerWebhooks } from "./webhooks.js";
+import { registerHedgeRules } from "./hedge-rules.js";
+import { registerSandboxRules } from "./sandbox-rules.js";
 import { ApiError, errorBody } from "./errors.js";
 import { V1Router } from "./router.js";
 
@@ -154,6 +156,8 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     alerts: d.faucetAlerts ?? null,
   });
   registerSite(router, { interests: d.siteInterests ?? memoryIpLimiter() });
+  registerHedgeRules(router, { env: d.env, config: d.config });
+  registerSandboxRules(router, { env: d.env, quoting: d.quoting, locks: lockDeps });
 
   if (d.requireComplete) {
     const missing = router.missing();

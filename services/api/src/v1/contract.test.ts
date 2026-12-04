@@ -266,6 +266,49 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       body: { to: "maturity" },
     });
 
+    // Hedge rules.
+    const rule = await call("createHedgeRule", {
+      method: "POST",
+      url: "/v1/hedge-rules",
+      headers: auth,
+      body: {
+        customerId,
+        name: "Payroll",
+        pair: "USDC/EURC",
+        side: "sell_base",
+        amount: "10000000",
+        amountCurrency: "EURC",
+        hedgeBps: 7000,
+        cadence: { type: "monthly", dayOfMonth: 25, hourUtc: 9 },
+        tenorSeconds: 30 * 86_400,
+        execution: "notify",
+      },
+    });
+    const ruleId = rule.body.id as string;
+    await call("listHedgeRules", { method: "GET", url: "/v1/hedge-rules?limit=5", headers: auth });
+    await call("getHedgeRule", { method: "GET", url: `/v1/hedge-rules/${ruleId}`, headers: auth });
+    await call("updateHedgeRule", {
+      method: "POST",
+      url: `/v1/hedge-rules/${ruleId}`,
+      headers: auth,
+      body: { hedgeBps: 6000 },
+    });
+    await call("runHedgeRuleNext", {
+      method: "POST",
+      url: `/v1/sandbox/hedge-rules/${ruleId}/run-next`,
+      headers: auth,
+    });
+    await call("listHedgeRuleRuns", {
+      method: "GET",
+      url: `/v1/hedge-rules/${ruleId}/runs`,
+      headers: auth,
+    });
+    await call("archiveHedgeRule", {
+      method: "DELETE",
+      url: `/v1/hedge-rules/${ruleId}`,
+      headers: auth,
+    });
+
     // Webhooks and events.
     const hook = await call("createWebhook", {
       method: "POST",

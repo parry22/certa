@@ -942,6 +942,9 @@ importers:
       '@certa/adapters':
         specifier: workspace:*
         version: link:../../packages/adapters
+      '@certa/api':
+        specifier: workspace:*
+        version: link:../api
       '@certa/config':
         specifier: workspace:*
         version: link:../../packages/config
