@@ -1,16 +1,13 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState, useTransition } from "react";
-import { Button, Input, Money } from "@certa/ui";
+import { Button, Input, Money, Select } from "@certa/ui";
 import { requestFaucet, setUpCompanyAction, type CompanyState } from "../../actions";
 import { ErrorNote } from "../../../components/error-note";
 import { LocalTime } from "../../../components/local-time";
 import { SubmitButton } from "../../../components/submit-button";
 import { eurc, shortHash, usdc } from "../../../lib/format";
 import type { FaucetView, UserError } from "../../../lib/types";
-
-const selectClass =
-  "h-11 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
 
 export function CompanySetup({ countries }: { countries: Array<[string, string]> }) {
   const router = useRouter();
@@ -31,13 +28,12 @@ export function CompanySetup({ countries }: { countries: Array<[string, string]>
         <label htmlFor="company-country" className="eyebrow">
           Country
         </label>
-        <select id="company-country" name="country" defaultValue="DE" className={selectClass}>
-          {countries.map(([code, label]) => (
-            <option key={code} value={code}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <Select
+          id="company-country"
+          name="country"
+          defaultValue="DE"
+          options={countries.map(([value, label]) => ({ value, label }))}
+        />
       </div>
       {state.error ? <ErrorNote error={state.error} /> : null}
       <div>

@@ -19,7 +19,7 @@ export default function Quickstart() {
       </p>
       <h2>1. Get a key</h2>
       <p>
-        <Link href="/signup">Get a sandbox key</Link>, then set two variables:
+        <Link href="/signup">Get an API key</Link>, then set two variables:
       </p>
       <pre className="code">
         <code>{`export WEAVEOS_API_URL=${SANDBOX_API_URL}\nexport WEAVEOS_API_KEY=sk_test_…`}</code>
@@ -54,8 +54,8 @@ export default function Quickstart() {
       </ul>
       <p>
         The faucet funds each organisation once per 24 hours. A second run with the same key stops
-        at the faucet with <code>429 RATE_LIMITED</code>: get a new sandbox key, or change the
-        sample to reuse the customer the first run funded.
+        at the faucet with <code>429 RATE_LIMITED</code>: get a new test key, or change the sample
+        to reuse the customer the first run funded.
       </p>
       <h2>What happened</h2>
       <ol>

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { WeaveOS, WeaveOSError } from "@weaveos/sdk";
-import { apiUrl, appOrigin, cookieOptions } from "../../../../lib/certa";
+import { apiUrl, appOrigin, cookieOptions, sessionClient } from "../../../../lib/certa";
 import { safeNext } from "../../../../lib/format";
 import {
   FLOW_COOKIE,
@@ -59,13 +59,48 @@ export async function GET(request: NextRequest) {
 
   const orgs = signedIn.me.organisations;
   const next = safeNext(flow.next);
-  const res = to(
-    orgs.length === 1 ? next : `/sign-in/organisation?next=${encodeURIComponent(next)}`,
-  );
+  let orgId = orgs.length === 1 ? orgs[0]!.id : null;
+  if (orgs.length === 0) {
+    // First sign-in: name the organisation from the email, so the keys page opens at once.
+    try {
+      const org = await sessionClient(signedIn.sessionToken).account.createOrganisation(
+        { name: organisationNameFromEmail(signedIn.me.email) },
+        { idempotencyKey: `onboard-${signedIn.me.id}` },
+      );
+      orgId = org.id;
+    } catch (e) {
+      console.error("[partners] first sign-in set-up failed:", e);
+    }
+  }
+  const res = to(orgId ? next : `/sign-in/organisation?next=${encodeURIComponent(next)}`);
   res.cookies.set(SESSION_COOKIE, signedIn.sessionToken, cookieOptions());
   // One way in at a time: the key cookie would otherwise outlive this session.
   res.cookies.delete(KEY_COOKIE);
-  if (orgs.length === 1) res.cookies.set(ORG_COOKIE, orgs[0]!.id, cookieOptions());
+  if (orgId) res.cookies.set(ORG_COOKIE, orgId, cookieOptions());
   else res.cookies.delete(ORG_COOKIE);
   return res;
+}
+
+const PERSONAL_DOMAINS = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "yahoo.com",
+  "icloud.com",
+  "me.com",
+  "proton.me",
+  "protonmail.com",
+]);
+
+/** "ana@acme-labs.io" → "Acme Labs"; "ana.lee@gmail.com" → "Ana Lee". Renamable later. */
+function organisationNameFromEmail(email: string): string {
+  const [local = "", domain = ""] = email.toLowerCase().split("@");
+  const label = PERSONAL_DOMAINS.has(domain) ? local.replace(/\+.*$/, "") : domain.split(".")[0];
+  const words = (label ?? "").split(/[\s._-]+/).filter(Boolean);
+  return (words.map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ") || "My organisation").slice(
+    0,
+    120,
+  );
 }

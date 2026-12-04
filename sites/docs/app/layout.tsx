@@ -60,7 +60,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               ))}
             </nav>
             <Link href="/signup" className="fyn-pill-light ml-auto h-9 px-4 text-[13px]">
-              Get a sandbox key
+              Get an API key
             </Link>
           </div>
         </header>

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { Button, Input, Money } from "@certa/ui";
+import { Button, Input, Money, Select } from "@certa/ui";
 import { lockQuote, requestQuote } from "../../actions";
 import { Countdown } from "../../../components/countdown";
 import { ErrorNote } from "../../../components/error-note";
@@ -270,21 +270,15 @@ export function NewLockForm({
                 <label htmlFor="maturity-hour" className="eyebrow">
                   Hour
                 </label>
-                <select
+                <Select
                   id="maturity-hour"
-                  value={hour}
-                  onChange={(e) => {
-                    setHour(Number(e.target.value));
+                  value={String(hour)}
+                  onChange={(v) => {
+                    setHour(Number(v));
                     changed();
                   }}
-                  className={fieldClass}
-                >
-                  {HOURS.map((h) => (
-                    <option key={h} value={h}>
-                      {pad(h)}:00
-                    </option>
-                  ))}
-                </select>
+                  options={HOURS.map((h) => ({ value: String(h), label: `${pad(h)}:00` }))}
+                />
               </div>
               <p className="text-[12px] text-ink-dim sm:col-span-2">
                 In your time zone

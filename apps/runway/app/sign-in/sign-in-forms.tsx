@@ -1,16 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useActionState } from "react";
-import { Input } from "@certa/ui";
+import { Input, Select } from "@certa/ui";
 import { signInWithKey, signUpSandbox, type SignInState, type SignUpState } from "../actions";
 import { CopyButton } from "../../components/copy-button";
 import { ErrorNote } from "../../components/error-note";
 import { SubmitButton } from "../../components/submit-button";
 import { KybBadge } from "../../components/status";
 import { safeNext } from "../../lib/next-path";
-
-const selectClass =
-  "h-11 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
 
 export function SignInForms({
   next,
@@ -112,13 +109,12 @@ export function SignInForms({
           <label htmlFor="signup-country" className="eyebrow">
             Country
           </label>
-          <select id="signup-country" name="country" defaultValue="DE" className={selectClass}>
-            {countries.map(([code, label]) => (
-              <option key={code} value={code}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <Select
+            id="signup-country"
+            name="country"
+            defaultValue="DE"
+            options={countries.map(([value, label]) => ({ value, label }))}
+          />
         </div>
         {signUp.error ? <ErrorNote error={signUp.error} /> : null}
         <div>

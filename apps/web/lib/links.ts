@@ -11,8 +11,8 @@ export const LINKS = {
   booking: process.env.NEXT_PUBLIC_CERTA_BOOKING_URL || undefined,
 } as const;
 
-/** Sandbox sign-up on the developer docs: ends with a test key on screen. */
-export const SIGNUP_URL = `${LINKS.docs.replace(/\/$/, "")}/signup`;
+/** "Get API keys": Google sign-in on the partner dashboard, which opens on its API keys page. */
+export const SIGNUP_URL = `${LINKS.partners.replace(/\/$/, "")}/sign-in?next=%2Fkeys`;
 
 /** A new lock in the Runway Lock app, nothing prefilled (the hero's "Lock a rate"). */
 export const RUNWAY_NEW_LOCK_URL = `${LINKS.runway.replace(/\/$/, "")}/new`;

@@ -174,7 +174,7 @@ export default function Concepts() {
       <h2 id="keys-and-sign-in">Keys and sign-in</h2>
       <p>
         Your servers call the API with an API key: <code>Authorization: Bearer sk_test_…</code>. Get
-        your first one from <Link href="/signup">sandbox sign-up</Link>. A key holds scopes (
+        your first one from <Link href="/signup">sign-up</Link>. A key holds scopes (
         <code>read</code>, <code>quote</code>, <code>lock</code>, <code>admin</code>) and works only
         in its own mode.
       </p>

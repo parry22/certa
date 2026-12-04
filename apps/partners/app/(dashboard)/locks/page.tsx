@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { fromMinorString } from "@certa/money";
 import type { Lock } from "@weaveos/sdk";
-import { Money, Table } from "@certa/ui";
+import { Money, Select, Table } from "@certa/ui";
 import { ErrorNote } from "../../../components/error-note";
 import { PageHead } from "../../../components/page-head";
 import { LockStatusBadge, lockStatusLabel, LOCK_STATUSES } from "../../../components/status";
@@ -13,7 +13,7 @@ import { isUuid, parseReference } from "../../../lib/validate";
 
 export const metadata: Metadata = { title: "Locks" };
 
-const selectCls =
+const inputCls =
   "h-10 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
 
 export default async function Locks({
@@ -80,34 +80,33 @@ export default async function Locks({
           <label htmlFor="f-customer" className="eyebrow">
             Customer
           </label>
-          <select
+          <Select
             id="f-customer"
             name="customer"
             defaultValue={customerId ?? ""}
-            className={selectCls}
-          >
-            <option value="">All customers</option>
-            {customers.ok
-              ? customers.data.items.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))
-              : null}
-          </select>
+            className="h-10"
+            options={[
+              { value: "", label: "All customers" },
+              ...(customers.ok
+                ? customers.data.items.map((c) => ({ value: c.id, label: c.name }))
+                : []),
+            ]}
+          />
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="f-status" className="eyebrow">
             Status
           </label>
-          <select id="f-status" name="status" defaultValue={status ?? ""} className={selectCls}>
-            <option value="">Any status</option>
-            {LOCK_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {lockStatusLabel(s)}
-              </option>
-            ))}
-          </select>
+          <Select
+            id="f-status"
+            name="status"
+            defaultValue={status ?? ""}
+            className="h-10"
+            options={[
+              { value: "", label: "Any status" },
+              ...LOCK_STATUSES.map((s) => ({ value: s, label: lockStatusLabel(s) })),
+            ]}
+          />
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="f-reference" className="eyebrow">
@@ -119,7 +118,7 @@ export default async function Locks({
             defaultValue={refInput.trim()}
             placeholder="Exact match, e.g. Payroll Jan 2027"
             autoComplete="off"
-            className={selectCls}
+            className={inputCls}
           />
         </div>
         <div className="flex gap-3">

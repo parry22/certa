@@ -9,7 +9,7 @@ describe("hero calls to action", () => {
   it("are two paths, each with its own cta value and the configured app URL", async () => {
     vi.stubEnv("NEXT_PUBLIC_CERTA_RUNWAY_URL", "https://runway.example.test/");
     vi.stubEnv("NEXT_PUBLIC_CERTA_DOCS_URL", "https://docs.example.test");
-    vi.stubEnv("NEXT_PUBLIC_CERTA_POOL_URL", "https://pool.example.test");
+    vi.stubEnv("NEXT_PUBLIC_CERTA_PARTNERS_URL", "https://partners.example.test");
     const { heroCtas } = await import("./hero");
     expect(heroCtas()).toEqual([
       {
@@ -19,7 +19,7 @@ describe("hero calls to action", () => {
       },
       {
         cta: "hero_sandbox_key",
-        href: "https://docs.example.test/signup",
+        href: "https://partners.example.test/sign-in?next=%2Fkeys",
         label: "Get API keys",
       },
     ]);

@@ -4,8 +4,8 @@ import { PRODUCT } from "../lib/site";
 const CARDS = [
   {
     href: "/signup",
-    title: "Get a sandbox key",
-    body: "An organisation and an sk_test_ key in one step. No card, no sign-in.",
+    title: "Get an API key",
+    body: "Continue with Google and your organisation and test key are ready. No card.",
   },
   {
     href: "/quickstart",

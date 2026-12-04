@@ -11,6 +11,10 @@ export const SANDBOX_API_URL =
 
 export const PRODUCT = productName();
 
+/** The partner dashboard: Google sign-in there creates the organisation and its API keys. */
+export const PARTNERS_URL =
+  process.env.NEXT_PUBLIC_CERTA_PARTNERS_URL?.replace(/\/+$/, "") || "http://localhost:3003";
+
 export const NAV = [
   { href: "/quickstart", label: "Quickstart" },
   { href: "/concepts", label: "Concepts" },

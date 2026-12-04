@@ -42,6 +42,7 @@ export async function findCompany(
 export async function setUpCompany(
   certa: WeaveOS,
   input: { name: string; country: string },
+  opts: { remember?: boolean } = {},
 ): Promise<Customer> {
   let company = await findCompany(certa);
   if (!company) {
@@ -59,7 +60,8 @@ export async function setUpCompany(
       if (!company) throw e;
     }
   }
-  await rememberCustomerId(company.id);
+  // A route handler sets its cookies on its own response instead.
+  if (opts.remember !== false) await rememberCustomerId(company.id);
   if (company.kybStatus === "not_started") {
     await certa.customers.startKyb(company.id, { company: company.name, country: company.country });
     company = await certa.customers.get(company.id);

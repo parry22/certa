@@ -34,10 +34,7 @@ const WORDS: Record<string, { title: string; hint?: string }> = {
     hint: "Try again in a few seconds.",
   },
   FEEDS_DISAGREE: { title: "Price sources disagree right now", hint: "Try again shortly." },
-  LIMIT_EXCEEDED: {
-    title: "Over a limit",
-    hint: "Lock a smaller amount, or wait for a lock to settle.",
-  },
+  LIMIT_EXCEEDED: { title: "Over a limit" },
   INSUFFICIENT_LIQUIDITY: {
     title: "The pool cannot take this lock right now",
     hint: "Try a smaller amount or a shorter maturity, or retry later.",

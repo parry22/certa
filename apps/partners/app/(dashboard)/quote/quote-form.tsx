@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { applyBps, fromMinorString, money } from "@certa/money";
-import { Badge, Input, LockSummary, Money } from "@certa/ui";
+import { Badge, Input, LockSummary, Money, Select } from "@certa/ui";
 import { ErrorNote } from "../../../components/error-note";
 import { SubmitButton } from "../../../components/submit-button";
 import {
@@ -47,7 +47,7 @@ const NO_QUOTE: QuoteState = {
   lockKey: null,
 };
 
-const selectCls =
+const fieldCls =
   "h-11 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
 
 /** Seconds until `iso`, ticking every second; 0 once past. */
@@ -185,19 +185,16 @@ export function QuoteForm({
           <label htmlFor="customerId" className="eyebrow">
             Customer
           </label>
-          <select
+          <Select
             id="customerId"
             name="customerId"
-            className={selectCls}
             value={customerId}
-            onChange={(e) => setCustomerId(e.target.value)}
-          >
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} · {KYB_LABEL[c.kybStatus]}
-              </option>
-            ))}
-          </select>
+            onChange={setCustomerId}
+            options={customers.map((c) => ({
+              value: c.id,
+              label: `${c.name} · ${KYB_LABEL[c.kybStatus]}`,
+            }))}
+          />
           {selected && selected.kybStatus !== "approved" ? (
             <p className="text-sm text-caution">
               This customer&apos;s checks are not approved yet, so the API will refuse to quote.
@@ -216,10 +213,15 @@ export function QuoteForm({
           <label htmlFor="side" className="eyebrow">
             Direction
           </label>
-          <select id="side" name="side" className={selectCls} defaultValue="sell_base">
-            <option value="sell_base">Customer delivers USDC, receives EURC</option>
-            <option value="buy_base">Customer delivers EURC, receives USDC</option>
-          </select>
+          <Select
+            id="side"
+            name="side"
+            defaultValue="sell_base"
+            options={[
+              { value: "sell_base", label: "Customer delivers USDC, receives EURC" },
+              { value: "buy_base", label: "Customer delivers EURC, receives USDC" },
+            ]}
+          />
         </div>
 
         <Input
@@ -245,17 +247,18 @@ export function QuoteForm({
               defaultValue="30"
               aria-label="Tenor length"
               aria-invalid={err("tenor") ? true : undefined}
-              className={`${selectCls} tabular min-w-0 flex-1`}
+              className={`${fieldCls} tabular min-w-0 flex-1`}
             />
-            <select
+            <Select
               name="tenorUnit"
               defaultValue="days"
               aria-label="Tenor unit"
-              className={`${selectCls} w-32`}
-            >
-              <option value="hours">hours</option>
-              <option value="days">days</option>
-            </select>
+              containerClassName="w-32 shrink-0"
+              options={[
+                { value: "hours", label: "hours" },
+                { value: "days", label: "days" },
+              ]}
+            />
           </div>
           {err("tenor") ? <p className="text-sm text-negative">{err("tenor")}</p> : null}
         </div>
@@ -290,7 +293,7 @@ export function QuoteForm({
                 setMarkup(Math.min(MARKUP_MAX_BPS, v === "" ? 0 : Number(v)));
               }}
               aria-label="Markup in basis points"
-              className={`${selectCls} tabular w-28`}
+              className={`${fieldCls} tabular w-28`}
             />
             <span className="text-[13px] text-ink-muted">
               bps (0–{MARKUP_MAX_BPS})
