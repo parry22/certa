@@ -66,9 +66,12 @@ jobs:
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # npm accepts provenance only from a public repository: this one is private for now
+          # (v0.2.0 was refused with E422), so provenance turns on when it goes public.
+          PROVENANCE: ${{ github.event.repository.private && '' || '--provenance' }}
         run: |
           for t in "$RUNNER_TEMP"/pkgs/*.tgz; do
-            npm publish "$t" --access public --provenance
+            npm publish "$t" --access public $PROVENANCE
           done
 
   # Off until the PyPI trusted publisher exists: set the repository variable PUBLISH_PYPI to
