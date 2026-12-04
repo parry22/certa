@@ -76,7 +76,7 @@ export interface CancelPrice {
  * unit each). Exact bigint maths throughout.
  *
  * Deliberately not included (each would raise the price; adding one is a fee decision):
- * - No Certa fee: the lock's fee was paid up front and is kept (audit assumption 8); P6
+ * - No WeaveOS fee: the lock's fee was paid up front and is kept (audit assumption 8); P6
  *   names only the loss and the unwind's hedge cost.
  * - No risk buffer: the buffer pays for carrying market risk to maturity; cancelling ends
  *   that risk, and the unwind is priced at today's forward.

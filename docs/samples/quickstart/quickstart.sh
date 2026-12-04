@@ -1,9 +1,9 @@
 #!/bin/sh
 # Quickstart: from a sandbox key to a settled lock, with curl and jq.
-# Run: CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… sh quickstart.sh
+# Run: WEAVEOS_API_URL=https://… WEAVEOS_API_KEY=sk_test_… sh quickstart.sh
 set -eu
-API="$CERTA_API_URL"
-KEY="$CERTA_API_KEY"
+API="$WEAVEOS_API_URL"
+KEY="$WEAVEOS_API_KEY"
 
 post() { # post PATH JSON
   curl -sS --fail-with-body -X POST "$API$1" \
@@ -18,7 +18,7 @@ wait_until() { # wait_until PATH JQ_TEST
   done
 }
 
-# 1. A customer, with a test wallet Certa holds for them (sandbox only).
+# 1. A customer, with a test wallet WeaveOS holds for them (sandbox only).
 CUSTOMER=$(post /v1/customers '{"name":"Acme GmbH","country":"DE","managedWallet":true}' | jq -r .id)
 post "/v1/customers/$CUSTOMER/kyb" '{"company":"Acme GmbH","country":"DE"}' >/dev/null
 wait_until "/v1/customers/$CUSTOMER" '.kybStatus == "approved"'

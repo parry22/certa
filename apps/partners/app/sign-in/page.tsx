@@ -26,12 +26,12 @@ export default async function SignIn({
     <>
       <PublicHeader name={name} signedIn={s !== null} />
       <main className="fyn-wrap py-12 sm:py-16">
-        <span className="eyebrow">Partner dashboard · sandbox</span>
+        <span className="eyebrow">Partner dashboard</span>
         <h1 className="fyn-h2 mt-3 text-ink">
-          {google ? "Sign in to the dashboard" : "Sign in with a sandbox key"}
+          {google ? "Sign in to the dashboard" : "Sign in with an API key"}
         </h1>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-ink-muted">
-          The dashboard works on the {name} sandbox API.{" "}
+          The dashboard works on the {name} API.{" "}
           {google
             ? "Sign in with Google to manage your organisation and its API keys, or use an "
             : "Use your organisation's "}
@@ -81,9 +81,9 @@ export default async function SignIn({
             <KeyForm next={safeNext(next)} />
           </section>
           <section id="signup" className="fyn-card rounded-card p-5 sm:p-6">
-            <h2 className="text-[17px] font-medium text-ink">Create a sandbox account</h2>
+            <h2 className="text-[17px] font-medium text-ink">Create an account</h2>
             <p className="mt-1 mb-5 text-[14px] text-ink-muted">
-              A new sandbox organisation and its first key, on screen once.
+              A new organisation and its first key, on screen once.
             </p>
             <SignUpForm />
           </section>
@@ -91,10 +91,10 @@ export default async function SignIn({
       </main>
       <AppFooter
         name={name}
-        note="Sandbox: Arc testnet, test tokens only."
+        note="FX locks in USDC and EURC, settled on Arc."
         links={[
           { label: "Docs", href: docs() },
-          { label: "Sandbox terms", href: docs("/sandbox-terms") },
+          { label: "Terms", href: docs("/sandbox-terms") },
         ]}
       />
     </>

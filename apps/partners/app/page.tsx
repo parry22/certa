@@ -6,7 +6,7 @@ import { PublicHeader } from "../components/public-header";
 import { session } from "../lib/certa";
 import { DOCS_URL, WEB_URL } from "../lib/links";
 
-const SNIPPET = `const quote = await certa.quotes.create({
+const SNIPPET = `const quote = await client.quotes.create({
   customerId,
   pair: "USDC/EURC",
   side: "sell_base",
@@ -17,8 +17,8 @@ const SNIPPET = `const quote = await certa.quotes.create({
 
 const STEPS = [
   {
-    title: "Sandbox key",
-    body: "Create a sandbox account here and get an sk_test_ key on screen.",
+    title: "API key",
+    body: "Create an account here and get an sk_test_ key on screen.",
   },
   { title: "Quote and lock", body: "One call quotes, one call locks. Webhooks report each step." },
   {
@@ -38,27 +38,24 @@ export default async function Home() {
       <main className="fyn-wrap py-16 sm:py-24">
         <div className="grid gap-12 lg:grid-cols-12 lg:gap-16">
           <section className="fyn-enter-1 min-w-0 lg:col-span-6">
-            <div className="flex items-center gap-3">
-              <span className="eyebrow">Partner dashboard</span>
-              <Badge>Sandbox</Badge>
-            </div>
+            <span className="eyebrow">Partner dashboard</span>
             <h1 className="fyn-h1 mt-5 text-ink">
               Guaranteed-rate payments,
               <span className="block text-ink-muted">in one API call.</span>
             </h1>
             <p className="mt-6 max-w-lg text-[15px] leading-relaxed text-ink-muted">
               Customers and their checks, quotes with your markup, locks, signed webhooks and the
-              embeddable Lock button, on the sandbox API.
+              embeddable Lock button, all in one place.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href={signedIn ? "/overview" : "/sign-in"} className="fyn-pill-light">
-                <span>{signedIn ? "Open the dashboard" : "Sign in with a sandbox key"}</span>
+                <span>{signedIn ? "Open the dashboard" : "Sign in"}</span>
                 <span className="fyn-chevron" aria-hidden="true">
                   ›
                 </span>
               </Link>
               <Link href="/sign-in#signup" className="fyn-pill-dark">
-                Create a sandbox account
+                Create an account
               </Link>
               <a href={docsUrl} className="fyn-pill-dark">
                 Read the docs
@@ -79,7 +76,7 @@ export default async function Home() {
               fee={<Money value={parseMoney("30", "USDC")} display="code" />}
               deposit={<Money value={parseMoney("500", "USDC")} display="code" />}
               settles="30 days after the lock"
-              counterparty={`${name} (testnet)`}
+              counterparty={name}
               extra={[
                 {
                   label: "Your markup (25 bps)",
@@ -106,7 +103,7 @@ export default async function Home() {
       </main>
       <AppFooter
         name={name}
-        note="Sandbox on Arc testnet. Test USDC and EURC; no real funds."
+        note="FX locks in USDC and EURC, settled on Arc."
         links={[
           { label: "Website", href: webUrl },
           { label: "Docs", href: docsUrl },

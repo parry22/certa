@@ -50,7 +50,7 @@ await guard([rec], async () => {
   ) as Address;
   if (!given) rec.note(`no METRICS_RECIPIENT_ADDRESS: paid a fresh address, ${recipient}`);
   const notional = bigintEnv("PAY_NOTIONAL_MINOR", 1_000_000n);
-  const customerId = await ensureCustomer(api, wallet.address, "Certa metrics");
+  const customerId = await ensureCustomer(api, wallet.address, "WeaveOS metrics");
   await wallet.ensureAllowance(chain.addr.usdc, chain.addr.settlement, notional, notional * 100n);
 
   const q = await quote(api, null, {

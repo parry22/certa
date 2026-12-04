@@ -52,7 +52,7 @@ const USD = 1_000_000n;
 await guard([perLock, util], async (saved) => {
   const api = new Api(apiUrl(), apiKey(), log);
   const wallet = new Wallet(chain, privateKey("METRICS_WALLET_PRIVATE_KEY", "the customer wallet"));
-  const customerId = await ensureCustomer(api, wallet.address, "Certa metrics");
+  const customerId = await ensureCustomer(api, wallet.address, "WeaveOS metrics");
   const ask = (usdcNotional: bigint) =>
     quote(api, null, { customerId, side: "sell_base", usdcNotional });
   const reason = (r: Awaited<ReturnType<typeof ask>>) =>

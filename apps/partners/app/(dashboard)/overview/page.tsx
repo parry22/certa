@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { fromMinorString, money } from "@certa/money";
 import { Money, Table } from "@certa/ui";
-import type { Lock } from "@certa-fx/sdk";
+import type { Lock } from "@weaveos/sdk";
 import { ErrorNote } from "../../../components/error-note";
 import { PageHead, Section } from "../../../components/page-head";
 import { LockStatusBadge, lockStatusLabel, LOCK_STATUSES } from "../../../components/status";
@@ -37,13 +37,9 @@ export default async function Overview() {
 
   return (
     <>
-      <PageHead eyebrow="Overview" title={`Your ${FACTS.name} sandbox`}>
+      <PageHead eyebrow="Overview" title={`Your ${FACTS.name} dashboard`}>
         <p>
-          Mode:{" "}
-          <span className="text-ink">
-            {sessionMode(s) === "test" ? "sandbox (test mode, Arc testnet)" : "live"}
-          </span>
-          .{" "}
+          Mode: <span className="text-ink">{sessionMode(s) === "test" ? "test" : "live"}</span>.{" "}
           {s.kind === "key" ? (
             <>
               Key <code className="font-mono-ui text-ink">{s.key.prefix}…</code>.

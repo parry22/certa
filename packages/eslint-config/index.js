@@ -1,7 +1,7 @@
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
-/** Shared flat config for every Certa package. */
+/** Shared flat config for every WeaveOS package. */
 export default tseslint.config(
   { ignores: ["dist/**", ".next/**", "coverage/**", "**/generated/**", "next-env.d.ts"] },
   js.configs.recommended,

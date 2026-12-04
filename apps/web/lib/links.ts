@@ -1,5 +1,5 @@
 /**
- * Navigation targets across the Certa platform. Each app's URL comes from a NEXT_PUBLIC_
+ * Navigation targets across the WeaveOS platform. Each app's URL comes from a NEXT_PUBLIC_
  * variable (inlined at build time), with the local development port as the default.
  */
 export const LINKS = {
@@ -14,11 +14,8 @@ export const LINKS = {
 /** Sandbox sign-up on the developer docs: ends with a test key on screen. */
 export const SIGNUP_URL = `${LINKS.docs.replace(/\/$/, "")}/signup`;
 
-/** A new lock in the Runway Lock app, nothing prefilled (the hero's "Lock your runway"). */
+/** A new lock in the Runway Lock app, nothing prefilled (the hero's "Lock a rate"). */
 export const RUNWAY_NEW_LOCK_URL = `${LINKS.runway.replace(/\/$/, "")}/new`;
-
-/** The pool waitlist on the Pool app. */
-export const POOL_WAITLIST_URL = `${LINKS.pool.replace(/\/$/, "")}/#waitlist`;
 
 /** Kinds of interest the site records (POST /v1/site/interest). */
 export const INTEREST_KINDS = ["runway", "pool", "demo", "partners"] as const;

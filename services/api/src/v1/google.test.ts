@@ -31,13 +31,13 @@ describe.skipIf(!url)("/v1 Google sign-in", { timeout: 30_000 }, () => {
     const me = conforms("createGoogleSession", res);
     expect(me).toMatchObject({ email: email.toLowerCase(), organisations: [] });
     const cookie = String(res.headers["set-cookie"]);
-    expect(cookie).toMatch(/^certa_session=[A-Za-z0-9]+; Path=\/; HttpOnly; SameSite=Lax/);
+    expect(cookie).toMatch(/^weaveos_session=[A-Za-z0-9]+; Path=\/; HttpOnly; SameSite=Lax/);
     const session = cookie.split(";")[0]!;
 
     const org = await h.post("/v1/organisations", { name: "Google Co" }, { cookie: session });
     expect(org.statusCode).toBe(201);
     const orgId = org.json().id as string;
-    const keys = await h.get("/v1/api-keys", { cookie: session, "certa-organisation": orgId });
+    const keys = await h.get("/v1/api-keys", { cookie: session, "weaveos-organisation": orgId });
     expect(keys.statusCode).toBe(200);
 
     // The same address again (another case): the same user, with the organisation.

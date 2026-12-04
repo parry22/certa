@@ -54,7 +54,7 @@ async function signUp(tag: string): Promise<string> {
   const res = await fetch(`${target}/v1/sandbox/signup`, {
     method: "POST",
     headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
-    body: JSON.stringify({ email, organisationName: `Certa metrics ${tag}` }),
+    body: JSON.stringify({ email, organisationName: `WeaveOS metrics ${tag}` }),
   });
   const body = (await res.json()) as {
     apiKey?: { secret?: string };

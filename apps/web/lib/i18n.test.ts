@@ -38,6 +38,6 @@ describe("message files (W13)", () => {
   });
 
   it("fills placeholders", () => {
-    expect(format(en.header.home, { name: "Certa" })).toBe("Certa home");
+    expect(format(en.header.home, { name: "WeaveOS" })).toBe("WeaveOS home");
   });
 });

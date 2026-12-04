@@ -89,13 +89,13 @@ export default function DocsHome() {
           className="mt-12 grid gap-4 rounded-2xl border border-white/[0.09] bg-[#131313] p-6 sm:grid-cols-3"
         >
           <div>
-            <p className={label}>Base URL (sandbox, Arc testnet)</p>
+            <p className={label}>Base URL (sandbox)</p>
             <p className="mt-1.5 font-mono text-sm break-all text-white">{apiUrl}/v1</p>
           </div>
           <div>
             <p className={label}>Authentication</p>
             <p className="mt-1.5 font-mono text-sm text-white">
-              Bearer sk_test_… (sandbox) or sk_live_… (mainnet)
+              Bearer sk_test_… (sandbox) or sk_live_… (live)
             </p>
           </div>
           <div>
@@ -175,7 +175,7 @@ export default function DocsHome() {
                   {i < EVENT_TYPES.length - 2 ? ", " : i === EVENT_TYPES.length - 2 ? " and " : ""}
                 </span>
               ))}
-              . Each delivery carries <code className={code}>Certa-Signature: t=…,v1=…</code>, an
+              . Each delivery carries <code className={code}>WeaveOS-Signature: t=…,v1=…</code>, an
               HMAC-SHA256 of the timestamp and the raw body. See{" "}
               <a
                 href={`${docsUrl}/guides/webhooks`}

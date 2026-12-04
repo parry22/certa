@@ -9,7 +9,7 @@
  * - expired idempotency keys;
  * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03);
  * - hedge rules: each due payment quoted and locked once (2026-12-04);
- * - sandbox and local only: payouts owed to Certa-held wallets, claimed once the float has them.
+ * - sandbox and local only: payouts owed to WeaveOS-held wallets, claimed once the float has them.
  */
 import type { Hex } from "viem";
 import { RedisMarketState, createAdapters, simOptionsFromEnv, systemClock } from "@certa/adapters";
@@ -163,7 +163,7 @@ if (!hedgeRules.quoting || !hedgeRules.locks.chain) {
 every("hedge-rules", seconds("KEEPER_HEDGE_RULES_INTERVAL_S", 15), () => runDueRules(hedgeRules));
 onClose(() => hedgeRedis.disconnect());
 
-// Payouts owed to Certa-held sandbox wallets (Settlement's float was short at settlement):
+// Payouts owed to WeaveOS-held sandbox wallets (Settlement's float was short at settlement):
 // claimed into the wallet once the float covers them. Managed wallets exist only here.
 // WindowSettlement (window locks) owes from its own float: claimed the same way.
 const payouts =

@@ -43,22 +43,19 @@ export default async function Home() {
       <main className="fyn-wrap py-16 sm:py-24">
         <div className="grid gap-12 lg:grid-cols-12 lg:gap-16">
           <section className="fyn-enter-1 min-w-0 lg:col-span-6">
-            <div className="flex items-center gap-3">
-              <span className="eyebrow">Runway Lock</span>
-              <Badge>Sandbox</Badge>
-            </div>
+            <span className="eyebrow">Runway Lock</span>
             <h1 className="fyn-h1 mt-5 text-ink">
               Your runway,
               <span className="block text-ink-muted">in the currency you spend.</span>
             </h1>
             <p className="mt-6 max-w-lg text-[15px] leading-relaxed text-ink-muted">
               Lock next quarter&apos;s euro payroll and vendor costs against your USDC treasury, at
-              a rate guaranteed on-chain. This app runs on Arc testnet with test tokens: sign in
-              with a sandbox key, or create a sandbox account in a few seconds.
+              a rate guaranteed on-chain. Sign in with an API key, or create an account in a few
+              seconds.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <Link href="/sign-in" className="fyn-pill-light">
-                <span>Create a sandbox account</span>
+                <span>Create an account</span>
                 <span className="fyn-chevron" aria-hidden="true">
                   ›
                 </span>
@@ -79,7 +76,7 @@ export default async function Home() {
               fee={<Money value={parseMoney("30", "USDC")} display="code" />}
               deposit={<Money value={parseMoney("500", "USDC")} display="code" />}
               settles="30 days after you lock"
-              counterparty={`${name} (testnet)`}
+              counterparty={name}
               extra={[
                 {
                   label: "You deliver",

@@ -28,7 +28,7 @@ export default async function Webhooks() {
       >
         <p>
           Each event is POSTed to your endpoints, signed with the endpoint&apos;s secret in the{" "}
-          <code className="font-mono-ui text-ink">Certa-Signature</code> header.{" "}
+          <code className="font-mono-ui text-ink">WeaveOS-Signature</code> header.{" "}
           <a href={docs("/guides/webhooks")} className="text-ink underline underline-offset-2">
             Webhooks guide
           </a>
@@ -80,13 +80,13 @@ export default async function Webhooks() {
 
       <Section title="Verify the signature">
         <p className="mb-4 text-[14px] text-ink-muted">
-          Check <code className="font-mono-ui text-ink">Certa-Signature</code> on the raw body
+          Check <code className="font-mono-ui text-ink">WeaveOS-Signature</code> on the raw body
           before you trust an event. <code className="font-mono-ui text-ink">constructEvent</code>{" "}
-          from <code className="font-mono-ui text-ink">@certa-fx/sdk</code> throws on a bad or stale
+          from <code className="font-mono-ui text-ink">@weaveos/sdk</code> throws on a bad or stale
           (over 5 minutes) signature; <code className="font-mono-ui text-ink">verifyWebhook</code>{" "}
           returns a boolean instead.
         </p>
-        <CodeBlock label="app/api/certa-webhook/route.ts" code={VERIFY_SNIPPET} />
+        <CodeBlock label="app/api/weaveos-webhook/route.ts" code={VERIFY_SNIPPET} />
       </Section>
     </>
   );

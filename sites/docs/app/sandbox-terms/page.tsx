@@ -1,16 +1,17 @@
 import type { Metadata } from "next";
+import { PRODUCT } from "../../lib/site";
 
-export const metadata: Metadata = { title: "Sandbox: no legal terms yet" };
+export const metadata: Metadata = { title: "Sandbox terms" };
 
 // Decision X11: a placeholder until the legal terms exist (Phase 11). It states facts only.
 export default function SandboxTerms() {
   return (
     <article className="prose-docs max-w-3xl">
-      <h1 className="text-4xl font-normal tracking-[-0.035em]">Sandbox: no legal terms yet</h1>
+      <h1 className="text-4xl font-normal tracking-[-0.035em]">Sandbox terms</h1>
       <p>
-        The sandbox runs on Arc testnet with test tokens that have no value. Nothing in it moves
-        real money, and locks made in it are not contracts. Terms for live use will be published
-        here before live keys are available.
+        The sandbox is the {PRODUCT} API&apos;s test environment, used with <code>sk_test_</code>{" "}
+        keys. Its balances have no value, nothing in it moves real money, and locks made in it are
+        not contracts.
       </p>
     </article>
   );

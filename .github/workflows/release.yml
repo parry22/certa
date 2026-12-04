@@ -1,16 +1,17 @@
 name: Release
 
-# Publishes @certa-fx/sdk and @certa-fx/widget to npm and `certa` to PyPI (Phase 5, decision X13;
+# Publishes @weaveos/sdk and @weaveos/widget to npm and `weaveos` to PyPI (Phase 5, decision X13;
 # approved 2026-12-03). Runs only on a version tag pushed by a person, e.g. `v0.2.0`, and only
 # when the tag matches every package's version. Nothing publishes from a pull request.
 #
 # Before the first tag, the owner sets up:
-#   - npm: the `@certa-fx` org (owned; `@certa` belongs to someone else) and, for the first
+#   - npm: the `@weaveos` org (create it on npmjs.com; the old `@certa-fx` packages stay as
+#     published there) and, for the first
 #     publish only, a granular publish token as the repository secret NPM_TOKEN. After the
 #     first publish, each package gets a trusted publisher on npmjs.com (GitHub Actions,
 #     user parry22, repository certa, workflow release.yml) and NPM_TOKEN is deleted: with no
 #     token, `npm publish` authenticates through this job's OIDC token (npm 11.5.1 or later).
-#   - PyPI: a "trusted publisher" for the `certa` project pointing at this repository, this
+#   - PyPI: a "trusted publisher" for the `weaveos` project pointing at this repository, this
 #     workflow file (release.yml) and the environment `pypi`. No PyPI token is stored.
 on:
   push:
@@ -35,8 +36,8 @@ jobs:
           sdk=$(node -p "require('./packages/sdk/package.json').version")
           widget=$(node -p "require('./packages/widget/package.json').version")
           py=$(sed -n 's/^version = "\(.*\)"/\1/p' sdks/python/pyproject.toml)
-          pyinit=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sdks/python/certa/__init__.py)
-          echo "tag=$tag sdk=$sdk widget=$widget python=$py certa.__version__=$pyinit"
+          pyinit=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sdks/python/weaveos/__init__.py)
+          echo "tag=$tag sdk=$sdk widget=$widget python=$py weaveos.__version__=$pyinit"
           test "$tag" = "$sdk" && test "$tag" = "$widget" && test "$tag" = "$py" && test "$tag" = "$pyinit"
 
   npm:
@@ -55,14 +56,14 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run build test --filter=@certa-fx/sdk --filter=@certa-fx/widget
+      - run: pnpm turbo run build test --filter=@weaveos/sdk --filter=@weaveos/widget
       # npm 11.5.1+ publishes through OIDC (trusted publishing) when no token is set.
       - run: npm install -g npm@11
       # pnpm packs (it rewrites workspace: ranges); npm publishes, with a token or through OIDC.
       - name: Pack
         run: |
           mkdir -p "$RUNNER_TEMP/pkgs"
-          pnpm --filter @certa-fx/sdk --filter @certa-fx/widget exec pnpm pack --pack-destination "$RUNNER_TEMP/pkgs"
+          pnpm --filter @weaveos/sdk --filter @weaveos/widget exec pnpm pack --pack-destination "$RUNNER_TEMP/pkgs"
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

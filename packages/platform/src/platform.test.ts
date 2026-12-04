@@ -186,7 +186,7 @@ describe("webhook signatures", () => {
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", () => {
-        got.push({ sig: req.headers["certa-signature"] as string | undefined, body });
+        got.push({ sig: req.headers["weaveos-signature"] as string | undefined, body });
         res.statusCode = status;
         res.end();
       });

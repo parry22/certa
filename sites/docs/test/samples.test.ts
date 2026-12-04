@@ -31,7 +31,7 @@ const SOURCES = [...tsxFiles("app"), ...tsxFiles("components")].map((f) => ({
 describe("code blocks come from sample files (X14)", () => {
   /** Text that is a call of the API or the SDK, or code that uses one. */
   const API_CODE =
-    /\bcerta\.|@certa\/|\/v1\/|\bcurl\b|\bfetch\(|\bimport\b|\brequire\(|construct_event|<certa-|"(?:code|id|quoteId|customerId)"\s*:/;
+    /\bweaveos\.|@weaveos\/|\/v1\/|\bcurl\b|\bfetch\(|\bimport\b|\brequire\(|construct_event|<weaveos-|"(?:code|id|quoteId|customerId)"\s*:/;
 
   /** What may fill a code block, besides a template literal with no API code in it. */
   const ALLOWED: RegExp[] = [
@@ -86,14 +86,16 @@ describe("code blocks come from sample files (X14)", () => {
 
   it("would catch a snippet typed inline", () => {
     const page = (code: string) => `<p>Lock it:</p>\n<Code>{\`\n${code}\n\`}</Code>`;
-    expect(inlineCode("app/x.tsx", page("await certa.locks.create({ quoteId });"))).toHaveLength(1);
+    expect(inlineCode("app/x.tsx", page("await weaveos.locks.create({ quoteId });"))).toHaveLength(
+      1,
+    );
     expect(inlineCode("app/x.tsx", page("curl -X POST $API/v1/locks"))).toHaveLength(1);
     expect(
       inlineCode("app/x.tsx", '<pre className="code">\n<code>{`{ "code": "X" }`}</code></pre>'),
     ).toHaveLength(1);
-    expect(inlineCode("app/x.tsx", "<Code>from certa import construct_event</Code>")).toHaveLength(
-      1,
-    );
+    expect(
+      inlineCode("app/x.tsx", "<Code>from weaveos import construct_event</Code>"),
+    ).toHaveLength(1);
     expect(inlineCode("app/x.tsx", '<Code>{guideSample("webhooks.ts", "verify")}</Code>')).toEqual(
       [],
     );
@@ -117,7 +119,7 @@ describe("the Lock button's HTML sample matches packages/widget", () => {
   it("loads the published script build", () => {
     const src = /<script src="([^"]+)"><\/script>/.exec(html)![1]!;
     const bundle = /const out = "([^"]+)"/.exec(readRepo("packages/widget/scripts/bundle.mjs"))![1];
-    expect(src).toBe(`https://unpkg.com/@certa-fx/widget@${pkg.version}/${bundle}`);
+    expect(src).toBe(`https://unpkg.com/@weaveos/widget@${pkg.version}/${bundle}`);
     expect(pkg.exports["./script"]).toBe(`./${bundle}`);
   });
 
@@ -146,15 +148,15 @@ describe("the Lock button's HTML sample matches packages/widget", () => {
 });
 
 describe("Python snippets call what sdks/python has", () => {
-  const sdkFiles = readdirSync(path.join(repoRoot, "sdks/python/certa"))
+  const sdkFiles = readdirSync(path.join(repoRoot, "sdks/python/weaveos"))
     .filter((f) => f.endsWith(".py"))
-    .map((f) => readRepo(`sdks/python/certa/${f}`));
+    .map((f) => readRepo(`sdks/python/weaveos/${f}`));
   const exported = [
     ...(/__all__ = \[([\s\S]*?)\]/
-      .exec(readRepo("sdks/python/certa/__init__.py"))![1]!
+      .exec(readRepo("sdks/python/weaveos/__init__.py"))![1]!
       .matchAll(/"([^"]+)"/g) ?? []),
   ].map((m) => m[1]!);
-  const client = readRepo("sdks/python/certa/client.py");
+  const client = readRepo("sdks/python/weaveos/client.py");
 
   /** The text between the parenthesis at `open` and the one that closes it. */
   function inside(s: string, open: number): string {
@@ -232,16 +234,20 @@ describe("Python snippets call what sdks/python has", () => {
   function check(code: string): string[] {
     const snippet = uncommented(code);
     const bad: string[] = [];
-    const names = [...snippet.matchAll(/^from certa import (.+)$/gm)].flatMap(([, n]) =>
+    const names = [...snippet.matchAll(/^from weaveos import (.+)$/gm)].flatMap(([, n]) =>
       n!.split(",").map((x) => x.trim()),
     );
-    for (const n of names) if (!exported.includes(n)) bad.push(`certa has no ${n}`);
+    for (const n of names) if (!exported.includes(n)) bad.push(`weaveos has no ${n}`);
     for (const n of names) {
       for (const m of snippet.matchAll(new RegExp(`\\b${n}\\(`, "g"))) {
         const args = inside(snippet, m.index + n.length);
-        if (n === "Certa") {
+        if (n === "WeaveOS") {
           bad.push(
-            ...misfits(n, args, params(client.slice(client.indexOf("class Certa:")), "__init__")!),
+            ...misfits(
+              n,
+              args,
+              params(client.slice(client.indexOf("class WeaveOS:")), "__init__")!,
+            ),
           );
           continue;
         }
@@ -250,20 +256,24 @@ describe("Python snippets call what sdks/python has", () => {
         else bad.push(...misfits(n, args, p));
       }
     }
-    // certa.<resource>.<method>(...) on a client.
-    for (const m of snippet.matchAll(/\bcerta\.(\w+)\.(\w+)\(/g)) {
+    // weaveos.<resource>.<method>(...) on a client.
+    for (const m of snippet.matchAll(/\bweaveos\.(\w+)\.(\w+)\(/g)) {
       const [, resource, method] = m;
       const cls = new RegExp(`self\\.${resource} = (\\w+)\\(self\\)`).exec(client)?.[1];
       if (!cls) {
-        bad.push(`no certa.${resource}`);
+        bad.push(`no weaveos.${resource}`);
         continue;
       }
       const body = client.slice(client.indexOf(`class ${cls}(`)).split(/\nclass /)[0]!;
       const p = params(body, method!);
-      if (!p) bad.push(`no certa.${resource}.${method}`);
+      if (!p) bad.push(`no weaveos.${resource}.${method}`);
       else
         bad.push(
-          ...misfits(`certa.${resource}.${method}`, inside(snippet, m.index + m[0].length - 1), p),
+          ...misfits(
+            `weaveos.${resource}.${method}`,
+            inside(snippet, m.index + m[0].length - 1),
+            p,
+          ),
         );
     }
     return bad;
@@ -276,16 +286,18 @@ describe("Python snippets call what sdks/python has", () => {
   };
   for (const [name, snippet] of Object.entries(snippets)) {
     it(name, () => {
-      expect(snippet).toMatch(/from certa import/);
+      expect(snippet).toMatch(/from weaveos import/);
       expect(check(snippet)).toEqual([]);
     });
   }
 
   it("would catch a method or argument the SDK lacks", () => {
-    expect(check("from certa import construct_event\nconstruct_event(a, b, c, d)")).toHaveLength(1);
-    expect(check("from certa import parse_event\n")).toHaveLength(1);
-    expect(check("certa.locks.exit(lock_id)")).toHaveLength(1);
-    expect(check("certa.locks.wait_for(lock_id, statuses, timeout=5, colour=1)")).toHaveLength(1);
+    expect(check("from weaveos import construct_event\nconstruct_event(a, b, c, d)")).toHaveLength(
+      1,
+    );
+    expect(check("from weaveos import parse_event\n")).toHaveLength(1);
+    expect(check("weaveos.locks.exit(lock_id)")).toHaveLength(1);
+    expect(check("weaveos.locks.wait_for(lock_id, statuses, timeout=5, colour=1)")).toHaveLength(1);
   });
 });
 

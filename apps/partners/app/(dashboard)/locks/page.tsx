@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { fromMinorString } from "@certa/money";
-import type { Lock } from "@certa-fx/sdk";
+import type { Lock } from "@weaveos/sdk";
 import { Money, Table } from "@certa/ui";
 import { ErrorNote } from "../../../components/error-note";
 import { PageHead } from "../../../components/page-head";

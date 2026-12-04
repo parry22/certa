@@ -3,11 +3,11 @@
  * day 25". The form's checks, the request they become, and how rules and their runs read.
  *
  * Runway's rules are always the same shape: a euro payroll paid from USDC (deliver USDC,
- * receive EURC), monthly, locked by Certa from the company's sandbox wallet. The API sizes each
+ * receive EURC), monthly, locked by WeaveOS from the company's sandbox wallet. The API sizes each
  * lock so its EURC leg is the hedged share of the payroll, and each lock matures on payday.
  */
 import { formatMoney, fromMinorString, parseMoney, type AssetCode } from "@certa/money";
-import type { HedgeCadence, HedgeRule, HedgeRuleRequest, HedgeRuleRun } from "@certa-fx/sdk";
+import type { HedgeCadence, HedgeRule, HedgeRuleRequest, HedgeRuleRun } from "@weaveos/sdk";
 import type { AppLimits } from "./types";
 
 /** How long before payday the lock is made: each lock's tenor. */

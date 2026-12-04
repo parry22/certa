@@ -61,8 +61,8 @@ function invalid(op: SpecOperation, r: Req): Req | undefined {
     delete headers[requiredHeader.name.toLowerCase()];
     return { ...r, headers };
   }
-  if (op.parameters.some((p) => p.name === "Certa-On-Behalf-Of")) {
-    return { ...r, headers: { ...headers, "certa-on-behalf-of": "not-a-uuid" } };
+  if (op.parameters.some((p) => p.name === "WeaveOS-On-Behalf-Of")) {
+    return { ...r, headers: { ...headers, "weaveos-on-behalf-of": "not-a-uuid" } };
   }
   return undefined;
 }
@@ -127,7 +127,7 @@ describe.skipIf(!url)("/v1 contract, generated from the spec", { timeout: 120_00
       headers: { cookie },
       body: { name: "Contract partner" },
     });
-    const inOrg = { cookie, "certa-organisation": org.body.id as string };
+    const inOrg = { cookie, "weaveos-organisation": org.body.id as string };
     const key = await call("createApiKey", {
       method: "POST",
       url: "/v1/api-keys",

@@ -1,7 +1,7 @@
-# @certa-fx/widget
+# @weaveos/widget
 
-The Certa Lock button: shows your customer a guaranteed USDC/EURC amount for one payment and
-locks it on a click. A web component (`<certa-lock-button>`) with a React wrapper and a
+The WeaveOS Lock button: shows your customer a guaranteed USDC/EURC amount for one payment and
+locks it on a click. A web component (`<weaveos-lock-button>`) with a React wrapper and a
 script-tag build (about 3 KB gzipped).
 
 ## Get a customer token on your server
@@ -10,7 +10,7 @@ The widget never sees your API key. Your server creates a short-lived customer t
 one customer and to your page's origin, and hands it to the page:
 
 ```ts
-const { token } = await certa.customerTokens.create({
+const { token } = await weaveos.customerTokens.create({
   customerId,
   origin: "https://shop.example.com",
 });
@@ -19,17 +19,17 @@ const { token } = await certa.customerTokens.create({
 ## Script tag
 
 ```html
-<script src="https://unpkg.com/@certa-fx/widget@0.2.0/dist/certa-widget.js"></script>
-<certa-lock-button
-  api-url="https://sandbox-api.example.com"
+<script src="https://unpkg.com/@weaveos/widget@0.2.0/dist/weaveos-widget.js"></script>
+<weaveos-lock-button
+  api-url="https://sandbox-api.weaveos.xyz"
   token="ct_test_…"
   customer-id="…"
   amount="10000000"
   tenor="604800"
   terms-url="https://example.com/terms"
-></certa-lock-button>
+></weaveos-lock-button>
 <script>
-  document.querySelector("certa-lock-button").addEventListener("certa-locked", (e) => {
+  document.querySelector("weaveos-lock-button").addEventListener("weaveos-locked", (e) => {
     console.log("locked", e.detail.lockId);
   });
 </script>
@@ -38,7 +38,7 @@ const { token } = await certa.customerTokens.create({
 ## React
 
 ```tsx
-import { LockButton } from "@certa-fx/widget/react";
+import { LockButton } from "@weaveos/widget/react";
 
 <LockButton
   apiUrl={apiUrl}
@@ -54,7 +54,7 @@ import { LockButton } from "@certa-fx/widget/react";
 
 | Attribute      | Default     | Meaning                                                                 |
 | -------------- | ----------- | ----------------------------------------------------------------------- |
-| `api-url`      | (required)  | Certa API base URL                                                      |
+| `api-url`      | (required)  | WeaveOS API base URL                                                    |
 | `token`        | (required)  | Customer token (`ct_test_…`)                                            |
 | `customer-id`  | (required)  | The customer the token is for                                           |
 | `amount`       | (required)  | USDC notional in minor units (6 decimals)                               |
@@ -64,14 +64,14 @@ import { LockButton } from "@certa-fx/widget/react";
 | `execution`    | `managed`   | `managed` (sandbox) or `unsigned` (your wallet signs: `onTransactions`) |
 | `theme`        | `auto`      | `light`, `dark` or `auto`                                               |
 | `terms-url`    |             | Link to the terms shown under the button                                |
-| `counterparty` | `Certa`     | Who the customer locks with                                             |
+| `counterparty` | `WeaveOS`   | Who the customer locks with                                             |
 | `locale`       | browser     | Number and date formatting                                              |
 
-Events: `certa-locked` (`detail: { lockId, lock }`) and `certa-error` (`detail: { code, message }`).
+Events: `weaveos-locked` (`detail: { lockId, lock }`) and `weaveos-error` (`detail: { code, message }`).
 The quote refreshes itself before it expires.
 
 ## Theming
 
-Set CSS custom properties on the element: `--certa-accent`, `--certa-accent-fg`, `--certa-bg`,
-`--certa-fg`, `--certa-muted`, `--certa-border`, `--certa-radius`, `--certa-font`. If you change
+Set CSS custom properties on the element: `--weaveos-accent`, `--weaveos-accent-fg`, `--weaveos-bg`,
+`--weaveos-fg`, `--weaveos-muted`, `--weaveos-border`, `--weaveos-radius`, `--weaveos-font`. If you change
 colours, keep text contrast at 4.5:1 or more.

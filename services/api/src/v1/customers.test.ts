@@ -147,7 +147,7 @@ describe.skipIf(!url)("/v1 customers and KYB", { timeout: 30_000 }, () => {
     const k = await h.post(
       "/v1/api-keys",
       { name: "quoter", scopes: ["read", "quote", "lock"] },
-      { cookie: p.cookie, "certa-organisation": p.orgId },
+      { cookie: p.cookie, "weaveos-organisation": p.orgId },
     );
     const res = await h.post(
       "/v1/customers",

@@ -1,7 +1,7 @@
 import { defineLockButton } from "./element.js";
 
 export {
-  CertaLockButton,
+  WeaveOSLockButton,
   defineLockButton,
   formatMinor,
   shortRate,

@@ -96,9 +96,9 @@ export function WaitlistForm() {
       ) : null}
       <div className="flex flex-wrap items-center gap-4">
         <Button type="submit" disabled={pending}>
-          {pending ? "Sending…" : "Join the mainnet waitlist"}
+          {pending ? "Sending…" : "Get pool updates"}
         </Button>
-        <p className="text-[12px] text-ink-dim">We use your email only for the pool waitlist.</p>
+        <p className="text-[12px] text-ink-dim">We use your email only for pool updates.</p>
       </div>
     </form>
   );

@@ -17,7 +17,7 @@ export function siteUrl(env: Env = process.env): string | null {
   return isDev(env) ? "http://localhost:3000" : null;
 }
 
-/** The Certa API for server-to-server calls (CERTA_API_URL), or null when a hosted build has none. */
+/** The WeaveOS API for server-to-server calls (CERTA_API_URL), or null when a hosted build has none. */
 export function apiBaseUrl(env: Env = process.env): string | null {
   const v = trimUrl(env.CERTA_API_URL);
   if (v) return v;

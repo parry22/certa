@@ -154,7 +154,7 @@ describe.skipIf(!url)("/v1 webhook delivery log", { timeout: 30_000 }, () => {
     const k = await h.post(
       "/v1/api-keys",
       { name: "reader", scopes: ["read"] },
-      { cookie: p.cookie, "certa-organisation": p.orgId },
+      { cookie: p.cookie, "weaveos-organisation": p.orgId },
     );
     const reader = { authorization: `Bearer ${k.json().secret as string}` };
     const ep = await endpoint();

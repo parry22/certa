@@ -5,23 +5,22 @@ import { siteTerms } from "../lib/terms";
 import { TrackedLink } from "./tracked-link";
 
 const stats = (fee: string) => [
-  { figure: "< 30 s", label: "Quote, sign, and lock on-chain vs. days at a bank FX desk" },
+  { figure: "< 30 s", label: "To quote and lock. Banks take days." },
   {
     figure: fee,
-    label:
-      "Transparent upfront fee with zero spread added at settlement (partner markup may apply)",
+    label: "Upfront fee. No hidden spread.",
   },
   {
     figure: "24/7",
-    label: "Continuous Arc settlement on testnet, including weekends and holidays",
+    label: "Settlement, weekends and holidays included.",
   },
-  { figure: "0.00", label: "Difference between locked and delivered payout at maturity" },
+  { figure: "0.00", label: "Gap between what you lock and what you get." },
 ];
 
 const faq = (name: string, faqPricing: string) => [
   {
     q: "What pairs and tenors can we hedge?",
-    a: `${name} supports USDC and EURC forward rate locks from 1 hour over weekends up to 365 days on any exact date, settled 24/7 on Arc (on testnet).`,
+    a: `${name} supports USDC and EURC forward rate locks from 1 hour over weekends up to 365 days on any exact date, settled on-chain 24/7.`,
   },
   {
     q: "How is a forward lock priced?",
@@ -33,7 +32,7 @@ const faq = (name: string, faqPricing: string) => [
   },
   {
     q: "Do we need to change our bank or exchange?",
-    a: "No. Keep your existing banks, exchanges, and custody setup. Creating a lock only requires an onboarded Arc address holding USDC.",
+    a: "No. Keep your existing banks, exchanges, and custody setup. Creating a lock only requires an onboarded wallet holding USDC.",
   },
   {
     q: "Is there an API for fintechs and platforms?",
@@ -103,7 +102,7 @@ export function StatsFaq() {
             {FAQ.map((item, i) => (
               <details
                 key={item.q}
-                name="certa-faq"
+                name="faq"
                 open={i === 0}
                 className="group fyn-card fyn-reveal rounded-xl p-6 transition-[border-color,background-color] duration-200 hover:border-white/20 open:bg-[#161616]"
                 style={{ ["--stagger" as string]: Math.min(i, 3) }}

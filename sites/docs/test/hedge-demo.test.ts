@@ -14,9 +14,7 @@ import { NAV } from "../lib/site";
 
 describe("hedge demo chart", () => {
   it("carries the owner's label, in the committed run too", () => {
-    expect(HEDGE_DEMO_LABEL).toBe(
-      "Simulated hedging market following the live EUR/USD price; edgeX/Hibachi are not on Arc testnet yet",
-    );
+    expect(HEDGE_DEMO_LABEL).toBe("Simulated hedging market following the live EUR/USD price");
     expect(committed.label).toBe(HEDGE_DEMO_LABEL);
     expect(NAV.map((n) => n.href)).toContain("/hedge-demo");
   });

@@ -1,5 +1,5 @@
 /**
- * Who is calling (decisions P2 and P4). Partners call with API keys; Certa's own apps call with
+ * Who is calling (decisions P2 and P4). Partners call with API keys; WeaveOS's own apps call with
  * a session from Google sign-in (google.ts; the magic link is kept but has no sender). Both
  * end as a Principal: an organisation, its mode, the scopes granted and the actor to put in
  * the audit log.
@@ -31,7 +31,7 @@ export interface Principal {
   mode: Mode;
   scopes: ReadonlySet<Scope>;
   actor: Actor;
-  /** A platform admin acting for this organisation (Certa-On-Behalf-Of). Always audited. */
+  /** A platform admin acting for this organisation (WeaveOS-On-Behalf-Of). Always audited. */
   onBehalfOf: boolean;
   /** Set for a customer token: everything the caller does is for this customer only. */
   customerId?: string;
@@ -71,7 +71,7 @@ export function normaliseOrigin(raw: string): string | null {
   }
 }
 
-export const SESSION_COOKIE = "certa_session";
+export const SESSION_COOKIE = "weaveos_session";
 const SESSION_TTL_MS = 7 * 24 * 3_600_000;
 const SESSION_IDLE_MS = 12 * 3_600_000;
 const MAGIC_LINK_TTL_MS = 15 * 60_000;
@@ -95,7 +95,7 @@ export class Auth {
   /** A principal from an API key (`Authorization: Bearer sk_…`). */
   async apiKey(secret: string): Promise<Principal> {
     const mode = keyMode(secret);
-    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a Certa API key.");
+    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a WeaveOS API key.");
     if (mode !== this.mode) {
       throw new AuthError(
         "UNAUTHORIZED",
@@ -125,7 +125,7 @@ export class Auth {
    */
   async customerToken(secret: string, origin: string | undefined): Promise<Principal> {
     const mode = customerTokenMode(secret);
-    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a Certa customer token.");
+    if (mode === null) throw new AuthError("UNAUTHORIZED", "That is not a WeaveOS customer token.");
     if (mode !== this.mode) {
       throw new AuthError(
         "UNAUTHORIZED",
@@ -191,8 +191,8 @@ export class Auth {
   }
 
   /**
-   * A principal for a signed-in user in one organisation: their own (`Certa-Organisation`,
-   * scopes from their role) or, for a platform admin, any (`Certa-On-Behalf-Of`, every scope).
+   * A principal for a signed-in user in one organisation: their own (`WeaveOS-Organisation`,
+   * scopes from their role) or, for a platform admin, any (`WeaveOS-On-Behalf-Of`, every scope).
    */
   async member(
     user: SessionUser,
@@ -202,7 +202,7 @@ export class Auth {
       if (!user.platformAdmin) {
         throw new AuthError(
           "FORBIDDEN",
-          "Only Certa platform admins can act for another organisation.",
+          "Only WeaveOS platform admins can act for another organisation.",
         );
       }
       const org = await this.d.db.organisation.findUnique({ where: { id: opts.onBehalfOf } });
@@ -221,7 +221,7 @@ export class Auth {
     if (!opts.organisation) {
       throw new AuthError(
         "FORBIDDEN",
-        "Say which organisation with the Certa-Organisation header.",
+        "Say which organisation with the WeaveOS-Organisation header.",
       );
     }
     const m = await this.d.db.member.findUnique({

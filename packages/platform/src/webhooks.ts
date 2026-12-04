@@ -1,7 +1,7 @@
 /**
  * Webhook signing and delivery (decision P9).
  *
- * Signature header: `Certa-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "t.body">`, one
+ * Signature header: `WeaveOS-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "t.body">`, one
  * `v1` per active secret (two during the 24 hours after a rotation). Receivers check the
  * timestamp is within 5 minutes and that one `v1` matches.
  *
@@ -17,7 +17,7 @@ import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
 import { randomToken } from "./secrets.js";
 
-export const SIGNATURE_HEADER = "Certa-Signature";
+export const SIGNATURE_HEADER = "WeaveOS-Signature";
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
 /** Hard deadline over one whole send; `deliverDue` keeps its lease longer than this. */
 export const DELIVERY_TIMEOUT_MS = 10_000;
@@ -222,7 +222,7 @@ export async function send(
             Host: u.host,
             "Content-Type": "application/json",
             "Content-Length": Buffer.byteLength(body),
-            "User-Agent": "Certa-Webhooks/1",
+            "User-Agent": "WeaveOS-Webhooks/1",
             [SIGNATURE_HEADER]: signature,
           },
         },

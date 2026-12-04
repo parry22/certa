@@ -3,15 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
-  "description": "An invoice page with the Certa Lock button, and a webhook receiver that marks the invoice paid.",
+  "description": "An invoice page with the WeaveOS Lock button, and a webhook receiver that marks the invoice paid.",
   "type": "module",
   "scripts": {
     "start": "tsx server.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@certa-fx/sdk": "workspace:*",
-    "@certa-fx/widget": "workspace:*"
+    "@weaveos/sdk": "workspace:*",
+    "@weaveos/widget": "workspace:*"
   },
   "devDependencies": {
     "@certa/tsconfig": "workspace:*",

@@ -19,6 +19,13 @@ export function GET(request: NextRequest) {
   const origin = appOrigin();
   const client = googleClient();
   if (!client) return NextResponse.redirect(new URL("/sign-in?reason=google_off", origin));
+  // Google returns to the configured origin only, and the flow cookie belongs to the host that
+  // set it. Started on any other host (an old *.vercel.app address, www vs apex), the callback
+  // would find no cookie and fail: restart the flow on the configured origin first.
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  if (host && host !== new URL(origin).host) {
+    return NextResponse.redirect(new URL(`/auth/google${request.nextUrl.search}`, origin));
+  }
   const flow = newFlow(safeNext(request.nextUrl.searchParams.get("next")));
   const res = NextResponse.redirect(authorizationUrl(client, origin, flow));
   // Lax: sent on Google's top-level redirect back to the callback, never on cross-site posts.

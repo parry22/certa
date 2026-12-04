@@ -171,7 +171,7 @@ describe("the OpenAPI spec", () => {
             ]!
           : p,
       );
-      const sig = params.find((p) => p.name === "Certa-Signature");
+      const sig = params.find((p) => p.name === "WeaveOS-Signature");
       expect(sig, t).toMatchObject({ in: "header", required: true });
       expect(String(sig!.description)).toMatch(/HMAC-SHA256/);
     }

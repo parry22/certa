@@ -118,7 +118,7 @@ describe.skipIf(!url)("claimOwedPayouts", { timeout: 30_000 }, () => {
     expect(claims).toEqual([]);
   });
 
-  it("claims into the managed wallet once funded, and never for a wallet Certa does not hold", async () => {
+  it("claims into the managed wallet once funded, and never for a wallet WeaveOS does not hold", async () => {
     const { chain, claims } = fakeChain({ claimable: 5_506_552n, held: 10_000_000n });
     expect(await claimOwedPayouts(db, chain, open, log)).toEqual({
       claimed: 1,

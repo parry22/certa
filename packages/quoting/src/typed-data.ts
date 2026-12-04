@@ -112,7 +112,7 @@ export interface WindowQuoteMessage extends QuoteMessage {
 /** WindowLockManager's EIP-712 domain: window quotes and their cancel quotes. */
 export function windowQuoteDomain(chainId: number, windowLockManager: Address) {
   return {
-    name: "Certa WindowLockManager",
+    name: "WeaveOS WindowLockManager",
     version: "1",
     chainId,
     verifyingContract: windowLockManager,

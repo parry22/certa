@@ -1,5 +1,5 @@
 /**
- * "Sign in with Google" for Certa's own apps (replaces the magic-link email, which has no
+ * "Sign in with Google" for WeaveOS's own apps (replaces the magic-link email, which has no
  * sender). The app runs the OAuth code flow and sends the ID token it got from Google; this
  * checks that Google signed it, for one of our OAuth clients, recently, for a verified
  * address. Only then is the address trusted as the user's identity.

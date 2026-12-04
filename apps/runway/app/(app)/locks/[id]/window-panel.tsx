@@ -190,7 +190,7 @@ export function WindowPanel({
               setError(null);
             }}
             error={check && !check.ok ? check.message : undefined}
-            hint="Of the USDC leg, at the locked rate. Sent from your sandbox wallet; that share of the deposit comes back."
+            hint="Of the USDC leg, at the locked rate. Sent from your managed wallet; that share of the deposit comes back."
           />
           <div className="flex flex-wrap gap-3">
             <Button type="submit" disabled={pending || !check?.ok}>
@@ -209,7 +209,7 @@ export function WindowPanel({
       ) : active && phase === "before" ? (
         <div className="mt-5 flex flex-col gap-3">
           <p className="text-[14px] text-ink-muted">
-            The window is not open yet. In the sandbox you can move it to now.
+            The window is not open yet. You can move it to now.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button variant="secondary" disabled={pending} onClick={() => travel("window_start")}>

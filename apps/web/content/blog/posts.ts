@@ -22,8 +22,8 @@ export const POSTS = [
     published: true,
   },
   {
-    slug: "how-certa-hedges-your-lock",
-    title: "How Certa hedges your lock",
+    slug: "how-weaveos-hedges-your-lock",
+    title: "How WeaveOS hedges your lock",
     summary:
       "Every lock is hedged: netting across locks, margin bands at the venues, and risk limits that pause new locks while open ones still settle.",
     date: "2026-12-03",

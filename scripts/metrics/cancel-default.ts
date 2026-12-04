@@ -80,7 +80,7 @@ await guard([cancel, walkAway], async (saved) => {
   const api = new Api(apiUrl(), apiKey(), log);
   const wallet = new Wallet(chain, privateKey("METRICS_WALLET_PRIVATE_KEY", "the customer wallet"));
   const notional = bigintEnv("CANCEL_NOTIONAL_MINOR", 1_000_000n);
-  const customerId = await ensureCustomer(api, wallet.address, "Certa metrics");
+  const customerId = await ensureCustomer(api, wallet.address, "WeaveOS metrics");
   await wallet.ensureAllowance(chain.addr.usdc, chain.addr.lockManager, notional, notional * 100n);
 
   const open = async (tag: string) => {

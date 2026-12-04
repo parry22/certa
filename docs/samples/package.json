@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@certa-fx/sdk": "workspace:*"
+    "@weaveos/sdk": "workspace:*"
   },
   "devDependencies": {
     "tsx": "4.23.15",

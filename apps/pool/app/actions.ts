@@ -16,7 +16,7 @@ function isIdempotencyKey(v: unknown): v is string {
   return typeof v === "string" && /^[\x21-\x7e]{8,255}$/.test(v);
 }
 
-/** Join the mainnet waitlist: POST /v1/site/interest on the Certa API, server to server. */
+/** Join the mainnet waitlist: POST /v1/site/interest on the WeaveOS API, server to server. */
 export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promise<WaitlistState> {
   const text = (name: string) => {
     const v = form.get(name);
@@ -48,7 +48,7 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
     console.error("[pool] CERTA_API_URL is not set; the waitlist cannot be saved.");
     return {
       status: "error",
-      message: "The waitlist is not available right now. Nothing was saved; try again later.",
+      message: "Sign-up is not available right now. Nothing was saved; try again later.",
     };
   }
 

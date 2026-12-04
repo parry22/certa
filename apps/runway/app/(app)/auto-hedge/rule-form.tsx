@@ -138,7 +138,7 @@ export function RuleForm({ limits, formKey }: { limits: AppLimits; formKey: stri
             <span className="text-ink">
               {moneyText(hedgedMinor(check.draft.amount, check.draft.hedgeBps), "EURC")}
             </span>{" "}
-            ({percentText(check.draft.hedgeBps)} of the payroll) from your sandbox wallet, maturing
+            ({percentText(check.draft.hedgeBps)} of the payroll) from your managed wallet, maturing
             on payday.
           </>
         ) : input.payroll ? (
@@ -157,7 +157,7 @@ export function RuleForm({ limits, formKey }: { limits: AppLimits; formKey: stri
       </div>
       <p className="text-[12px] text-ink-dim">
         Each lock takes a deposit and fee in USDC from the company wallet, like a lock you make by
-        hand. In the sandbox the faucet covers locks of a couple of hundred USDC, so start small.
+        hand, so keep enough USDC there for each run.
       </p>
     </form>
   );

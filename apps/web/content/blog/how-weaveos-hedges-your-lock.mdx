@@ -18,11 +18,8 @@ where the trade reduces an open position, then routes the rest by cost. In a sim
 this one rule cut margin transfers from 4,831 to 10.
 
 Margin at each venue is kept inside a 25–40% band, and each sweep tops it up before it sends
-any hedge order. On mainnet, margin comes from the pool through HedgeVault, capped at 20% of the
+any hedge order. Margin comes from the pool through HedgeVault, capped at 20% of the
 pool's assets in total and 5% a day. Losses are booked only when they are realised.
-
-On Arc testnet today the venues are mocks. A real venue adapter follows once venue access is
-confirmed.
 
 ## Funding is in the price
 

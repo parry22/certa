@@ -1,5 +1,5 @@
 /**
- * A lock's `reference`: your own label, stored by Certa only (never on-chain). The API's rules
+ * A lock's `reference`: your own label, stored by WeaveOS only (never on-chain). The API's rules
  * (LockReference in the spec): 1 to 100 characters, no control characters, no leading or
  * trailing spaces. We trim first, so only the length and control characters can fail; an empty
  * label means "no reference" and is left out of the request.

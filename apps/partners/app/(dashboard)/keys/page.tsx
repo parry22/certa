@@ -102,7 +102,7 @@ function SignedInWithKey({ s }: { s: Extract<Session, { kind: "key" }> }) {
 
       <Section
         title="Current key"
-        aside={<Badge tone="caution">{key.mode === "test" ? "Sandbox" : "Live"}</Badge>}
+        aside={<Badge tone="caution">{key.mode === "test" ? "Test" : "Live"}</Badge>}
       >
         <dl className="text-[14px]">
           <div className="flex justify-between gap-4 border-b border-line py-3">
@@ -113,9 +113,7 @@ function SignedInWithKey({ s }: { s: Extract<Session, { kind: "key" }> }) {
           </div>
           <div className="flex justify-between gap-4 py-3">
             <dt className="text-ink-muted">Mode</dt>
-            <dd className="text-ink">
-              {key.mode === "test" ? "test (sandbox, Arc testnet)" : "live"}
-            </dd>
+            <dd className="text-ink">{key.mode === "test" ? "test" : "live"}</dd>
           </div>
         </dl>
         <p className="mt-4 text-[13px] text-ink-muted">
@@ -132,7 +130,7 @@ function SignedInWithKey({ s }: { s: Extract<Session, { kind: "key" }> }) {
             <code className="font-mono-ui text-ink">POST /v1/api-keys</code> belong to an account
             session: a person signed in to the organisation, with a role.
             {google
-              ? " Sign in with Google to manage keys for an organisation you own. A key-based sandbox account is a separate organisation."
+              ? " Sign in with Google to manage keys for an organisation you own. An account created with an API key is a separate organisation."
               : " Account sign-in is not set up on this server."}
           </p>
           <div className="flex flex-wrap gap-3">
@@ -142,7 +140,7 @@ function SignedInWithKey({ s }: { s: Extract<Session, { kind: "key" }> }) {
               </Link>
             ) : (
               <Link href="/sign-in#signup" className="fyn-pill-light">
-                Create another sandbox account
+                Create another account
               </Link>
             )}
             <a href={docs("/reference")} className="fyn-pill-dark">

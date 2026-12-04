@@ -4,7 +4,7 @@
  * the sandbox) run its next payment now. Inputs are checked again here; errors come back in
  * plain words.
  */
-import type { Certa } from "@certa-fx/sdk";
+import type { WeaveOS } from "@weaveos/sdk";
 import { getCerta } from "../../../lib/certa";
 import { findCompany } from "../../../lib/company";
 import { appLimits } from "../../../lib/config";
@@ -15,7 +15,7 @@ import type { ActionResult, UserError } from "../../../lib/types";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_RE = /^[\x21-\x7E]{8,255}$/;
 
-async function signedIn(): Promise<Certa> {
+async function signedIn(): Promise<WeaveOS> {
   const certa = await getCerta();
   if (!certa) fail("NOT_SIGNED_IN", "You are signed out", "Sign in again to continue.");
   return certa;

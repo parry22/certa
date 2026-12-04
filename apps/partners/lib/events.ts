@@ -1,4 +1,4 @@
-import type { EventType } from "@certa-fx/sdk";
+import type { EventType } from "@weaveos/sdk";
 
 /** Every event type in the API spec, with what it means. */
 export const EVENT_TYPES = [

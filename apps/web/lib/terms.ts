@@ -14,7 +14,7 @@ export interface SiteTerms {
   maxPerLockUsdcMinor: string;
   minTenorSeconds: number;
   maxTenorSeconds: number;
-  /** Who the customer faces on a lock: "<product> (testnet)". */
+  /** Who the customer faces on a lock: the product name. */
   counterparty: string;
 }
 
@@ -45,7 +45,7 @@ export function siteTerms(): SiteTerms {
     maxPerLockUsdcMinor: c.risk.maxPerLockUsdcMinor.toString(),
     minTenorSeconds: c.pricing.minTenorSeconds,
     maxTenorSeconds: c.pricing.maxTenorSeconds,
-    counterparty: `${productName()} (testnet)`,
+    counterparty: productName(),
   };
 }
 

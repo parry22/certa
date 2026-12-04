@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   ConfigError,
+  DEFAULT_PRODUCT_NAME,
   loadConfig,
   localDeploymentsFile,
   mockPricesAllowed,
+  productName,
   publicConfig,
 } from "./index.js";
 
@@ -50,8 +52,15 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...base, CERTA_ADAPTER_KYB: "live" })).toThrow(ConfigError);
   });
 
+  it("names the product WeaveOS by default", () => {
+    expect(DEFAULT_PRODUCT_NAME).toBe("WeaveOS");
+    expect(loadConfig(base).productName).toBe("WeaveOS");
+    expect(productName({})).toBe("WeaveOS");
+  });
+
   it("renames the product from one value", () => {
     expect(loadConfig({ ...base, CERTA_PRODUCT_NAME: "Fixa" }).productName).toBe("Fixa");
+    expect(productName({ CERTA_PRODUCT_NAME: "Fixa" })).toBe("Fixa");
   });
 
   it("locks production unless ALLOW_MAINNET=true", () => {

@@ -1,5 +1,5 @@
 /**
- * A small client for the Certa API that the metrics time themselves: every call returns its
+ * A small client for the WeaveOS API that the metrics time themselves: every call returns its
  * status, body and duration, and refusals come back as data rather than exceptions. It waits
  * out a 429 as Retry-After says (up to two minutes) and retries 5xx and network errors with the
  * same Idempotency-Key, as the SDKs do.

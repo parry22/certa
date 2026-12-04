@@ -3,12 +3,12 @@
  *
  *   1. The route must exist in the OpenAPI spec (decision P10); the request is validated
  *      against it before any handler runs.
- *   2. Authentication: an API key, or a session for Certa's own apps (P4); then the scope.
+ *   2. Authentication: an API key, or a session for WeaveOS's own apps (P4); then the scope.
  *   3. A request limit per key or user (P11).
  *   4. POSTs claim their Idempotency-Key, run in one transaction with the stored response,
  *      and replay that response for 24 hours.
  *   5. Errors leave in one shape.
- *   6. A platform admin's request for another organisation (Certa-On-Behalf-Of) is audited:
+ *   6. A platform admin's request for another organisation (WeaveOS-On-Behalf-Of) is audited:
  *      one row per read, whatever it answered; a write is audited by its handler where it
  *      audits, else by the router, and a refused write by the router.
  */
@@ -81,6 +81,24 @@ export interface RouterDeps {
 }
 
 const NO_PRINCIPAL = undefined as unknown as Principal;
+
+/**
+ * Before the WeaveOS rename the request headers were `Certa-Organisation` and
+ * `Certa-On-Behalf-Of`, and the session cookie `certa_session`. Still read, so clients built
+ * on the old names keep working; the new names win when both are sent.
+ */
+const LEGACY_SESSION_COOKIE = "certa_session";
+const LEGACY_HEADERS = ["organisation", "on-behalf-of"] as const;
+
+/** Copy a legacy `certa-*` header to its `weaveos-*` name, before the spec validates it. */
+function adoptLegacyHeaders(req: FastifyRequest): void {
+  for (const h of LEGACY_HEADERS) {
+    const legacy = req.headers[`certa-${h}`];
+    if (legacy !== undefined && req.headers[`weaveos-${h}`] === undefined) {
+      req.headers[`weaveos-${h}`] = legacy;
+    }
+  }
+}
 
 function cookie(req: FastifyRequest, name: string): string | undefined {
   const raw = req.headers.cookie;
@@ -202,6 +220,7 @@ export class V1Router {
     transaction: boolean,
   ): Promise<Reply> {
     const now = this.d.now();
+    adoptLegacyHeaders(req);
     const problems = this.#validator.request(op.operationId, {
       params: req.params as Record<string, unknown>,
       query: req.query as Record<string, unknown>,
@@ -223,15 +242,16 @@ export class V1Router {
     let principal: Principal = NO_PRINCIPAL;
     let user: SessionUser | null = null;
     const bearer = header(req, "authorization")?.replace(/^Bearer\s+/i, "");
-    const onBehalfOf = header(req, "certa-on-behalf-of");
-    const sessionToken = cookie(req, SESSION_COOKIE);
+    const onBehalfOf = header(req, "weaveos-on-behalf-of");
+    const sessionToken = cookie(req, SESSION_COOKIE) ?? cookie(req, LEGACY_SESSION_COOKIE);
+    const organisation = header(req, "weaveos-organisation");
 
     if (access.kind !== "public") {
       if (bearer && access.kind === "principal") {
         if (onBehalfOf) {
           throw new AuthError(
             "FORBIDDEN",
-            "Certa-On-Behalf-Of works with a session, not an API key.",
+            "WeaveOS-On-Behalf-Of works with a session, not an API key.",
           );
         }
         if (bearer.startsWith("ct_")) {
@@ -249,9 +269,7 @@ export class V1Router {
         user = await auth.session(sessionToken);
         if (access.kind !== "user") {
           principal = await auth.member(user, {
-            ...(header(req, "certa-organisation")
-              ? { organisation: header(req, "certa-organisation")! }
-              : {}),
+            ...(organisation ? { organisation } : {}),
             ...(onBehalfOf ? { onBehalfOf } : {}),
           });
         }

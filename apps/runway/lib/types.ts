@@ -61,7 +61,7 @@ export interface QuoteInput {
   window?: import("./window").WindowChoice;
 }
 
-/** A drawdown Certa sent for the sandbox wallet: what moves, and what will be left. */
+/** A drawdown WeaveOS sent for the sandbox wallet: what moves, and what will be left. */
 export interface DrawdownView {
   usdcAmount: string;
   deliverAmount: string;

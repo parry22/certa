@@ -9,8 +9,7 @@
  */
 
 /** Shown wherever these results are. */
-export const HEDGE_DEMO_LABEL =
-  "Simulated hedging market following the live EUR/USD price; edgeX/Hibachi are not on Arc testnet yet";
+export const HEDGE_DEMO_LABEL = "Simulated hedging market following the live EUR/USD price";
 
 export interface ChartPoint {
   /** Share of the lock's life, 0 to 1. */

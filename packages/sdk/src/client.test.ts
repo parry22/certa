@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Certa, CertaError } from "./index.js";
+import { WeaveOS, WeaveOSError } from "./index.js";
 
 type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
 
@@ -30,11 +30,11 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 const apiError = (status: number, code: string) =>
   json(status, { code, message: `${code}!`, field: null, docsUrl: "d", requestId: "req_1" });
 
-describe("Certa client", () => {
+describe("WeaveOS client", () => {
   it("sends the key, a JSON body and an Idempotency-Key on POST", async () => {
     const { f, calls } = fakeFetch([json(201, { id: "q1" })]);
-    const certa = new Certa({ apiKey: "sk_test_x", baseUrl: "http://api.test/", fetch: f });
-    const q = await certa.quotes.create({
+    const weaveos = new WeaveOS({ apiKey: "sk_test_x", baseUrl: "http://api.test/", fetch: f });
+    const q = await weaveos.quotes.create({
       pair: "USDC/EURC",
       side: "sell_base",
       usdcNotional: "10000000",
@@ -56,19 +56,19 @@ describe("Certa client", () => {
       apiError(422, "PRICE_MOVED"),
       json(200, { partnerId: "0x01", payout: "0x02", active: true, submitted: [] }),
     ]);
-    const certa = new Certa({ apiKey: "sk_test_x", baseUrl: "http://api.test", fetch: f });
-    const l = await certa.locks.create({ quoteId: "q1", reference: "Payroll Jan 2027" });
+    const weaveos = new WeaveOS({ apiKey: "sk_test_x", baseUrl: "http://api.test", fetch: f });
+    const l = await weaveos.locks.create({ quoteId: "q1", reference: "Payroll Jan 2027" });
     expect(l.reference).toBe("Payroll Jan 2027");
     expect(JSON.parse(calls[0]!.body!)).toEqual({ quoteId: "q1", reference: "Payroll Jan 2027" });
-    await certa.locks.list({ reference: "Payroll Jan 2027" });
+    await weaveos.locks.list({ reference: "Payroll Jan 2027" });
     expect(calls[1]!.url).toBe("http://api.test/v1/locks?reference=Payroll+Jan+2027");
-    const preview = await certa.locks.cancel("l1", { previewOnly: true });
-    await expect(certa.locks.cancel("l1", { maxCost: preview.cost })).rejects.toMatchObject({
+    const preview = await weaveos.locks.cancel("l1", { previewOnly: true });
+    await expect(weaveos.locks.cancel("l1", { maxCost: preview.cost })).rejects.toMatchObject({
       code: "PRICE_MOVED",
       status: 422,
     });
     expect(JSON.parse(calls[3]!.body!)).toEqual({ maxCost: "1500" });
-    const a = await certa.sandbox.activatePartner({ payout: "0x02" });
+    const a = await weaveos.sandbox.activatePartner({ payout: "0x02" });
     expect(a.active).toBe(true);
     expect(calls[4]!.url).toBe("http://api.test/v1/sandbox/partner/activate");
     expect(JSON.parse(calls[4]!.body!)).toEqual({ payout: "0x02" });
@@ -80,8 +80,8 @@ describe("Certa client", () => {
       apiError(503, "UNAVAILABLE"),
       json(201, { id: "l1" }),
     ]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-    expect((await certa.locks.create({ quoteId: "q1" })).id).toBe("l1");
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    expect((await weaveos.locks.create({ quoteId: "q1" })).id).toBe("l1");
     expect(calls).toHaveLength(3);
     expect(new Set(calls.map((c) => c.headers["idempotency-key"])).size).toBe(1);
   });
@@ -91,10 +91,10 @@ describe("Certa client", () => {
       apiError(429, "RATE_LIMITED"),
       json(200, { data: [], hasMore: false, nextCursor: null }),
     ]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
     const t = Date.now();
     // Retry-After is in seconds; the fake answer has none, so the backoff (0.25–0.5 s) applies.
-    await certa.customers.list();
+    await weaveos.customers.list();
     expect(calls).toHaveLength(2);
     expect(Date.now() - t).toBeGreaterThanOrEqual(200);
   });
@@ -107,9 +107,9 @@ describe("Certa client", () => {
         { "retry-after": "86000" },
       ),
     ]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
     const t = Date.now();
-    await expect(certa.sandbox.faucet({ customerId: "c1" })).rejects.toMatchObject({
+    await expect(weaveos.sandbox.faucet({ customerId: "c1" })).rejects.toMatchObject({
       status: 429,
       code: "RATE_LIMITED",
     });
@@ -117,19 +117,19 @@ describe("Certa client", () => {
     expect(Date.now() - t).toBeLessThan(1_000);
   });
 
-  it("does not retry a refusal, and throws it as a CertaError", async () => {
+  it("does not retry a refusal, and throws it as a WeaveOSError", async () => {
     const { f, calls } = fakeFetch([apiError(422, "QUOTE_EXPIRED")]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-    const err = await certa.locks.create({ quoteId: "q1" }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(CertaError);
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const err = await weaveos.locks.create({ quoteId: "q1" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WeaveOSError);
     expect(err).toMatchObject({ status: 422, code: "QUOTE_EXPIRED", requestId: "req_1" });
     expect(calls).toHaveLength(1);
   });
 
   it("gives up after maxRetries", async () => {
     const { f, calls } = fakeFetch([apiError(500, "INTERNAL"), apiError(500, "INTERNAL")]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f, maxRetries: 1 });
-    await expect(certa.quotes.get("q")).rejects.toMatchObject({ status: 500, code: "INTERNAL" });
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f, maxRetries: 1 });
+    await expect(weaveos.quotes.get("q")).rejects.toMatchObject({ status: 500, code: "INTERNAL" });
     expect(calls).toHaveLength(2);
   });
 
@@ -138,9 +138,9 @@ describe("Certa client", () => {
       json(200, { data: [{ id: "a" }, { id: "b" }], hasMore: true, nextCursor: "b" }),
       json(200, { data: [{ id: "c" }], hasMore: false, nextCursor: null }),
     ]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
     const ids: string[] = [];
-    for await (const c of certa.paginate((p) => certa.customers.list({ ...p, limit: 2 }))) {
+    for await (const c of weaveos.paginate((p) => weaveos.customers.list({ ...p, limit: 2 }))) {
       ids.push(c.id);
     }
     expect(ids).toEqual(["a", "b", "c"]);
@@ -153,16 +153,16 @@ describe("Certa client", () => {
       apiError(409, "IDEMPOTENCY_KEY_IN_USE"),
       json(201, { id: "l1" }),
     ]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-    expect((await certa.locks.create({ quoteId: "q1" })).id).toBe("l1");
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    expect((await weaveos.locks.create({ quoteId: "q1" })).id).toBe("l1");
     expect(calls).toHaveLength(2);
     expect(new Set(calls.map((c) => c.headers["idempotency-key"])).size).toBe(1);
   });
 
   it("does not retry other 409s", async () => {
     const { f, calls } = fakeFetch([apiError(409, "QUOTE_USED")]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-    await expect(certa.locks.create({ quoteId: "q1" })).rejects.toMatchObject({
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    await expect(weaveos.locks.create({ quoteId: "q1" })).rejects.toMatchObject({
       status: 409,
       code: "QUOTE_USED",
     });
@@ -175,8 +175,8 @@ describe("Certa client", () => {
     Object.defineProperty(proto, "size", { configurable: true, get: () => undefined });
     try {
       const { f, calls } = fakeFetch([json(200, { data: [], hasMore: false, nextCursor: null })]);
-      const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-      await certa.locks.list({ limit: 5, status: "active" });
+      const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+      await weaveos.locks.list({ limit: 5, status: "active" });
       const q = new URL(calls[0]!.url).searchParams;
       expect([q.get("limit"), q.get("status")]).toEqual(["5", "active"]);
     } finally {
@@ -187,8 +187,8 @@ describe("Certa client", () => {
 
   it("leaves the query string off when there are no params", async () => {
     const { f, calls } = fakeFetch([json(200, { data: [], hasMore: false, nextCursor: null })]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-    await certa.locks.list();
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    await weaveos.locks.list();
     expect(calls[0]!.url).toBe("http://x/v1/locks");
   });
 
@@ -198,11 +198,11 @@ describe("Certa client", () => {
 
     it("throws SECRET_NOT_REPLAYED when a webhook create is replayed without its secret", async () => {
       const { f } = fakeFetch([apiError(503, "UNAVAILABLE"), replayed(201, { id: "we_1" })]);
-      const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-      const err = await certa.webhooks
+      const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+      const err = await weaveos.webhooks
         .create({ url: "https://example.com/h", events: ["lock.settled"] })
         .catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(CertaError);
+      expect(err).toBeInstanceOf(WeaveOSError);
       expect(err).toMatchObject({ code: "SECRET_NOT_REPLAYED" });
       expect((err as Error).message).toMatch(/does not repeat one-time secrets/);
       expect((err as Error).message).toMatch(/we_1/);
@@ -210,17 +210,17 @@ describe("Certa client", () => {
 
     it("throws SECRET_NOT_REPLAYED when a secret rotation is replayed without the secret", async () => {
       const { f } = fakeFetch([replayed(200, { id: "we_1" })]);
-      const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-      await expect(certa.webhooks.rotateSecret("we_1")).rejects.toMatchObject({
+      const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+      await expect(weaveos.webhooks.rotateSecret("we_1")).rejects.toMatchObject({
         code: "SECRET_NOT_REPLAYED",
       });
     });
 
     it("throws SECRET_NOT_REPLAYED when a customer token is replayed without the token", async () => {
       const { f } = fakeFetch([replayed(201, { id: "ct_1", expiresAt: "x" })]);
-      const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
+      const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
       await expect(
-        certa.customerTokens.create({ customerId: "c1", origin: "https://shop.example" }),
+        weaveos.customerTokens.create({ customerId: "c1", origin: "https://shop.example" }),
       ).rejects.toMatchObject({ code: "SECRET_NOT_REPLAYED" });
     });
 
@@ -229,10 +229,10 @@ describe("Certa client", () => {
         json(201, { id: "we_1", secret: "whsec_a" }),
         replayed(201, { id: "ct_1", token: "ct_secret" }),
       ]);
-      const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-      const w = await certa.webhooks.create({ url: "https://e.com/h", events: ["lock.settled"] });
+      const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+      const w = await weaveos.webhooks.create({ url: "https://e.com/h", events: ["lock.settled"] });
       expect(w.secret).toBe("whsec_a");
-      const t = await certa.customerTokens.create({ customerId: "c1", origin: "https://e.com" });
+      const t = await weaveos.customerTokens.create({ customerId: "c1", origin: "https://e.com" });
       expect(t.token).toBe("ct_secret");
     });
   });
@@ -253,8 +253,8 @@ describe("Certa client", () => {
         nextCursor: null,
       }),
     ]);
-    const certa = new Certa({ apiKey: "k", baseUrl: "http://x", fetch: f });
-    const e = await certa.events.waitFor(
+    const weaveos = new WeaveOS({ apiKey: "k", baseUrl: "http://x", fetch: f });
+    const e = await weaveos.events.waitFor(
       "lock.settled",
       (ev) => (ev.data as { id: string }).id === "mine",
       { intervalMs: 1 },
@@ -267,12 +267,12 @@ describe("Certa client", () => {
     const me = { id: "u1", email: "a@example.com", platformAdmin: false, organisations: [] };
     const { f, calls } = fakeFetch([
       json(201, me, {
-        "set-cookie": "certa_session=abc123; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800",
+        "set-cookie": "weaveos_session=abc123; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800",
       }),
       json(201, me, { "idempotent-replayed": "true" }),
       apiError(401, "UNAUTHORIZED"),
     ]);
-    const r = await Certa.signInWithGoogle(
+    const r = await WeaveOS.signInWithGoogle(
       "http://api.test/",
       { idToken: "h.p.s" },
       { fetch: f, forwardedFor: "203.0.113.7" },
@@ -284,10 +284,10 @@ describe("Certa client", () => {
     expect(JSON.parse(calls[0]!.body!)).toEqual({ idToken: "h.p.s" });
     // A replay carries no cookie: never treated as signed in.
     await expect(
-      Certa.signInWithGoogle("http://api.test", { idToken: "h.p.s" }, { fetch: f }),
+      WeaveOS.signInWithGoogle("http://api.test", { idToken: "h.p.s" }, { fetch: f }),
     ).rejects.toMatchObject({ code: "SECRET_NOT_REPLAYED" });
     await expect(
-      Certa.signInWithGoogle("http://api.test", { idToken: "h.p.s" }, { fetch: f }),
+      WeaveOS.signInWithGoogle("http://api.test", { idToken: "h.p.s" }, { fetch: f }),
     ).rejects.toMatchObject({ status: 401, code: "UNAUTHORIZED" });
   });
 
@@ -305,24 +305,26 @@ describe("Certa client", () => {
       json(200, { data: [key] }),
       json(200, { signedOut: true }),
     ]);
-    const certa = new Certa({
+    const weaveos = new WeaveOS({
       session: { token: "tok en", organisation: "org-1" },
       baseUrl: "http://api.test",
       fetch: f,
     });
-    expect((await certa.apiKeys.create({ name: "server", scopes: ["read"] })).secret).toBe(
+    expect((await weaveos.apiKeys.create({ name: "server", scopes: ["read"] })).secret).toBe(
       "sk_test_secret",
     );
-    expect(calls[0]!.headers.cookie).toBe("certa_session=tok%20en");
-    expect(calls[0]!.headers["certa-organisation"]).toBe("org-1");
+    expect(calls[0]!.headers.cookie).toBe("weaveos_session=tok%20en");
+    expect(calls[0]!.headers["weaveos-organisation"]).toBe("org-1");
     expect(calls[0]!.headers.authorization).toBeUndefined();
-    await expect(certa.apiKeys.create({ name: "server", scopes: ["read"] })).rejects.toMatchObject({
+    await expect(
+      weaveos.apiKeys.create({ name: "server", scopes: ["read"] }),
+    ).rejects.toMatchObject({
       code: "SECRET_NOT_REPLAYED",
     });
-    expect((await certa.apiKeys.list()).data).toHaveLength(1);
-    expect(await certa.account.signOut()).toEqual({ signedOut: true });
+    expect((await weaveos.apiKeys.list()).data).toHaveLength(1);
+    expect(await weaveos.account.signOut()).toEqual({ signedOut: true });
     expect(calls[3]!.method).toBe("DELETE");
-    expect(() => new Certa({ apiKey: "k", session: { token: "t" } })).toThrow(/not both/);
-    expect(() => new Certa({})).toThrow(/apiKey/);
+    expect(() => new WeaveOS({ apiKey: "k", session: { token: "t" } })).toThrow(/not both/);
+    expect(() => new WeaveOS({})).toThrow(/apiKey/);
   });
 });

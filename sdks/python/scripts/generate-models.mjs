@@ -1,4 +1,4 @@
-// Generate certa/models.py (TypedDicts) from packages/api-spec/openapi.yaml.
+// Generate weaveos/models.py (TypedDicts) from packages/api-spec/openapi.yaml.
 // Run from the repo root: node sdks/python/scripts/generate-models.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -66,7 +66,7 @@ const PY_KEYWORDS = new Set(
 );
 
 const lines = [
-  '"""Types of the Certa API, generated from its OpenAPI spec. Do not edit by hand."""',
+  '"""Types of the WeaveOS API, generated from its OpenAPI spec. Do not edit by hand."""',
   "",
   "from __future__ import annotations",
   "",
@@ -105,4 +105,4 @@ for (const [name, s] of Object.entries(schemas)) {
   for (const [k, v] of entries) lines.push(`    ${k}: ${field(k, v)}`);
 }
 writeFileSync(new URL("../certa/models.py", import.meta.url), lines.join("\n") + "\n");
-console.log(`certa/models.py: ${Object.keys(schemas).length} types`);
+console.log(`weaveos/models.py: ${Object.keys(schemas).length} types`);

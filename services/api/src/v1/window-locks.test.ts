@@ -313,7 +313,7 @@ describe.skipIf(!url)("/v1 window locks", { timeout: 60_000 }, () => {
     expect(decoded.args[0]).toBe(onchainId);
   });
 
-  it("sends a managed drawdown from the customer's Certa-held wallet", async () => {
+  it("sends a managed drawdown from the customer's WeaveOS-held wallet", async () => {
     const q = await windowQuote({
       customerId: managed.id,
       wallet: managed.wallet,

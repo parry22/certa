@@ -183,7 +183,7 @@ export function PricingWorkbench({
               <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
                 <span className="text-sm font-medium text-white">Indicative Quote</span>
                 <span className="font-mono-ui text-[11px] tracking-[0.12em] text-[#8c8c8c] uppercase">
-                  {quote.source === "api" ? "SANDBOX /v1/rates" : `ECB REF · ${rateDate}`}
+                  {quote.source === "api" ? "LIVE /v1/rates" : `ECB REF · ${rateDate}`}
                 </span>
               </div>
 

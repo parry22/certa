@@ -1,10 +1,11 @@
 /**
- * Account routes for Certa's own apps (decision P4): Google sign-in (magic links are kept but
+ * Account routes for WeaveOS's own apps (decision P4): Google sign-in (magic links are kept but
  * have no email sender), the session, the signed-in user, organisations and API keys. API keys
  * cannot reach these: a leaked key can never mint another key.
  */
 import { randomBytes } from "node:crypto";
 import type { EmailSender } from "@certa/adapters";
+import { productName } from "@certa/config";
 import {
   Auth,
   GoogleUnavailableError,
@@ -104,8 +105,8 @@ export function registerAccount(r: V1Router, d: AccountDeps): void {
       const link = `${d.appUrl}/sign-in?token=${encodeURIComponent(token)}`;
       await d.email.send({
         to: c.body.email.trim().toLowerCase(),
-        subject: "Your Certa sign-in link",
-        text: `Sign in to Certa: ${link}\n\nThe link works once, for 15 minutes. If you did not ask for it, ignore this email.`,
+        subject: `Your ${productName()} sign-in link`,
+        text: `Sign in to ${productName()}: ${link}\n\nThe link works once, for 15 minutes. If you did not ask for it, ignore this email.`,
       });
     }
     return { status: 202, body: { sent: true } };

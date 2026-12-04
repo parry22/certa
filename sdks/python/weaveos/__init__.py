@@ -1,15 +1,15 @@
-"""Certa: guaranteed-rate USDC/EURC locks on Arc."""
+"""WeaveOS Python client: guaranteed-rate USDC/EURC locks on Arc."""
 
-from .client import DEFAULT_BASE_URL, Certa, GoogleSignIn
-from .errors import CertaError
+from .client import DEFAULT_BASE_URL, GoogleSignIn, WeaveOS
+from .errors import WeaveOSError
 from .webhooks import SIGNATURE_HEADER, construct_event, verify_webhook
 
 __all__ = [
     "DEFAULT_BASE_URL",
     "SIGNATURE_HEADER",
-    "Certa",
-    "CertaError",
     "GoogleSignIn",
+    "WeaveOS",
+    "WeaveOSError",
     "construct_event",
     "verify_webhook",
 ]

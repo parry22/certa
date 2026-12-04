@@ -33,7 +33,7 @@ type CustomerBody = {
   managedWallet?: boolean;
 };
 
-/** Sandbox wallets that Certa holds (P3) exist only where there is no real money. */
+/** Sandbox wallets that WeaveOS holds (P3) exist only where there is no real money. */
 export const managedWalletsAllowed = (env: string) => env === "local" || env === "sandbox";
 
 export function registerCustomers(r: V1Router, d: CustomerDeps): void {
@@ -70,7 +70,7 @@ export function registerCustomers(r: V1Router, d: CustomerDeps): void {
         throw new ApiError(
           422,
           "NOT_AVAILABLE_IN_MODE",
-          "Certa-held wallets are a sandbox feature (testnet only).",
+          "WeaveOS-held wallets are a sandbox feature (sk_test_ keys only).",
           "managedWallet",
         );
       }

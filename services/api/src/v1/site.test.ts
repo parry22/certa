@@ -157,10 +157,10 @@ describe.skipIf(!url)("/v1/site/interest", { timeout: 60_000 }, () => {
     const res = await h.app.inject({
       method: "OPTIONS",
       url: "/v1/site/interest",
-      headers: { origin: "https://certa.example", "access-control-request-method": "POST" },
+      headers: { origin: "https://weaveos.xyz", "access-control-request-method": "POST" },
     });
     expect(res.statusCode).toBe(204);
-    expect(res.headers["access-control-allow-origin"]).toBe("https://certa.example");
+    expect(res.headers["access-control-allow-origin"]).toBe("https://weaveos.xyz");
   });
 });
 

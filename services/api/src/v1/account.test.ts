@@ -81,7 +81,7 @@ describe.skipIf(!url)("/v1 account routes", { timeout: 30_000 }, () => {
     expect(s.statusCode).toBe(201);
     conforms("createSession", s);
     const cookie = String(s.headers["set-cookie"]);
-    expect(cookie).toMatch(/^certa_session=[A-Za-z0-9]+; Path=\/; HttpOnly; SameSite=Lax/);
+    expect(cookie).toMatch(/^weaveos_session=[A-Za-z0-9]+; Path=\/; HttpOnly; SameSite=Lax/);
     expect(cookie).not.toContain("Secure"); // local http only
     // The link works once.
     const again = await post("/v1/auth/session", { token });
@@ -130,7 +130,7 @@ describe.skipIf(!url)("/v1 account routes", { timeout: 30_000 }, () => {
     const mine = (await app.inject({ method: "GET", url: "/v1/me", headers: { cookie } })).json();
     expect(mine.organisations).toHaveLength(1);
 
-    const inOrg = { cookie, "certa-organisation": o.id };
+    const inOrg = { cookie, "weaveos-organisation": o.id };
     const keyIdem = randomUUID();
     const created = await post(
       "/v1/api-keys",
@@ -159,11 +159,23 @@ describe.skipIf(!url)("/v1 account routes", { timeout: 30_000 }, () => {
     expect(conforms("listApiKeys", list).data.map((x: { id: string }) => x.id)).toEqual([k.id]);
     expect(list.body).not.toContain(k.secret);
 
+    // Clients built before the WeaveOS rename send certa_session and Certa-Organisation.
+    const legacy = await app.inject({
+      method: "GET",
+      url: "/v1/api-keys",
+      headers: {
+        cookie: cookie.replace(/^weaveos_session=/, "certa_session="),
+        "certa-organisation": o.id,
+      },
+    });
+    expect(legacy.statusCode, legacy.body).toBe(200);
+    expect(legacy.json().data.map((x: { id: string }) => x.id)).toEqual([k.id]);
+
     // An API key cannot reach account routes (session only), so it cannot mint keys.
     const byKey = await post(
       "/v1/api-keys",
       { name: "x", scopes: ["admin"] },
-      { authorization: `Bearer ${k.secret}`, "certa-organisation": o.id },
+      { authorization: `Bearer ${k.secret}`, "weaveos-organisation": o.id },
     );
     expect(byKey.statusCode).toBe(401);
     conforms("createApiKey", byKey);
@@ -172,7 +184,7 @@ describe.skipIf(!url)("/v1 account routes", { timeout: 30_000 }, () => {
     const other = await post(
       "/v1/api-keys",
       { name: "x", scopes: ["read"] },
-      { cookie, "certa-organisation": randomUUID() },
+      { cookie, "weaveos-organisation": randomUUID() },
     );
     expect(other.statusCode).toBe(403);
     conforms("createApiKey", other);

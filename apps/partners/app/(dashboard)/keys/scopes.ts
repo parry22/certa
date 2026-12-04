@@ -1,4 +1,4 @@
-import type { Scope } from "@certa-fx/sdk";
+import type { Scope } from "@weaveos/sdk";
 
 /** The scopes a new key can hold, with what each allows (as the API checks them). */
 export const KEY_SCOPES: Array<{ scope: Scope; label: string }> = [

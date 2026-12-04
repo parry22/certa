@@ -72,7 +72,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <Link href="/changelog">Changelog</Link>
             <Link href="/errors">Errors</Link>
             <Link href="/sandbox-terms">Sandbox terms</Link>
-            <span>Sandbox runs on Arc testnet with test tokens only.</span>
           </div>
         </footer>
         <Umami />

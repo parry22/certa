@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { Certa, CertaError } from "@certa-fx/sdk";
+import { WeaveOS, WeaveOSError } from "@weaveos/sdk";
 import {
   CUSTOMER_COOKIE,
   KEY_COOKIE,
@@ -23,7 +23,7 @@ import {
 /**
  * Google sends the browser back here with a one-time code. Check the state against this
  * browser's flow cookie, exchange the code (with the PKCE verifier) for an ID token, and swap
- * that for a Certa session. Then choose the organisation: the only one, or ask.
+ * that for a WeaveOS session. Then choose the organisation: the only one, or ask.
  */
 export async function GET(request: NextRequest) {
   const origin = appOrigin();
@@ -45,10 +45,10 @@ export async function GET(request: NextRequest) {
   const code = p.get("code");
   if (!code) return to("/sign-in?reason=google_failed");
 
-  let signedIn: Awaited<ReturnType<typeof Certa.signInWithGoogle>>;
+  let signedIn: Awaited<ReturnType<typeof WeaveOS.signInWithGoogle>>;
   try {
     const idToken = await exchangeCode(client, origin, code, flow);
-    signedIn = await Certa.signInWithGoogle(
+    signedIn = await WeaveOS.signInWithGoogle(
       apiUrl(),
       { idToken },
       { forwardedFor: visitorIp(request.headers), timeoutMs: 20_000 },
@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
   } catch (e) {
     console.error("[runway] Google sign-in failed:", e instanceof Error ? e.message : String(e));
     const reason =
-      e instanceof CertaError
+      e instanceof WeaveOSError
         ? e.status === 401
           ? "google_refused"
           : "google_unavailable"

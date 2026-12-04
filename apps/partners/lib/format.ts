@@ -230,7 +230,7 @@ const SRI_RE = /^sha(256|384|512)-[A-Za-z0-9+/]+={0,2}$/;
 /**
  * Where the Lock button's script is served from: `NEXT_PUBLIC_CERTA_WIDGET_URL` (an https URL,
  * or http on localhost), with `NEXT_PUBLIC_CERTA_WIDGET_INTEGRITY` as its SRI hash if set.
- * Null until @certa-fx/widget is published somewhere we control: no snippet points at a guess.
+ * Null until @weaveos/widget is published somewhere we control: no snippet points at a guess.
  */
 export function widgetScript(
   env: Record<string, string | undefined> = {
@@ -255,7 +255,7 @@ export function widgetScript(
 
 /** Shown instead of the snippet while there is no widget script URL. */
 export const WIDGET_UNPUBLISHED_NOTE =
-  "The widget script URL is set when @certa-fx/widget is published.";
+  "The widget script URL is set when @weaveos/widget is published.";
 
 /**
  * The script-tag install of the Lock button, filled in for one customer token. Null when no
@@ -275,23 +275,23 @@ export function widgetSnippet(o: {
     ? ` integrity="${o.script.integrity}" crossorigin="anonymous"`
     : "";
   return `<script src="${o.script.src}"${sri}></script>
-<certa-lock-button
+<weaveos-lock-button
   api-url="${o.apiUrl}"
   token="${o.token}"
   customer-id="${o.customerId}"
   amount="${o.amountMinor ?? "10000000"}"
   tenor="${o.tenorSeconds ?? 604800}"
   counterparty="${o.counterparty}"
-></certa-lock-button>
+></weaveos-lock-button>
 <script>
-  document.querySelector("certa-lock-button").addEventListener("certa-locked", (e) => {
+  document.querySelector("weaveos-lock-button").addEventListener("weaveos-locked", (e) => {
     console.log("locked", e.detail.lockId);
   });
 </script>`;
 }
 
 /** Verifying a webhook with the SDK, for the webhooks page. */
-export const VERIFY_SNIPPET = `import { constructEvent } from "@certa-fx/sdk";
+export const VERIFY_SNIPPET = `import { constructEvent } from "@weaveos/sdk";
 
 // A route handler: read the raw body before any JSON parsing.
 export async function POST(request: Request) {
@@ -299,7 +299,7 @@ export async function POST(request: Request) {
   try {
     const event = await constructEvent(
       rawBody,
-      request.headers.get("certa-signature"),
+      request.headers.get("weaveos-signature"),
       process.env.CERTA_WEBHOOK_SECRET!, // during a rotation: [newSecret, oldSecret]
     );
     // handle event.type, event.data …

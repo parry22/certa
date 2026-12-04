@@ -219,7 +219,7 @@ function installCors(app: FastifyInstance, trusted: string[]) {
       void reply.header("Access-Control-Allow-Methods", "GET, POST, DELETE");
       void reply.header(
         "Access-Control-Allow-Headers",
-        "Authorization, Content-Type, Idempotency-Key, Certa-Organisation",
+        "Authorization, Content-Type, Idempotency-Key, WeaveOS-Organisation, Certa-Organisation",
       );
       void reply.header("Access-Control-Max-Age", "600");
       return reply.code(204).send();

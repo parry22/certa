@@ -31,12 +31,12 @@ describe("blog draft filter (W12)", () => {
   it("publishes both posts, approved by the owner on 4 Dec 2026 (D7)", () => {
     expect(POSTS.map((p) => [p.slug, p.published])).toEqual([
       ["why-stablecoin-businesses-need-fx-certainty", true],
-      ["how-certa-hedges-your-lock", true],
+      ["how-weaveos-hedges-your-lock", true],
     ]);
     expect(
       visiblePosts(POSTS, false)
         .map((p) => p.slug)
         .sort(),
-    ).toEqual(["how-certa-hedges-your-lock", "why-stablecoin-businesses-need-fx-certainty"]);
+    ).toEqual(["how-weaveos-hedges-your-lock", "why-stablecoin-businesses-need-fx-certainty"]);
   });
 });

@@ -9,7 +9,7 @@
  * lock-speed: createLock submitted to its receipt on Arc, for SPEED_LOCKS locks (default 3) the
  *   wallet signs. Target: p95 under 2 s. The time to the API reporting the lock `active` is
  *   shown too; for an `unsigned` lock it waits for the indexer (every 15 s in the hosted
- *   sandbox). With METRICS_SPEED_MANAGED_CUSTOMER_ID (a sandbox customer with a Certa-held
+ *   sandbox). With METRICS_SPEED_MANAGED_CUSTOMER_ID (a sandbox customer with a WeaveOS-held
  *   wallet holding at least 2 USDC) it also times one managed lock: POST /v1/locks answers once
  *   the receipt is in, already `active` with `confirmedAt` (needs the API with the receipt fast
  *   path). The locks are time-travelled to maturity afterwards so their funds come back.
@@ -49,7 +49,7 @@ await guard([quotes, locks], async (saved) => {
   const api = new Api(apiUrl(), apiKey(), log);
   const wallet = new Wallet(chain, privateKey("METRICS_WALLET_PRIVATE_KEY", "the customer wallet"));
   const notional = bigintEnv("SPEED_NOTIONAL_MINOR", 1_000_000n);
-  const customerId = await ensureCustomer(api, wallet.address, "Certa metrics");
+  const customerId = await ensureCustomer(api, wallet.address, "WeaveOS metrics");
 
   // ---- Quote latency
   {
@@ -158,7 +158,7 @@ async function managed(api: Api, customerId: string, notional: bigint, opened: s
     "GET",
     `/v1/customers/${customerId}`,
   );
-  if (!c.managedWallet) return locks.fail(`customer ${customerId} has no Certa-held wallet`);
+  if (!c.managedWallet) return locks.fail(`customer ${customerId} has no WeaveOS-held wallet`);
   const q = await quote(api, null, {
     customerId,
     side: "sell_base",

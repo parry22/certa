@@ -1,13 +1,13 @@
 // Lock the rate for an invoice: register the customer, quote for the due date, lock with the
 // customer's own wallet. The guide shows the regions of this file;
-// `pnpm --filter @certa/docs-site typecheck` checks it against @certa-fx/sdk. To run it, replace
+// `pnpm --filter @certa/docs-site typecheck` checks it against @weaveos/sdk. To run it, replace
 // `wallet` with your wallet library (viem, ethers…), save as invoice.mts, then:
-// CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… npx tsx invoice.mts
-import { Certa } from "@certa-fx/sdk";
+// WEAVEOS_API_URL=https://… WEAVEOS_API_KEY=sk_test_… npx tsx invoice.mts
+import { WeaveOS } from "@weaveos/sdk";
 
-const certa = new Certa({
-  apiKey: process.env.CERTA_API_KEY!,
-  baseUrl: process.env.CERTA_API_URL!,
+const weaveos = new WeaveOS({
+  apiKey: process.env.WEAVEOS_API_KEY!,
+  baseUrl: process.env.WEAVEOS_API_URL!,
 });
 
 /** Your wallet code: the customer's wallet, which signs and sends each transaction. */
@@ -16,19 +16,19 @@ declare const wallet: {
 };
 
 // #region customer
-const customer = await certa.customers.create({
+const customer = await weaveos.customers.create({
   name: "Acme GmbH",
   country: "DE",
   wallets: ["0xCustomerWallet…"],
 });
-await certa.customers.startKyb(customer.id, { company: "Acme GmbH", country: "DE" });
+await weaveos.customers.startKyb(customer.id, { company: "Acme GmbH", country: "DE" });
 // #endregion
 
-await certa.customers.waitForKyb(customer.id);
+await weaveos.customers.waitForKyb(customer.id);
 
 // #region quote
 // prettier-ignore
-const quote = await certa.quotes.create({
+const quote = await weaveos.quotes.create({
   pair: "USDC/EURC",
   side: "sell_base",                 // the customer delivers USDC, receives EURC
   usdcNotional: "9500000000",        // 9,500 USDC in minor units
@@ -40,12 +40,12 @@ const quote = await certa.quotes.create({
 // #endregion
 
 // #region lock
-const lock = await certa.locks.create({ quoteId: quote.id, execution: "unsigned" });
+const lock = await weaveos.locks.create({ quoteId: quote.id, execution: "unsigned" });
 for (const tx of lock.transactions) {
   // Send each with the customer's wallet, in order: approve, then createLock.
   await wallet.sendTransaction({ to: tx.to, data: tx.data, value: BigInt(tx.value) });
 }
-const active = await certa.locks.waitFor(lock.id, ["active", "expired"]);
+const active = await weaveos.locks.waitFor(lock.id, ["active", "expired"]);
 // #endregion
 
 console.log(`Lock ${active.id} is ${active.status}.`);

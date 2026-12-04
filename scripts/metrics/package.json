@@ -2,7 +2,7 @@
   "name": "@certa/metrics",
   "version": "0.0.0",
   "private": true,
-  "description": "Scripts that prove the testnet success metrics against a Certa API (the hosted sandbox by default) and write docs/metrics/report.md.",
+  "description": "Scripts that prove the testnet success metrics against a WeaveOS API (the hosted sandbox by default) and write docs/metrics/report.md.",
   "type": "module",
   "scripts": {
     "all": "tsx run-all.ts",
@@ -21,7 +21,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@certa-fx/sdk": "workspace:*",
+    "@weaveos/sdk": "workspace:*",
     "@certa/config": "workspace:*",
     "viem": "2.58.8"
   },

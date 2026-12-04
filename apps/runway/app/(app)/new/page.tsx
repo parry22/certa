@@ -60,7 +60,7 @@ export default async function NewLockPage({
           {company
             ? company.managedWallet
               ? "Your company's business checks are not approved yet, so quotes will be refused."
-              : "Your company has no sandbox wallet for the app to sign with."
+              : "Your company has no managed wallet for the app to sign with."
             : "Set up your company first: quotes are made for it."}{" "}
           <Link href="/account" className="underline underline-offset-4">
             Open Account

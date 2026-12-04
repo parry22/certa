@@ -356,7 +356,7 @@ export function harness(
     const k = await post(
       "/v1/api-keys",
       { name: "server", scopes: ["read", "quote", "lock", "admin"] },
-      { cookie, "certa-organisation": orgId },
+      { cookie, "weaveos-organisation": orgId },
     );
     const key = k.json().secret as string;
     return { cookie, orgId, key, auth: { authorization: `Bearer ${key}` } };

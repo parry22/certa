@@ -1,19 +1,19 @@
 /**
- * <certa-lock-button>: shows a guaranteed rate for one payment and locks it on a click.
+ * <weaveos-lock-button>: shows a guaranteed rate for one payment and locks it on a click.
  *
- *   <certa-lock-button
- *     api-url="https://sandbox.example.com" token="ct_test_…" customer-id="…"
+ *   <weaveos-lock-button
+ *     api-url="https://sandbox-api.weaveos.xyz" token="ct_test_…" customer-id="…"
  *     pair="USDC/EURC" side="sell_base" amount="10000000" tenor="604800"
- *     theme="auto" terms-url="https://…" counterparty="Certa (testnet)">
- *   </certa-lock-button>
+ *     theme="auto" terms-url="https://…" counterparty="WeaveOS">
+ *   </weaveos-lock-button>
  *
  * The token is a customer token from your server (POST /v1/customer-tokens), never an API key.
- * Events: `certa-locked` (detail: { lockId, lock }), `certa-error` (detail: { code, message }).
+ * Events: `weaveos-locked` (detail: { lockId, lock }), `weaveos-error` (detail: { code, message }).
  * Properties: `onLocked(lock)`, and for `execution="unsigned"`, `onTransactions(txs)`, which
  * signs and sends the transactions with your wallet and resolves when they are sent.
  *
- * Theming: CSS custom properties on the element (--certa-accent, --certa-bg, --certa-fg,
- * --certa-muted, --certa-border, --certa-radius, --certa-font), and theme="light|dark|auto".
+ * Theming: CSS custom properties on the element (--weaveos-accent, --weaveos-bg, --weaveos-fg,
+ * --weaveos-muted, --weaveos-border, --weaveos-radius, --weaveos-font), and theme="light|dark|auto".
  */
 
 export interface WidgetTransaction {
@@ -74,63 +74,63 @@ const ATTRS = [
 
 const STYLE = `
 :host {
-  --certa-accent: #1f5eff;
-  --certa-accent-fg: #ffffff;
-  --certa-bg: #ffffff;
-  --certa-fg: #14161a;
-  --certa-muted: #5b6270;
-  --certa-border: #d8dce3;
-  --certa-radius: 12px;
-  --certa-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --weaveos-accent: #1f5eff;
+  --weaveos-accent-fg: #ffffff;
+  --weaveos-bg: #ffffff;
+  --weaveos-fg: #14161a;
+  --weaveos-muted: #5b6270;
+  --weaveos-border: #d8dce3;
+  --weaveos-radius: 12px;
+  --weaveos-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   display: block;
   max-width: 420px;
-  font-family: var(--certa-font);
-  color: var(--certa-fg);
+  font-family: var(--weaveos-font);
+  color: var(--weaveos-fg);
 }
 :host([theme="dark"]) {
-  --certa-accent: #6b95ff;
-  --certa-accent-fg: #0b0d12;
-  --certa-bg: #15181f;
-  --certa-fg: #eef0f4;
-  --certa-muted: #a3aab8;
-  --certa-border: #2c313c;
+  --weaveos-accent: #6b95ff;
+  --weaveos-accent-fg: #0b0d12;
+  --weaveos-bg: #15181f;
+  --weaveos-fg: #eef0f4;
+  --weaveos-muted: #a3aab8;
+  --weaveos-border: #2c313c;
 }
 @media (prefers-color-scheme: dark) {
   :host([theme="auto"]) {
-    --certa-accent: #6b95ff;
-    --certa-accent-fg: #0b0d12;
-    --certa-bg: #15181f;
-    --certa-fg: #eef0f4;
-    --certa-muted: #a3aab8;
-    --certa-border: #2c313c;
+    --weaveos-accent: #6b95ff;
+    --weaveos-accent-fg: #0b0d12;
+    --weaveos-bg: #15181f;
+    --weaveos-fg: #eef0f4;
+    --weaveos-muted: #a3aab8;
+    --weaveos-border: #2c313c;
   }
 }
 .card {
-  background: var(--certa-bg);
-  border: 1px solid var(--certa-border);
-  border-radius: var(--certa-radius);
+  background: var(--weaveos-bg);
+  border: 1px solid var(--weaveos-border);
+  border-radius: var(--weaveos-radius);
   padding: 16px;
 }
-.headline { margin: 0 0 4px; font-size: 0.875rem; color: var(--certa-muted); font-weight: 500; }
+.headline { margin: 0 0 4px; font-size: 0.875rem; color: var(--weaveos-muted); font-weight: 500; }
 .amount { margin: 0 0 12px; font-size: 1.5rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 16px; font-size: 0.875rem; }
-dt { color: var(--certa-muted); }
+dt { color: var(--weaveos-muted); }
 dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
 button {
   width: 100%;
   min-height: 44px;
   border: 0;
-  border-radius: calc(var(--certa-radius) - 4px);
-  background: var(--certa-accent);
-  color: var(--certa-accent-fg);
+  border-radius: calc(var(--weaveos-radius) - 4px);
+  background: var(--weaveos-accent);
+  color: var(--weaveos-accent-fg);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 [hidden] { display: none !important; }
 button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
-button:focus-visible, a:focus-visible, .headline:focus-visible { outline: 3px solid var(--certa-accent); outline-offset: 2px; }
-.fine { margin: 12px 0 0; font-size: 0.75rem; color: var(--certa-muted); }
+button:focus-visible, a:focus-visible, .headline:focus-visible { outline: 3px solid var(--weaveos-accent); outline-offset: 2px; }
+.fine { margin: 12px 0 0; font-size: 0.75rem; color: var(--weaveos-muted); }
 a { color: inherit; }
 .error { color: #b3261e; }
 :host([theme="dark"]) .error { color: #ff8a80; }
@@ -208,10 +208,10 @@ function uuid(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-export class CertaLockButton extends HTMLElement {
+export class WeaveOSLockButton extends HTMLElement {
   static observedAttributes = [...ATTRS];
 
-  /** Called with the lock once it is created (also the `certa-locked` event). */
+  /** Called with the lock once it is created (also the `weaveos-locked` event). */
   onLocked: ((lock: WidgetLock) => void) | null = null;
   /** For execution="unsigned": sign and send these with your wallet; resolve when sent. */
   onTransactions: ((txs: WidgetTransaction[]) => Promise<void>) | null = null;
@@ -353,7 +353,7 @@ export class CertaLockButton extends HTMLElement {
       this.#set({ kind: "locked", lock });
       this.onLocked?.(lock);
       this.dispatchEvent(
-        new CustomEvent("certa-locked", {
+        new CustomEvent("weaveos-locked", {
           detail: { lockId: lock.id, lock },
           bubbles: true,
           composed: true,
@@ -369,7 +369,11 @@ export class CertaLockButton extends HTMLElement {
     const code = (e as { code?: string } | null)?.code ?? "ERROR";
     this.#set({ kind: "error", message });
     this.dispatchEvent(
-      new CustomEvent("certa-error", { detail: { code, message }, bubbles: true, composed: true }),
+      new CustomEvent("weaveos-error", {
+        detail: { code, message },
+        bubbles: true,
+        composed: true,
+      }),
     );
   }
 
@@ -389,7 +393,7 @@ export class CertaLockButton extends HTMLElement {
     const focused = this.#root.activeElement;
     const locale = this.#attr("locale") || undefined;
     const terms = this.#attr("terms-url");
-    setText(ui.counterparty, this.#attr("counterparty") || "Certa");
+    setText(ui.counterparty, this.#attr("counterparty") || "WeaveOS");
     show(ui.terms, Boolean(terms));
     if (terms && ui.termsLink.getAttribute("href") !== terms)
       ui.termsLink.setAttribute("href", terms);
@@ -479,9 +483,9 @@ function show(node: HTMLElement, on: boolean) {
   if (node.hidden === on) node.hidden = !on;
 }
 
-/** Register <certa-lock-button> once (safe to call more than once). */
-export function defineLockButton(name = "certa-lock-button") {
+/** Register <weaveos-lock-button> once (safe to call more than once). */
+export function defineLockButton(name = "weaveos-lock-button") {
   if (typeof customElements !== "undefined" && !customElements.get(name)) {
-    customElements.define(name, CertaLockButton);
+    customElements.define(name, WeaveOSLockButton);
   }
 }

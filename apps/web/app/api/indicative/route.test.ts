@@ -19,7 +19,7 @@ describe("GET /api/indicative", () => {
     expect(body.label).toBe(FALLBACK_LABEL);
     expect(body.fee).toBe("75000000"); // 0.30% of 25,000 USDC
     expect(body.deposit).toBe("1250000000"); // 5%
-    expect(body.counterparty).toMatch(/ \(testnet\)$/);
+    expect(body.counterparty).not.toMatch(/testnet/i);
     expect(typeof body.maturity).toBe("string");
   });
 

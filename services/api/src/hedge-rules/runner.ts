@@ -227,7 +227,7 @@ async function work(d: HedgeRunnerDeps, rule: HedgeRule, run: HedgeRuleRun): Pro
         throw new ApiError(
           422,
           "INVALID_REQUEST",
-          "A managed rule needs the customer's Certa-held sandbox wallet (managedWallet).",
+          "A managed rule needs the customer's WeaveOS-held sandbox wallet (managedWallet).",
         );
       }
       const { notional, capped } = await sizeRun(d, rule, target, run.slotAt);

@@ -1,14 +1,14 @@
 /**
- * Webhook signature checks. Certa signs each delivery:
+ * Webhook signature checks. WeaveOS signs each delivery:
  *
- *   Certa-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">
+ *   WeaveOS-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">
  *
  * with one `v1` per active secret (two for 24 hours after a rotation). Check the raw body as
  * received, before any JSON parsing, and refuse anything older than 5 minutes.
  */
-import type { CertaEvent } from "./client.js";
+import type { WeaveOSEvent } from "./client.js";
 
-export const SIGNATURE_HEADER = "Certa-Signature";
+export const SIGNATURE_HEADER = "WeaveOS-Signature";
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
 
 const enc = new TextEncoder();
@@ -70,9 +70,9 @@ export async function constructEvent(
   header: string | null | undefined,
   secret: string | readonly string[],
   opts: { toleranceSeconds?: number; now?: Date } = {},
-): Promise<CertaEvent> {
+): Promise<WeaveOSEvent> {
   if (!(await verifyWebhook(rawBody, header, secret, opts))) {
-    throw new Error("Certa webhook signature check failed: refuse this request (400).");
+    throw new Error("WeaveOS webhook signature check failed: refuse this request (400).");
   }
-  return JSON.parse(rawBody) as CertaEvent;
+  return JSON.parse(rawBody) as WeaveOSEvent;
 }

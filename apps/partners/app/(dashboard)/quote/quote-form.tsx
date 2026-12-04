@@ -28,7 +28,7 @@ export interface CustomerOption {
   id: string;
   name: string;
   kybStatus: "not_started" | "pending" | "approved" | "rejected";
-  /** The sandbox wallet Certa holds for the customer, which managed locks sign with. */
+  /** The sandbox wallet WeaveOS holds for the customer, which managed locks sign with. */
   managedWallet: string | null;
 }
 
@@ -100,7 +100,7 @@ function LockForm({
         <span className="text-[13px] text-ink-muted">
           {expired
             ? "This quote has expired. Quote again for a fresh rate."
-            : "Sandbox: signed for the customer with their sandbox wallet (execution: managed)."}
+            : "Signed for the customer with their managed wallet (execution: managed)."}
         </span>
       </div>
     </form>
@@ -122,9 +122,7 @@ function ActivateMarkup() {
         A markup above 0 bps is paid to your payout address, which has to be activated on-chain
         (FeeRouter) first.
       </p>
-      <p className="text-ink-muted">
-        In the sandbox you can activate it here, free; markups then pay test USDC with no value.
-      </p>
+      <p className="text-ink-muted">You can activate it here.</p>
       {state.payout ? (
         <p className="text-positive" role="status">
           Markup activated. Payouts go to{" "}
@@ -143,8 +141,8 @@ function ActivateMarkup() {
           <ErrorNote error={state.error} />
           {state.error.code === "NOT_AVAILABLE_IN_MODE" ? (
             <p className="text-ink-muted">
-              This API cannot activate markups (it is not the sandbox, or its partner key is not
-              set). Quote with a 0 bps markup meanwhile.
+              Markups cannot be activated from the dashboard here. Quote with a 0 bps markup
+              meanwhile.
             </p>
           ) : null}
         </>
@@ -207,8 +205,8 @@ export function QuoteForm({
           ) : null}
           {selected && !selected.managedWallet ? (
             <p className="text-sm text-ink-muted">
-              This customer has no sandbox wallet, so a managed lock will be refused. Add a customer
-              with a sandbox wallet to lock from here.
+              This customer has no managed wallet, so a managed lock will be refused. Add a customer
+              with a managed wallet to lock from here.
             </p>
           ) : null}
         </div>
@@ -335,7 +333,7 @@ export function QuoteForm({
               fee={<Money value={fromMinorString(q.fee, "USDC")} display="code" />}
               deposit={<Money value={fromMinorString(q.deposit, "USDC")} display="code" />}
               settles={formatUtc(q.maturity)}
-              counterparty={`${name} (sandbox, Arc testnet)`}
+              counterparty={`${name} (Arc)`}
               extra={[
                 {
                   label: "Customer delivers",

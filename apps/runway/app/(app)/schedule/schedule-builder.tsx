@@ -502,9 +502,9 @@ export function ScheduleBuilder({
           </p>
           {short ? (
             <p className="mt-3 text-[13px] text-caution">
-              Your wallet holds less test USDC than these locks need upfront.{" "}
+              Your wallet holds less USDC than these locks need upfront.{" "}
               <Link href="/account" className="underline underline-offset-4">
-                Use the faucet
+                Fund your wallet
               </Link>{" "}
               or lock smaller amounts.
             </p>

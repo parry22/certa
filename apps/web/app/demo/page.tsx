@@ -22,7 +22,7 @@ const STEPS = [
   {
     code: "04",
     title: "Settle",
-    text: "Receive exact EURC payouts 24/7 on testnet with zero settlement fees.",
+    text: "Receive exact EURC payouts 24/7 with zero settlement fees.",
   },
 ];
 

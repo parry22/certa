@@ -1,5 +1,5 @@
 /**
- * Waitlists and demo requests from Certa's website and apps (Phase 6, decision W8), so they
+ * Waitlists and demo requests from WeaveOS's website and apps (Phase 6, decision W8), so they
  * stop using mailto links. Public, in every environment, rate limited per address. Nothing is
  * emailed (no provider is bought): the requests are read back through GET /admin/site-interest
  * until the admin console (Phase 10).

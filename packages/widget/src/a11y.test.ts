@@ -3,7 +3,7 @@
 // needs real layout, so tests/a11y.spec.ts runs axe again in Chromium with Playwright.
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type CertaLockButton, defineLockButton } from "./element.js";
+import { type WeaveOSLockButton, defineLockButton } from "./element.js";
 
 const quote = {
   id: "q1",
@@ -18,7 +18,7 @@ const quote = {
   side: "sell_base",
 };
 
-async function audit(el: CertaLockButton) {
+async function audit(el: WeaveOSLockButton) {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
   const res = await axe.run(el, {
     rules: { "color-contrast": { enabled: false } },
@@ -44,7 +44,7 @@ describe("accessibility (axe, structural rules)", () => {
         vi.fn(async () => response()),
       );
       document.documentElement.lang = "en";
-      const el = document.createElement("certa-lock-button") as CertaLockButton;
+      const el = document.createElement("weaveos-lock-button") as WeaveOSLockButton;
       for (const [k, v] of Object.entries({
         "api-url": "https://api.test",
         token: "ct_test_abc",

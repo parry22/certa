@@ -1,8 +1,8 @@
 /**
- * Per-lock hedge attribution: what one lock earned Certa once its hedge is counted, against the
+ * Per-lock hedge attribution: what one lock earned WeaveOS once its hedge is counted, against the
  * margin its quote priced in (decision 2026-12-04, "Hedge demo: simulated market").
  *
- * All amounts are USDC minor units, signed: positive is earned by Certa. Rates are EURC per
+ * All amounts are USDC minor units, signed: positive is earned by WeaveOS. Rates are EURC per
  * USDC with 18 decimals. N is the lock's USDC notional, R its rate, F the fair forward and m
  * the market mid when the lock settles.
  *
@@ -16,10 +16,10 @@
  *               so that lock + hedge = N − N·R / e (sell_base) whatever the mid at the end
  *   venue fees  the slice's share of the entry and exit fills' fees
  *   funding     funding on the slice while it was open
- *   fee         Certa's fee on the lock (paid upfront)
+ *   fee         WeaveOS's fee on the lock (paid upfront)
  *   net         fee + lock P&L + hedge P&L + venue fees + funding
  *
- *   priced margin  what the quote expected Certa to keep once the hedge costs it priced in are
+ *   priced margin  what the quote expected WeaveOS to keep once the hedge costs it priced in are
  *                  paid: fee + spread to the fair forward − priced hedge cost, where
  *                    spread      = N·(F − R) / F  (sell_base),  N·(R − F) / F  (buy_base)
  *                    hedge cost  = N × the quote's hedgeCostBps (two venue fees, slippage and
@@ -65,7 +65,7 @@ export interface AttributedLock {
   /** The EURC leg: what the customer receives on sell_base, delivers on buy_base. */
   eurcAmount: bigint;
   rate: bigint;
-  /** Certa's fee, USDC minor units. */
+  /** WeaveOS's fee, USDC minor units. */
   fee: bigint;
   /** From the quote's components; null when the lock has no quote here (not made via /v1). */
   quote: { spot: bigint; forward: bigint; hedgeCostBps: string; bufferBps: string } | null;

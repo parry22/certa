@@ -1,5 +1,5 @@
 /**
- * Database access for Certa services (Prisma 7 with the node-postgres driver adapter).
+ * Database access for WeaveOS services (Prisma 7 with the node-postgres driver adapter).
  */
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "./generated/prisma/client.js";

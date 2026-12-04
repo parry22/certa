@@ -1,12 +1,12 @@
 /**
  * A webhook receiver the metrics start themselves (never a public request bin): it checks each
- * delivery's Certa-Signature with the endpoint's secret and records the events it accepted.
+ * delivery's WeaveOS-Signature with the endpoint's secret and records the events it accepted.
  * The hosted API delivers only to public https URLs, so the operator exposes the port (for
  * example with a tunnel of their own) and passes that URL; without one, the metrics read the
  * delivery log instead.
  */
 import { createServer, type Server } from "node:http";
-import { verifyWebhook } from "@certa-fx/sdk";
+import { verifyWebhook } from "@weaveos/sdk";
 
 export interface Received {
   id: string;
@@ -29,7 +29,7 @@ export class Receiver {
       let body = "";
       req.on("data", (c: Buffer) => (body += c.toString("utf8")));
       req.on("end", () => {
-        void this.accept(body, req.headers["certa-signature"]).then((status) => {
+        void this.accept(body, req.headers["weaveos-signature"]).then((status) => {
           res.statusCode = status;
           res.end();
         });

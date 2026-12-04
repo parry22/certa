@@ -32,7 +32,7 @@ export default async function ChooseOrganisationPage({
         </h1>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-ink-muted">
           {orgs.length === 0
-            ? "Your company gets a sandbox organisation and wallet on Arc testnet. Its business checks pass on their own in seconds. Test tokens only."
+            ? "Your company gets its own organisation and a managed wallet on Arc. Its business checks start at once and usually finish in seconds."
             : "Runway Lock works in one organisation at a time. Sign out to switch."}
         </p>
         <div className="mt-10 grid gap-6 lg:grid-cols-2">

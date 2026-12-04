@@ -12,7 +12,7 @@ export const webUrl = () =>
     "http://localhost:3000",
   );
 
-const FOOTER_NOTE = "Arc testnet only. Test USDC and EURC; no real funds.";
+const FOOTER_NOTE = "FX locks in USDC and EURC, settled on Arc.";
 
 function footerLinks(web: string) {
   return [

@@ -143,13 +143,13 @@ describe("summariseLocks", () => {
 describe("widgetSnippet", () => {
   it("uses the widget's real tag and attributes", () => {
     const s = widgetSnippet({
-      script: { src: "https://cdn.example.com/certa-widget.js" },
+      script: { src: "https://cdn.example.com/weaveos-widget.js" },
       apiUrl: "http://localhost:4000",
       token: "ct_test_x",
       customerId: "c1",
       counterparty: "Acme",
     });
-    expect(s).toContain("<certa-lock-button");
+    expect(s).toContain("<weaveos-lock-button");
     for (const a of [
       'api-url="http://localhost:4000"',
       'token="ct_test_x"',
@@ -169,7 +169,7 @@ describe("widgetSnippet", () => {
     };
     expect(widgetSnippet({ ...base, script: null })).toBeNull();
     expect(WIDGET_UNPUBLISHED_NOTE).toBe(
-      "The widget script URL is set when @certa-fx/widget is published.",
+      "The widget script URL is set when @weaveos/widget is published.",
     );
     expect(widgetScript({})).toBeNull();
     expect(widgetScript({ NEXT_PUBLIC_CERTA_WIDGET_URL: "" })).toBeNull();

@@ -159,16 +159,15 @@ export default function Concepts() {
 
       <h2 id="sandbox-vs-live">Sandbox and live</h2>
       <p>
-        <code>sk_test_</code> keys use the sandbox: Arc testnet, test tokens, a faucet, instant KYB,
-        managed wallets and the sandbox tools (move time forward, move the market, expire a quote).{" "}
-        <code>sk_live_</code> keys use Arc mainnet with real funds and are not available yet. Test
-        and live objects never mix.
+        <code>sk_test_</code> keys use the sandbox: test funds, a faucet, instant KYB, managed
+        wallets and the sandbox tools (move time forward, move the market, expire a quote).{" "}
+        <code>sk_live_</code> keys use real funds. Test and live objects never mix.
       </p>
       <Timeline
         title="Build in the sandbox, then switch keys to go live"
         marks={[
-          { at: 0.1, label: "sk_test_", sub: "Arc testnet" },
-          { at: 0.9, label: "sk_live_", sub: "Arc mainnet (later)", tone: "muted" },
+          { at: 0.1, label: "sk_test_", sub: "Sandbox" },
+          { at: 0.9, label: "sk_live_", sub: "Live" },
         ]}
       />
 
@@ -185,8 +184,8 @@ export default function Concepts() {
         <code>POST /v1/auth/google</code>, which checks Google&apos;s signature and returns a
         session cookie. A signed-in owner or admin can create, list and revoke the
         organisation&apos;s keys (<code>/v1/api-keys</code>), choosing the organisation with the{" "}
-        <code>Certa-Organisation</code> header. A key can never create or list keys, so a leaked key
-        cannot mint more. Revoke it in the partner dashboard and it stops working at once.
+        <code>WeaveOS-Organisation</code> header. A key can never create or list keys, so a leaked
+        key cannot mint more. Revoke it in the partner dashboard and it stops working at once.
       </p>
     </article>
   );

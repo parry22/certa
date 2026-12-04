@@ -65,8 +65,8 @@ export function NewCustomerForm() {
       <label className="flex items-start gap-3 text-[14px] text-ink-muted sm:col-span-2">
         <input type="checkbox" name="managedWallet" defaultChecked className="mt-1 accent-white" />
         <span>
-          Create a sandbox wallet held for the customer, so locks can use{" "}
-          <code className="font-mono-ui text-ink">execution: managed</code> (testnet only).
+          Create a managed wallet held for the customer, so locks can use{" "}
+          <code className="font-mono-ui text-ink">execution: managed</code>.
         </span>
       </label>
       <div className="sm:col-span-2">
@@ -130,11 +130,11 @@ export function FundForm({ customerId }: { customerId: string }) {
       <Feedback state={state} />
       <label className="flex items-start gap-3 text-[14px] text-ink-muted">
         <input type="checkbox" name="eurc" className="mt-1 accent-white" />
-        <span>Also send test EURC (only locks where the customer delivers EURC need it).</span>
+        <span>Also send EURC (only locks where the customer delivers EURC need it).</span>
       </label>
       <div>
         <SubmitButton variant="secondary" size="sm" pending="Sending…">
-          Send test funds
+          Fund wallet
         </SubmitButton>
       </div>
     </form>

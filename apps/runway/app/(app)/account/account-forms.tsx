@@ -84,7 +84,7 @@ export function FaucetButton() {
           onChange={(e) => setWithEurc(e.target.checked)}
           className="h-4 w-4 accent-white"
         />
-        Also send test EURC, to settle locks that deliver EURC
+        Also send EURC, to settle locks that deliver EURC
       </label>
       <Button
         variant="secondary"
@@ -100,12 +100,12 @@ export function FaucetButton() {
           })
         }
       >
-        {pending ? "Sending test tokens…" : withEurc ? "Get test USDC and EURC" : "Get test USDC"}
+        {pending ? "Funding…" : withEurc ? "Fund wallet with USDC and EURC" : "Fund wallet"}
       </Button>
       <p className="mt-2 text-[12px] text-ink-dim">
-        The sandbox faucet sends 15 test USDC, once per organisation every 24 hours: enough for
-        deposits and fees on locks of a couple of hundred USDC. EURC is sent only when asked, and
-        only while the faucet holds some. Please take only what you need.
+        Sends 15 USDC, once per organisation every 24 hours: enough for deposits and fees on locks
+        of a couple of hundred USDC. EURC is sent only when asked, and only while some is available.
+        Please take only what you need.
       </p>
       {grant ? (
         <div className="mt-4 rounded-control border border-positive/30 bg-positive/10 px-4 py-3 text-[14px]">

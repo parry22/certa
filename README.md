@@ -1,8 +1,8 @@
-# Certa
+# WeaveOS
 
 The FX certainty layer for stablecoin payments: lock today's exchange rate for a future
 USDC/EURC payment, hedged automatically and settled on [Arc](https://docs.arc.io).
-The name lives in one config value (`CERTA_PRODUCT_NAME`).
+The name lives in one config value (`CERTA_PRODUCT_NAME`, default `WeaveOS`).
 
 ## Quick start
 

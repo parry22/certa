@@ -5,8 +5,8 @@ guaranteed rate and prints the EURC it buys, the fee and the deposit; with `--lo
 them all. Exact money throughout: integer minor units, no floats. MIT licence.
 
 ```bash
-export CERTA_API_URL=http://localhost:4000
-export CERTA_API_KEY=sk_test_…
+export WEAVEOS_API_URL=http://localhost:4000
+export WEAVEOS_API_KEY=sk_test_…
 pnpm --filter @certa/example-payroll-planner start            # quotes only
 pnpm --filter @certa/example-payroll-planner start -- --lock  # and lock them
 ```
@@ -14,4 +14,4 @@ pnpm --filter @certa/example-payroll-planner start -- --lock  # and lock them
 Locking takes the deposits and fees from the sandbox wallet: the faucet's 15 USDC covers the
 sample file. The faucet funds each organisation once per 24 hours and every run makes a new
 company and wallet, so to lock again within a day use a new sandbox key. The Fee+markup column
-is Certa's fee plus your partner markup, as in the total.
+is WeaveOS's fee plus your partner markup, as in the total.

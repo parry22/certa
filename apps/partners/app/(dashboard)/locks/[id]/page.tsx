@@ -93,7 +93,7 @@ export default async function LockPage({
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="min-w-0 lg:col-span-6">
           <LockSummary
-            eyebrow={l.mode === "test" ? "Sandbox lock" : "Lock"}
+            eyebrow="Lock"
             status={<LockStatusBadge status={l.status} />}
             headline="Customer receives, guaranteed"
             amount={<Money value={fromMinorString(l.receiveAmount, receive)} />}
@@ -101,7 +101,7 @@ export default async function LockPage({
             fee={<Money value={fromMinorString(l.fee, "USDC")} display="code" />}
             deposit={<Money value={fromMinorString(l.deposit, "USDC")} display="code" />}
             settles={formatUtc(l.maturity)}
-            counterparty={`${FACTS.name} (${l.mode === "test" ? "sandbox, Arc testnet" : "Arc"})`}
+            counterparty={`${FACTS.name} (Arc)`}
             extra={[
               {
                 label: "Customer delivers",

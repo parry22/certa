@@ -237,7 +237,7 @@ const notHere = () =>
   new ApiError(
     422,
     "NOT_AVAILABLE_IN_MODE",
-    "Sandbox tools exist only in the sandbox (Arc testnet), never with real money.",
+    "Sandbox tools exist only in the sandbox (sk_test_ keys), never with real money.",
   );
 
 const noChain = () =>

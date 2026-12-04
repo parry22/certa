@@ -1,10 +1,10 @@
 /**
  * "Your company": quotes need a customer, so the signed-in organisation gets one customer of
- * its own, created on first use with a Certa-held sandbox wallet (for `execution: managed`)
+ * its own, created on first use with a WeaveOS-held sandbox wallet (for `execution: managed`)
  * and its business checks started at once. The sandbox decides them on its own after a few
  * seconds; then the keeper approves the wallet on-chain and the status turns `approved`.
  */
-import { CertaError, type Certa, type Customer } from "@certa-fx/sdk";
+import { WeaveOSError, type WeaveOS, type Customer } from "@weaveos/sdk";
 import { readCustomerId, rememberCustomerId } from "./certa";
 
 /** Marks the company's customer among the organisation's customers. */
@@ -12,7 +12,7 @@ export const COMPANY_EXTERNAL_ID = "runway-lock:company";
 
 /** The company, or null when it has not been set up. Never throws for "not found". */
 export async function findCompany(
-  certa: Certa,
+  certa: WeaveOS,
   opts: { remember?: boolean } = {},
 ): Promise<Customer | null> {
   const cached = await readCustomerId();
@@ -21,7 +21,10 @@ export async function findCompany(
       const c = await certa.customers.get(cached);
       if (c.externalId === COMPANY_EXTERNAL_ID) return c;
     } catch (e) {
-      if (!(e instanceof CertaError) || (e.code !== "NOT_FOUND" && e.code !== "INVALID_REQUEST")) {
+      if (
+        !(e instanceof WeaveOSError) ||
+        (e.code !== "NOT_FOUND" && e.code !== "INVALID_REQUEST")
+      ) {
         throw e;
       }
     }
@@ -37,7 +40,7 @@ export async function findCompany(
 
 /** Create the company (or find the one already there) and start its checks. Actions only. */
 export async function setUpCompany(
-  certa: Certa,
+  certa: WeaveOS,
   input: { name: string; country: string },
 ): Promise<Customer> {
   let company = await findCompany(certa);
@@ -51,7 +54,7 @@ export async function setUpCompany(
       });
     } catch (e) {
       // Created by a parallel request: use that one.
-      if (!(e instanceof CertaError) || e.code !== "CONFLICT") throw e;
+      if (!(e instanceof WeaveOSError) || e.code !== "CONFLICT") throw e;
       company = await findCompany(certa);
       if (!company) throw e;
     }

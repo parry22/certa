@@ -1,5 +1,5 @@
 /**
- * React wrapper for <certa-lock-button>:
+ * React wrapper for <weaveos-lock-button>:
  *
  *   <LockButton apiUrl={url} token={token} customerId={id} amount="10000000" tenor={604800}
  *     onLocked={(lock) => save(lock.id)} />
@@ -7,7 +7,7 @@
 import { createElement, useEffect, useRef, type CSSProperties } from "react";
 import {
   defineLockButton,
-  type CertaLockButton,
+  type WeaveOSLockButton,
   type WidgetLock,
   type WidgetTransaction,
 } from "./element.js";
@@ -37,7 +37,7 @@ export interface LockButtonProps {
 }
 
 export function LockButton(p: LockButtonProps) {
-  const ref = useRef<CertaLockButton | null>(null);
+  const ref = useRef<WeaveOSLockButton | null>(null);
   useEffect(() => defineLockButton(), []);
   useEffect(() => {
     const el = ref.current;
@@ -45,10 +45,10 @@ export function LockButton(p: LockButtonProps) {
     el.onLocked = p.onLocked ?? null;
     el.onTransactions = p.onTransactions ?? null;
     const onError = (e: Event) => p.onError?.((e as CustomEvent).detail);
-    el.addEventListener("certa-error", onError);
-    return () => el.removeEventListener("certa-error", onError);
+    el.addEventListener("weaveos-error", onError);
+    return () => el.removeEventListener("weaveos-error", onError);
   }, [p.onLocked, p.onTransactions, p.onError]);
-  return createElement("certa-lock-button", {
+  return createElement("weaveos-lock-button", {
     ref,
     "api-url": p.apiUrl,
     token: p.token,

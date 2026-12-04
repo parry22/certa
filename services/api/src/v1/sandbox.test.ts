@@ -435,7 +435,7 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
       const made = await h.post(
         "/v1/api-keys",
         { name: "widget server", scopes: ["read", "quote", "lock"] },
-        { cookie, "certa-organisation": orgId },
+        { cookie, "weaveos-organisation": orgId },
       );
       const key = made.json() as { id: string; secret: string };
       const t = await h.post(
@@ -466,7 +466,7 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
       const revoked = await h.app.inject({
         method: "DELETE",
         url: `/v1/api-keys/${key.id}`,
-        headers: { cookie, "certa-organisation": orgId },
+        headers: { cookie, "weaveos-organisation": orgId },
       });
       expect(revoked.statusCode).toBe(200);
       const after = await h.get(`/v1/quotes/${q.id}`, { ...ct, origin: ORIGIN });

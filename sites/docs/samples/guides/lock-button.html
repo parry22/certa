@@ -3,18 +3,18 @@
   sites/docs/test/samples.test.ts checks its URL, attributes and event against packages/widget.
 -->
 <!-- #region script -->
-<script src="https://unpkg.com/@certa-fx/widget@0.2.0/dist/certa-widget.js"></script>
-<certa-lock-button
-  api-url="https://sandbox-api.example.com"
+<script src="https://unpkg.com/@weaveos/widget@0.2.0/dist/weaveos-widget.js"></script>
+<weaveos-lock-button
+  api-url="https://sandbox-api.weaveos.xyz"
   token="ct_test_…"
   customer-id="…"
   amount="10000000"
   tenor="604800"
   terms-url="https://example.com/terms"
-></certa-lock-button>
+></weaveos-lock-button>
 <!-- prettier-ignore -->
 <script>
-  document.querySelector("certa-lock-button")
-    .addEventListener("certa-locked", (e) => saveLock(e.detail.lockId));
+  document.querySelector("weaveos-lock-button")
+    .addEventListener("weaveos-locked", (e) => saveLock(e.detail.lockId));
 </script>
 <!-- #endregion -->

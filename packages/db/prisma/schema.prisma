@@ -1,4 +1,4 @@
-// Certa database schema. Contracts on Arc are the source of truth for money;
+// WeaveOS database schema. Contracts on Arc are the source of truth for money;
 // these tables mirror them through the indexer. Rules: money as integer minor
 // units (Decimal(78,0) holds any uint256), created_at/updated_at on every row,
 // no hard deletes on financial tables. Domain models land in Phase 4.
@@ -331,7 +331,7 @@ model ReconciliationRun {
 
 // ---------------------------------------------------------------- Phase 4: public API
 
-/// A partner (or Certa itself): owns API keys, customers, webhooks and events.
+/// A partner (or WeaveOS itself): owns API keys, customers, webhooks and events.
 model Organisation {
   id        String   @id @default(uuid()) @db.Uuid
   name      String
@@ -349,12 +349,12 @@ model Organisation {
   @@map("organisation")
 }
 
-/// A person who signs in to Certa's apps.
+/// A person who signs in to WeaveOS's apps.
 model AppUser {
   id            String   @id @default(uuid()) @db.Uuid
   /// Lower-cased.
   email         String   @unique
-  /// Certa staff who may act for any organisation (Certa-On-Behalf-Of).
+  /// WeaveOS staff who may act for any organisation (WeaveOS-On-Behalf-Of).
   platformAdmin Boolean  @default(false) @map("platform_admin")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -437,7 +437,7 @@ model Customer {
   country          String
   /// Checksummed addresses; the first is the default.
   wallets          String[]
-  /// Sandbox only: a Certa-held testnet wallet (decision P3) and its key, encrypted.
+  /// Sandbox only: a WeaveOS-held testnet wallet (decision P3) and its key, encrypted.
   managedWallet    String?  @map("managed_wallet")
   managedKeyCipher String?  @map("managed_key_cipher")
   /// not_started | pending | approved | rejected
@@ -490,7 +490,7 @@ model ApiLock {
   /// When the chain confirmed the lock (the block time of LockCreated). Set by the API from the
   /// receipt of a lock it sent itself (managed), or by the indexer, whichever comes first.
   confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz(3)
-  /// Transactions Certa sent for managed execution.
+  /// Transactions WeaveOS sent for managed execution.
   submittedTxs    String[] @default([]) @map("submitted_txs")
   /// The last warnings sent, so a reminder or deposit.low goes out once.
   maturingSent    String[] @default([]) @map("maturing_sent")
@@ -751,7 +751,7 @@ model HedgeRule {
   everyMinutes   Int?     @map("every_minutes")
   /// How long before each payment the rule fires: the lock's tenor.
   tenorSeconds   Int      @map("tenor_seconds")
-  /// managed (Certa-held sandbox wallet signs, as managed locks) | notify (hedge_rule.due only)
+  /// managed (WeaveOS-held sandbox wallet signs, as managed locks) | notify (hedge_rule.due only)
   execution      String
   /// Largest USDC notional one run may lock (minor units); null: no cap of its own.
   maxPerRunUsdc  Decimal? @map("max_per_run_usdc") @db.Decimal(78, 0)

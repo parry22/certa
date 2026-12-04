@@ -64,7 +64,7 @@ describe("describeMismatch", () => {
     ]);
     expect(sides(m("pool_reserve", "reservedAssets", "CertaPool"))).toEqual([
       "Chain (active locks)",
-      "Chain (CertaPool)",
+      "Chain (pool contract)",
       "USDC",
     ]);
     expect(sides(m("pool_reserve", "active reserves", "mirror"))).toEqual([
