@@ -1,4 +1,4 @@
-"""Independent reference for the Certa pricing formula: 20 worked examples.
+"""Independent reference for the Certa pricing formula: the worked examples.
 
 Exact decimal arithmetic (60 significant digits), rounding only where the money is fixed:
 the rate to 18 decimals and amounts to 6-decimal minor units, always against the customer.
@@ -13,7 +13,7 @@ YEAR = D(365 * 24 * 3600)
 BP = D("0.0001")
 
 # Approved defaults (2026-12-02): SOFR 4.03%, €STR 2.445%, 2 bps venue fee, 10 bps slippage at
-# full depth, no funding yet, k = 0.1, fee 30 bps, deposit 5%.
+# full depth, no funding (signed per case), k = 0.1, fee 30 bps, deposit 5%.
 BASE = dict(r_usd=D("0.0403"), r_eur=D("0.02445"), venue_bps=D(2), slip_bps=D(10),
             funding_bps_yr=D(0), k=D("0.1"), fee_bps=D(30), deposit_bps=D(500))
 
@@ -43,6 +43,9 @@ CASES = [
     # Amounts at the on-chain caps: rounding up would exceed LockManager's floor bound.
     ("30d sell, markup 5% at the cap", "sell_base", "1.1", 30 * DAY, "0.916842", "0.07", "2000000", "0", "5", {}),
     ("7d sell, fee 1% and deposit 10% at the caps", "sell_base", "1.000001", 7 * DAY, "0.916842", "0.07", "2000000", "0", "0", {"fee_bps": D(100), "deposit_bps": D(1000)}),
+    # Venue funding about the forward points (the hedge pays 150 bps a year; a buy_base hedge earns it).
+    ("30d sell - hedge pays funding", "sell_base", "10000", 30 * DAY, "0.916842", "0.07", "2000000", "0", "0", {"funding_bps_yr": D(150)}),
+    ("30d buy - hedge earns funding", "buy_base", "10000", 30 * DAY, "0.916842", "0.07", "2000000", "0", "0", {"funding_bps_yr": D(-150)}),
 ]
 # LockManager caps as deployed (maxFeeBps, maxDepositBps, maxMarkupBps).
 CAP_FEE, CAP_DEPOSIT, CAP_MARKUP = D(100), D(1000), D(500)
@@ -57,19 +60,25 @@ for name, side, notional, tenor, spot, vol, depth, net, markup, ov in CASES:
     t = D(tenor) / YEAR
     F = S * (1 + p["r_eur"] * t) / (1 + p["r_usd"] * t)
     slip = p["slip_bps"] * BP * n / dep
-    hedge = p["venue_bps"] * BP + slip + p["funding_bps_yr"] * BP * t
+    # The perp hedge locks spot carried at its funding (signed: positive, it pays), and pays the
+    # venue fee twice (open, close); the rate is priced off what it locks.
+    carried = p["funding_bps_yr"] * BP * t
+    H = S / (1 + carried) if side == "sell_base" else S / (1 - carried)
+    costs = 2 * p["venue_bps"] * BP + slip
     after = net_d + (n if side == "sell_base" else -n)
     reduces = abs(after) < abs(net_d)
     buf = p["k"] * sig * t.sqrt() * (D("0.5") if reduces else 1)
-    adj = hedge + buf
+    adj = costs + buf
     if side == "sell_base":
-        rate = q(F * (1 - adj), 18, ROUND_FLOOR)
+        rate = q(H * (1 - adj), 18, ROUND_FLOOR)
         quote_leg = q(n * rate, 6, ROUND_FLOOR)
         deliver, receive = n, quote_leg
     else:
-        rate = q(F * (1 + adj), 18, ROUND_CEILING)
+        rate = q(H * (1 + adj), 18, ROUND_CEILING)
         quote_leg = q(n * rate, 6, ROUND_CEILING)
         deliver, receive = quote_leg, n
+    # The hedge cost as reported: how far the rate is from F, beyond the buffer.
+    hedge = ((F - rate) if side == "sell_base" else (rate - F)) / F - buf
     # Rounded up to the minor unit, then clamped to the on-chain cap (a floor).
     cap = lambda bps: q(n * bps / 10000, 6, ROUND_FLOOR)
     fee = min(q(n * p["fee_bps"] / 10000, 6, ROUND_CEILING), cap(CAP_FEE))

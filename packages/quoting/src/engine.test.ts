@@ -92,6 +92,52 @@ describe("quotes for an organisation's customer (/v1)", () => {
   });
 });
 
+describe("funding net of the forward points (decision 2026-12-04)", () => {
+  async function quoteWith(fundingBps: number, side: "sell_base" | "buy_base") {
+    const d = deps();
+    const { priceFeeds, scenario } = createAdapters(config, { clock: d.clock, scenario: [] });
+    d.priceFeeds = priceFeeds;
+    d.venue = new MockVenue(scenario, priceFeeds[0]!, {
+      depth: parseMoney("2000000", "USDC"),
+      fundingBps,
+    });
+    const q = await createQuote(d, "k", { ...body, side, tenorSeconds: 180 * 86400 });
+    const c = q.components as Record<string, string>;
+    return { q, c, num: (k: string) => Number(c[k]) };
+  }
+
+  it("prices off what the perp hedge locks: spot carried at the venue's funding", async () => {
+    for (const side of ["sell_base", "buy_base"] as const) {
+      for (const fundingBps of [0, -150, 150]) {
+        const { q, num } = await quoteWith(fundingBps, side);
+        // A sell_base hedge is short USDC: it pays funding when shorts pay (rate < 0).
+        const pays = (side === "sell_base" ? -fundingBps : fundingBps) / 10_000;
+        const t = num("tYears");
+        // Funding accrues on the hedge's USDC size, E / spot: H = spot / (1 ± funding × t).
+        const h = num("spot") / (side === "sell_base" ? 1 + pays * t : 1 - pays * t);
+        expect(num("hedgeForward")).toBeCloseTo(h, 9);
+        const keep = (num("venueFeeBps") * 2 + num("slippageBps") + num("bufferBps")) / 10_000;
+        const rate = Number(q.rate);
+        expect(rate).toBeCloseTo(h * (side === "sell_base" ? 1 - keep : 1 + keep), 9);
+        // The old decomposition still holds: rate = F × (1 ∓ (hedge cost + buffer)).
+        const adj = (num("hedgeCostBps") + num("bufferBps")) / 10_000;
+        expect(rate).toBeCloseTo(num("forward") * (side === "sell_base" ? 1 - adj : 1 + adj), 9);
+      }
+    }
+  });
+
+  it("counts the carry once: funding equal to the forward points prices near the forward", async () => {
+    // EUR rates 2.445%, USD 4.03%: the carry is about 158.5 bps a year. A venue charging the
+    // sell_base hedge 150 bps a year leaves only the difference, about 4 bps over 180 days (it
+    // was 74 bps when funding was charged on top of the forward points).
+    const { num } = await quoteWith(-150, "sell_base");
+    expect(Math.abs(num("fundingBps"))).toBeLessThan(5);
+    // With no funding at the venue the hedge keeps the carry, and the quote passes it on.
+    const free = await quoteWith(0, "sell_base");
+    expect(free.num("fundingBps")).toBeLessThan(-70);
+  });
+});
+
 describe("indicative rates", () => {
   it("prices each tenor like a quote, without signing, storing or a limit check", async () => {
     const d = deps(1);

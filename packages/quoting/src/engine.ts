@@ -11,6 +11,7 @@ import {
   formatWad,
   parseWad,
   priceLock,
+  signedBps,
   type PricingParams,
 } from "@certa/pricing-model";
 import { PAIRS } from "@certa/types";
@@ -268,12 +269,13 @@ export async function createQuote(
   const [depth, net, fundingRate] = marketRead.value;
   // Funding on the hedge (Phase 3: from the venue, replacing the configured figure). The hedge
   // of a sell_base lock is short USDC and receives funding when longs pay (rate > 0); a
-  // buy_base hedge is long and pays it. Only a cost is charged: funding can turn over a
-  // lock's life, so a credit today is not passed on as a lower price.
+  // buy_base hedge is long and pays it. Signed, and charged net of the forward points (decision
+  // 2026-12-04): the rate is priced off what the perp hedge locks, so the carry is counted once.
+  // Funding can turn over a lock's life; the risk buffer covers that.
   const fundingCostBps = req.side === "sell_base" ? -fundingRate : fundingRate;
   const modelParams = {
     ...toModelParams(params, feeBps),
-    fundingPerYear: fundingCostBps > 0 ? bps(String(fundingCostBps)) : 0n,
+    fundingPerYear: signedBps(fundingCostBps),
   };
   const depthMinor = depth.bid.minor < depth.ask.minor ? depth.bid.minor : depth.ask.minor;
   let out;
@@ -326,6 +328,10 @@ export async function createQuote(
     volatility: params.model.volatility,
     tYears: formatWad(out.t),
     forward: formatWad(out.forward),
+    // What the perp hedge locks (spot carried at the venue's funding): the rate is priced off it.
+    hedgeForward: formatWad(out.hedgeForward),
+    venueFundingBpsPerYear: String(fundingRate),
+    // Per fill; the hedge cost holds two (open and close).
     venueFeeBps: formatWad(out.venueFee * 10_000n, 6),
     slippageBps: formatWad(out.slippage * 10_000n, 6),
     fundingBps: formatWad(out.funding * 10_000n, 6),
@@ -450,10 +456,11 @@ export async function indicativeRates(d: EngineDeps, r: RatesRequest) {
     d.risk.netExposure(pairId),
     d.venue.getFundingRate(r.pair),
   ]);
+  // As createQuote: signed funding, net of the forward points.
   const fundingCostBps = r.side === "sell_base" ? -fundingRate : fundingRate;
   const modelParams = {
     ...toModelParams(params, feeBps),
-    fundingPerYear: fundingCostBps > 0 ? bps(String(fundingCostBps)) : 0n,
+    fundingPerYear: signedBps(fundingCostBps),
   };
   const depthMinor = depth.bid.minor < depth.ask.minor ? depth.bid.minor : depth.ask.minor;
   // bps of notional as percent (WAD): 50 bps = 0.5%.

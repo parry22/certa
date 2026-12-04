@@ -12,6 +12,7 @@
 import type { PrismaClient } from "@certa/db";
 import {
   attribute,
+  sliceSize,
   wadOf,
   type AttributedLock,
   type HedgeLeg,
@@ -137,7 +138,9 @@ export async function lockHedgeReport(
   const end = m?.closedAt ?? d.now();
   const heldMs = entry ? BigInt(Math.max(0, end.getTime() - entry.at.getTime())) : 0n;
   const sign = side === "sell_base" ? 1n : -1n;
-  const funding = (sign * lock.usdcNotional * BigInt(d.fundingBps) * heldMs) / (10_000n * YEAR_MS);
+  // Funding accrues on the slice, sized on the lock's EURC leg at the entry fill.
+  const slice = entry ? sliceSize(lock, entry.rate) : 0n;
+  const funding = (sign * slice * BigInt(d.fundingBps) * heldMs) / (10_000n * YEAR_MS);
   const att = attribute({ lock, entry, exit, markMid, funding });
   return {
     ...att,

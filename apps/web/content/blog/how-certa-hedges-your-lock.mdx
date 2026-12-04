@@ -26,9 +26,12 @@ confirmed.
 
 ## Funding is in the price
 
-A hedge can pay funding at the venue. The quote includes that cost over the life of the lock
-when the hedge would pay it, and counts zero when it would receive it, because funding can
-turn over a lock's life.
+The hedge is a perpetual future: it is struck at today's spot rate and pays or earns funding
+while it is open. The quote is priced off what that hedge locks in: spot, carried at the
+venue's funding rate over the life of the lock, less the venue fee on both the opening and the
+closing trade, slippage and the risk buffer. The hedge holds the same EURC the lock pays out, so
+in our simulated tests the lock and the hedge net to the margin the quote priced in at every
+tenor we ran, from one day to 180 days.
 
 ## Limits that pause, never break, a lock
 

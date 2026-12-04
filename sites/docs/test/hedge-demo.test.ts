@@ -5,6 +5,7 @@ import {
   fromCommitted,
   fromLive,
   polyline,
+  shouldFetchLive,
   signedPct,
   usdc,
   yBound,
@@ -112,5 +113,20 @@ describe("hedge demo chart", () => {
     expect(polyline([{ x: 0, lock: 10, hedge: -10, net: 0 }], "lock", 100, 100, 20)).toBe(
       "0.0,25.0",
     );
+  });
+
+  it("asks the sandbox only when the request can succeed (no console error otherwise)", () => {
+    const docs = { protocol: "https:", hostname: "docs.example.com" };
+    const local = { protocol: "http:", hostname: "127.0.0.1" };
+    // No API URL set for the build: the committed run, no request.
+    expect(shouldFetchLive("http://localhost:4000", local, false)).toBe(false);
+    expect(shouldFetchLive("https://api.sandbox.example.com", docs, true)).toBe(true);
+    // Blocked by the browser before it leaves: mixed content, or a loopback API from elsewhere.
+    expect(shouldFetchLive("http://api.sandbox.example.com", docs, true)).toBe(false);
+    expect(shouldFetchLive("http://localhost:4000", { ...docs, protocol: "http:" }, true)).toBe(
+      false,
+    );
+    expect(shouldFetchLive("http://localhost:4000", local, true)).toBe(true);
+    expect(shouldFetchLive("not a url", local, true)).toBe(false);
   });
 });

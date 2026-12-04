@@ -12,6 +12,9 @@ import {
   parseWad,
   priceLock,
   reducesExposure,
+  signedBps,
+  signedDiv,
+  signedMul,
   sqrtWad,
   type PricingParams,
   type Side,
@@ -32,9 +35,9 @@ function readExamples(): Row[] {
   return lines.map((l) => Object.fromEntries(l.split(",").map((v, i) => [cols[i]!, v])));
 }
 
-describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2 at the on-chain caps", () => {
+describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2 at the on-chain caps, 2 with venue funding", () => {
   const rows = readExamples();
-  it("has 22 rows", () => expect(rows).toHaveLength(22));
+  it("has 24 rows", () => expect(rows).toHaveLength(24));
 
   for (const r of rows) {
     it(r.name!, () => {
@@ -42,7 +45,7 @@ describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2
         ...DEFAULT_PARAMS,
         feeBps: BigInt(r.fee_bps!),
         depositBps: BigInt(r.deposit_bps!),
-        fundingPerYear: bps(r.funding_bps_per_year!),
+        fundingPerYear: signedBps(r.funding_bps_per_year!),
       };
       const out = priceLock(
         {
@@ -73,9 +76,8 @@ describe("the hand-worked examples (examples/examples.csv): 20 from the brief, 2
       expect(out.depositMinor).toBe(minor(r.deposit!));
       expect(out.markupMinor).toBe(minor(r.markup!));
       expect(String(out.reducesExposure)).toBe(r.reduces_exposure!.toLowerCase());
-      expect(formatWad((out.hedgeCost * 10_000n) / 1n, 6).slice(0, 6)).toBe(
-        formatWad(bps(r.hedge_bps!) * 10_000n, 6).slice(0, 6),
-      );
+      // Signed: funding net of the forward points can make the hedge cost negative.
+      expect(Number(formatWad(out.hedgeCost * 10_000n, 6))).toBeCloseTo(Number(r.hedge_bps!), 5);
     });
   }
 });
@@ -160,6 +162,42 @@ describe("priceLock rules", () => {
     ).toThrow(/costs exceed/);
   });
 
+  it("prices off what the perp hedge locks: the rate leaves fees, slippage and buffer at any tenor", () => {
+    // Decision 2026-12-04: a hedge struck at spot that pays funding φ locks H = S / (1 ± φt). The
+    // quote charges funding net of the forward points, so N·(1 − R/H) (sell) or N·(R/H − 1)
+    // (buy) is the venue fee twice, the slippage and the buffer, whatever the carry.
+    for (const side of ["sell_base", "buy_base"] as const) {
+      for (const days of [1n, 30n, 180n, 365n]) {
+        for (const fundingBps of [0, 150, -150, 400]) {
+          const out = priceLock(
+            { side, notionalMinor: minor("50000"), tenorSeconds: days * 86400n },
+            base,
+            { ...DEFAULT_PARAMS, fundingPerYear: signedBps(fundingBps) },
+          );
+          const kept =
+            side === "sell_base"
+              ? WAD - div(out.rate * WAD, out.hedgeForward, "halfEven")
+              : div(out.rate * WAD, out.hedgeForward, "halfEven") - WAD;
+          const meant = 2n * DEFAULT_PARAMS.venueFee + out.slippage + out.buffer;
+          // Exact but for rounding to 18 decimals.
+          const gap = kept > meant ? kept - meant : meant - kept;
+          expect(gap, `${side} ${days}d funding ${fundingBps}`).toBeLessThan(10n ** 6n);
+          // Reported the old way too: rate = F × (1 ∓ (hedge cost + buffer)).
+          expect(out.hedgeCost - out.funding - out.slippage).toBe(2n * DEFAULT_PARAMS.venueFee);
+        }
+      }
+    }
+  });
+
+  it("charges the venue fee for both the hedge's fills", () => {
+    const out = priceLock(
+      { side: "sell_base", notionalMinor: minor("1000"), tenorSeconds: 3600n },
+      base,
+      DEFAULT_PARAMS,
+    );
+    expect(out.hedgeCost - out.funding - out.slippage).toBe(2n * DEFAULT_PARAMS.venueFee);
+  });
+
   it("reducesExposure", () => {
     expect(reducesExposure("sell_base", 10n, -20n)).toBe(true);
     expect(reducesExposure("sell_base", 50n, -20n)).toBe(false);
@@ -194,5 +232,13 @@ describe("fixed point", () => {
     expect(formatWad(-WAD, 2)).toBe("-1");
     expect(() => parseWad("-1")).toThrow();
     expect(() => parseWad("1e5")).toThrow();
+    expect(signedBps(-150)).toBe(-150n * BP);
+    expect(signedBps("0.5")).toBe(BP / 2n);
+  });
+  it("signed division rounds toward −∞ (floor) and +∞ (ceil)", () => {
+    expect(signedDiv(-7n, 2n, "floor")).toBe(-4n);
+    expect(signedDiv(-7n, 2n, "ceil")).toBe(-3n);
+    expect(signedDiv(7n, 2n, "ceil")).toBe(4n);
+    expect(signedMul(-WAD, 3n, "floor")).toBe(-3n);
   });
 });

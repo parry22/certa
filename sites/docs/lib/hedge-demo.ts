@@ -253,3 +253,28 @@ export function polyline(
     })
     .join(" ");
 }
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Whether the page should ask the sandbox for its latest run. Only when an API URL was set for
+ * the build and the browser can reach it: not plain http from an https page (blocked as mixed
+ * content), not a loopback API from a page served elsewhere. A request that cannot succeed would
+ * only put a network error in the console; the committed run shows instead.
+ */
+export function shouldFetchLive(
+  apiUrl: string,
+  page: { protocol: string; hostname: string },
+  configured: boolean,
+): boolean {
+  if (!configured) return false;
+  let api: URL;
+  try {
+    api = new URL(apiUrl);
+  } catch {
+    return false;
+  }
+  if (api.protocol !== "https:" && api.protocol !== "http:") return false;
+  if (page.protocol === "https:" && api.protocol === "http:") return false;
+  return !LOOPBACK.has(api.hostname) || LOOPBACK.has(page.hostname);
+}

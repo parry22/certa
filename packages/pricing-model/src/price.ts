@@ -1,15 +1,30 @@
-import { BP, SECONDS_PER_YEAR, WAD, div, mul, sqrtWad } from "./fixed.js";
+import { BP, SECONDS_PER_YEAR, WAD, div, mul, signedDiv, signedMul, sqrtWad } from "./fixed.js";
 
 /**
  * The pricing formula (brief, Phase 2; defaults approved 2026-12-02).
  *
  *   t  = tenor in years (ACT/365)
  *   F  = S × (1 + r_quote·t) / (1 + r_base·t)                 fair forward, quote per base
- *   hedge  = venue fee + slippage(notional / depth) + funding·t
+ *   H  = S / (1 + φ·t)  (sell base)  or  S / (1 − φ·t)  (buy base)
+ *                       what the perp hedge locks: spot, carried at the venue's funding φ.
+ *                       The hedge holds the lock's EURC, E / S of USDC, and funding accrues on
+ *                       that: the hedge's result is N − E·(1 + φ·t) / S (sell), so H is exact.
+ *   costs  = 2 × venue fee + slippage(notional / depth)       the hedge's two fills
  *   buffer = k × σ × √t × (½ if the lock reduces net exposure, else 1)
- *   rate   = F × (1 − hedge − buffer)   when the customer sells base (receives quote)
- *          = F × (1 + hedge + buffer)   when the customer buys base (delivers quote)
+ *   rate   = H × (1 − costs − buffer)   when the customer sells base (receives quote)
+ *          = H × (1 + costs + buffer)   when the customer buys base (delivers quote)
+ *   hedge  = (F − rate) / F − buffer  (sell)  or  (rate − F) / F − buffer  (buy)
+ *          = costs + funding, where funding is the hedge's funding net of the forward
+ *            points (signed); so rate = F × (1 ∓ (hedge + buffer)) as before
  *   fee    = notional × feeBps (paid upfront in USDC; markup on top, partner's)
+ *
+ * The hedge is a perpetual: it is struck at spot, pays or earns funding while open, and pays
+ * the venue fee twice (open and close). Pricing off what it locks, rather than off the fair
+ * forward with funding added on top (which counted the carry twice), means the lock and its
+ * hedge net to the fee plus the buffer at any tenor (decision 2026-12-04, "Hedge demo:
+ * simulated market"). φ is signed (positive: the hedge pays funding): a venue whose funding
+ * matches the forward points prices at F as before; one whose hedge pays less raises the
+ * customer's rate, one that pays more lowers it.
  *
  * Every quantity is an integer. Every rounding goes against the customer by at most one
  * unit of its last place. The base asset is USDC, so `notional` is the USDC leg.
@@ -21,11 +36,14 @@ export interface PricingParams {
   /** Annual reference rates as WAD fractions (0.0403 → 4.03%). */
   rateBase: bigint; // USD (SOFR)
   rateQuote: bigint; // EUR (€STR)
-  /** Venue fee per trade, WAD fraction (2 bps = 2n * BP). */
+  /** Venue fee per trade, WAD fraction (2 bps = 2n * BP). The hedge pays it twice. */
   venueFee: bigint;
   /** Slippage when the notional equals the visible depth, WAD fraction; linear below it. */
   slippageAtDepth: bigint;
-  /** Expected funding cost per year on the hedge, WAD fraction (0 until a venue is wired). */
+  /**
+   * Funding the hedge pays per year, signed WAD fraction (negative: it earns funding). The
+   * quote charges it net of the forward points.
+   */
   fundingPerYear: bigint;
   /** Risk-buffer multiplier k (0.5 → 5e17). */
   bufferK: bigint;
@@ -67,8 +85,12 @@ export interface LockRequest {
 export interface PriceBreakdown {
   t: bigint;
   forward: bigint;
+  /** What the perp hedge locks: spot carried at the venue's funding (H above). */
+  hedgeForward: bigint;
+  /** Venue fee per trade (the hedge cost holds it twice: open and close). */
   venueFee: bigint;
   slippage: bigint;
+  /** The hedge's funding net of the forward points, signed. */
   funding: bigint;
   hedgeCost: bigint;
   buffer: bigint;
@@ -126,21 +148,33 @@ export function priceLock(req: LockRequest, mkt: MarketInputs, p: PricingParams)
   const growBase = WAD + mul(p.rateBase, t, "halfEven");
   const forward = div(mkt.spot * growQuote, growBase, "halfEven");
 
-  // Hedge cost and risk buffer, as fractions of the rate.
+  // What the perp hedge locks: spot, carried at the funding it pays (or earns) over the tenor.
+  // A sell_base hedge is long EUR, so paying funding means it locks fewer EURC per USDC.
+  const sell = req.side === "sell_base";
+  // Each rounding raises the funding charged (against the customer).
+  const carried = signedMul(p.fundingPerYear, t, "ceil");
+  const carry = sell ? WAD + carried : WAD - carried;
+  if (carry <= 0n) throw new PricingError("INVALID_REQUEST", "funding exceeds the rate");
+  const hedgeForward = div(mkt.spot * WAD, carry, sell ? "floor" : "ceil");
+  // The hedge's two fills and the risk buffer, as fractions of the rate.
   const slippage = div(p.slippageAtDepth * req.notionalMinor, mkt.depthMinor, "ceil");
-  const funding = mul(p.fundingPerYear, t, "ceil");
-  const hedgeCost = p.venueFee + slippage + funding;
+  const costs = 2n * p.venueFee + slippage;
   const reduces = reducesExposure(req.side, req.notionalMinor, mkt.netExposureMinor);
   let buffer = mul(mul(p.bufferK, mkt.volatility, "ceil"), sqrtWad(t), "ceil");
   if (reduces) buffer = div(buffer, 2n, "ceil");
-  const adjustment = hedgeCost + buffer;
-  if (adjustment >= WAD) throw new PricingError("INVALID_REQUEST", "costs exceed the rate");
+  if (costs + buffer >= WAD) throw new PricingError("INVALID_REQUEST", "costs exceed the rate");
 
   // Against the customer: fewer quote units when they receive quote, more when they deliver.
-  const rate =
-    req.side === "sell_base"
-      ? mul(forward, WAD - adjustment, "floor")
-      : mul(forward, WAD + adjustment, "ceil");
+  const rate = sell
+    ? mul(hedgeForward, WAD - costs - buffer, "floor")
+    : mul(hedgeForward, WAD + costs + buffer, "ceil");
+  if (rate <= 0n) throw new PricingError("INVALID_REQUEST", "costs exceed the rate");
+
+  // The same rate against the fair forward: what it moves F by beyond the buffer is the hedge
+  // cost, and what the fills do not explain of that is funding net of the forward points.
+  const adjustment = signedDiv((sell ? forward - rate : rate - forward) * WAD, forward, "ceil");
+  const hedgeCost = adjustment - buffer;
+  const funding = hedgeCost - costs;
 
   const quoteLeg =
     req.side === "sell_base"
@@ -165,6 +199,7 @@ export function priceLock(req: LockRequest, mkt: MarketInputs, p: PricingParams)
   return {
     t,
     forward,
+    hedgeForward,
     venueFee: p.venueFee,
     slippage,
     funding,

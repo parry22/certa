@@ -6,6 +6,7 @@ import {
   fromCommitted,
   fromLive,
   polyline,
+  shouldFetchLive,
   signedPct,
   usdc,
   yBound,
@@ -183,9 +184,12 @@ function ResultsTable({ data }: { data: ChartData }) {
  * The four scenarios' charts. Starts with the committed run, then shows the sandbox's own demo
  * locks (GET /v1/sandbox/hedge/report) when a whole run of them has settled.
  */
-export function HedgeChart({ apiUrl }: { apiUrl: string }) {
+export function HedgeChart({ apiUrl, configured }: { apiUrl: string; configured: boolean }) {
   const [data, setData] = useState<ChartData>(() => fromCommitted(committedJson));
+  // Set when the sandbox was asked and gave no settled run: the committed run stays, quietly.
+  const [unreachable, setUnreachable] = useState(false);
   useEffect(() => {
+    if (!shouldFetchLive(apiUrl, window.location, configured)) return;
     const ctl = new AbortController();
     fetch(`${apiUrl}/v1/sandbox/hedge/report?limit=20`, {
       signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(8_000)]),
@@ -194,10 +198,13 @@ export function HedgeChart({ apiUrl }: { apiUrl: string }) {
       .then((j) => {
         const live = j ? fromLive(j) : null;
         if (live) setData(live);
+        else setUnreachable(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!ctl.signal.aborted) setUnreachable(true);
+      });
     return () => ctl.abort();
-  }, [apiUrl]);
+  }, [apiUrl, configured]);
 
   const bound = yBound(data.scenarios);
   const notional = usdc(data.notionalMinor, 2);
@@ -213,7 +220,7 @@ export function HedgeChart({ apiUrl }: { apiUrl: string }) {
       <p className="mb-4 text-sm text-ink-muted" aria-live="polite">
         {data.source === "live"
           ? `The sandbox's latest demo run: ${notional} USDC locks, settled ${data.generatedAt.slice(0, 16).replace("T", " ")} UTC.`
-          : `Committed run (${data.mode === "memory" ? "in memory, the real quote engine and hedger" : "against the sandbox API"}) of ${data.generatedAt.slice(0, 10)}: ${notional} USDC locks of ${hours >= 24 ? `${hours / 24} day` : `${hours} hour`}${hours === 24 || hours === 1 ? "" : "s"}, EUR/USD ${data.eurUsd} (${data.priceSource}), venue fee ${data.venueFeeBps} bps a fill.`}{" "}
+          : `${unreachable ? "The sandbox's live run is not available right now: showing" : "Showing"} the committed run (${data.mode === "memory" ? "in memory, the real quote engine and hedger" : "against the sandbox API"}) of ${data.generatedAt.slice(0, 10)}: ${notional} USDC locks of ${hours >= 24 ? `${hours / 24} day` : `${hours} hour`}${hours === 24 || hours === 1 ? "" : "s"}, EUR/USD ${data.eurUsd} (${data.priceSource}), venue fee ${data.venueFeeBps} bps a fill.`}{" "}
         Target: net within ±{(data.toleranceBps / 100).toFixed(2)}% of the notional of the priced
         margin.
       </p>

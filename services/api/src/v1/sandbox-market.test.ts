@@ -174,9 +174,12 @@ describe.skipIf(!url)("/v1/sandbox/market and hedge report", { timeout: 60_000 }
     const apiLockId = lockRes.json().id as string;
     await activateLock(h, apiLockId);
 
-    // The hedge opens at the mid (EUR/USD 1.08), paying the venue's 2 bps.
-    const N = 10_000_000n;
+    // The hedge opens at the mid (EUR/USD 1.08), paying the venue's 2 bps. The hedger sizes
+    // it on the lock's EURC leg (decision 2026-12-04): N = E / mid of USDC.
+    const quoteRow = await h.db.quote.findUniqueOrThrow({ where: { id: q.json().id } });
+    const E = BigInt(quoteRow.receiveAmount.toFixed());
     const mid0 = (WAD * WAD * 100n) / 108n / WAD;
+    const N = (E * WAD) / mid0;
     const fee = (N * 2n) / 10_000n;
     h.clock.advance(2_000);
     await h.db.hedgeOrder.create({
@@ -230,7 +233,11 @@ describe.skipIf(!url)("/v1/sandbox/market and hedge report", { timeout: 60_000 }
     expect(body.label).toBe(SIM_MARKET_LABEL);
     expect(body.toleranceBps).toBe(5);
     const r = body.locks[0];
-    expect(r).toMatchObject({ basis: "settled", status: "settled", venueFees: "-4000" });
+    expect(r).toMatchObject({
+      basis: "settled",
+      status: "settled",
+      venueFees: String(-2n * fee),
+    });
     expect(BigInt(r.lockPnl)).toBeLessThan(-800_000n);
     expect(BigInt(r.hedgePnl)).toBeGreaterThan(800_000n);
     expect(Math.abs(r.deviationBps)).toBeLessThan(5);

@@ -9,9 +9,11 @@
  *   lock P&L    the pool's side at settlement, marked at m:
  *                 sell_base (pool receives N USDC, pays N·R EURC): N − N·R / m
  *                 buy_base  (pool receives N·R EURC, pays N USDC): N·R / m − N
- *   hedge P&L   the hedger's slice for this lock, N of USDC, short for sell_base and long for
- *               buy_base, opened at the entry fill e and closed at the exit fill x:
- *                 short: N·(e − x) / x        long: N·(x − e) / x
+ *   hedge P&L   the hedger's slice for this lock, sized on its EURC leg (decision 2026-12-04):
+ *               Q = N·R / e of USDC, short for sell_base and long for buy_base, opened at the
+ *               entry fill e and closed at the exit fill x:
+ *                 short: Q·(e − x) / x        long: Q·(x − e) / x
+ *               so that lock + hedge = N − N·R / e (sell_base) whatever the mid at the end
  *   venue fees  the slice's share of the entry and exit fills' fees
  *   funding     funding on the slice while it was open
  *   fee         Certa's fee on the lock (paid upfront)
@@ -20,7 +22,8 @@
  *   priced margin  what the quote expected Certa to keep once the hedge costs it priced in are
  *                  paid: fee + spread to the fair forward − priced hedge cost, where
  *                    spread      = N·(F − R) / F  (sell_base),  N·(R − F) / F  (buy_base)
- *                    hedge cost  = N × the quote's hedgeCostBps (venue fee, slippage, funding)
+ *                    hedge cost  = N × the quote's hedgeCostBps (two venue fees, slippage and
+ *                                  funding net of the forward points; signed)
  *
  * PASS when |net − priced margin| ≤ 0.05% of N. The partner markup is the partner's and is
  * left out on both sides.
@@ -38,6 +41,12 @@ export function wadOf(s: string): bigint {
   const m = /^(\d+)(?:\.(\d{1,18}))?$/.exec(s.trim());
   if (!m) throw new Error(`not a decimal: "${s.slice(0, 40)}"`);
   return BigInt(m[1]!) * WAD + BigInt((m[2] ?? "").padEnd(18, "0"));
+}
+
+/** "-1.25" or "3" as WAD: a signed plain decimal (quote components such as hedgeCostBps). */
+export function signedWadOf(s: string): bigint {
+  const t = s.trim();
+  return t.startsWith("-") ? -wadOf(t.slice(1)) : wadOf(t);
 }
 
 /** Round half away from zero (for reported amounts that are not booked). */
@@ -119,7 +128,7 @@ export function pricedMargin(lock: AttributedLock): PricedMargin | null {
   const f = lock.quote.forward;
   const gap = lock.side === "sell_base" ? f - lock.rate : lock.rate - f;
   const spread = divNearest(n * gap, f);
-  const hedgeCost = divNearest(n * wadOf(lock.quote.hedgeCostBps), 10_000n * WAD);
+  const hedgeCost = divNearest(n * signedWadOf(lock.quote.hedgeCostBps), 10_000n * WAD);
   return { fee: lock.fee, spread, hedgeCost, total: lock.fee + spread - hedgeCost };
 }
 
@@ -134,16 +143,21 @@ export function lockPnlAt(
     : floorDiv(num, mid) - lock.usdcNotional;
 }
 
-/** The hedge slice for the lock (N of USDC, against the lock) opened at `entry`, valued at `at`. */
+/** The lock's hedge slice, USDC minor units: its EURC leg at the entry fill, rounded down as the hedger sizes it. */
+export function sliceSize(lock: Pick<AttributedLock, "eurcAmount">, entry: bigint): bigint {
+  return (lock.eurcAmount * WAD) / entry;
+}
+
+/** The hedge slice for the lock (its EURC leg, against the lock) opened at `entry`, valued at `at`. */
 export function hedgePnlAt(
-  lock: Pick<AttributedLock, "side" | "usdcNotional">,
+  lock: Pick<AttributedLock, "side" | "eurcAmount">,
   entry: bigint,
   at: bigint,
 ) {
-  const n = lock.usdcNotional;
+  const q = sliceSize(lock, entry);
   return lock.side === "sell_base"
-    ? floorDiv(n * (entry - at), at)
-    : floorDiv(n * (at - entry), at);
+    ? floorDiv(q * (entry - at), at)
+    : floorDiv(q * (at - entry), at);
 }
 
 /** The slice's share of an order's fee (fees are recorded as paid, positive). */
@@ -157,7 +171,8 @@ export function attribute(input: AttributionInput): LockAttribution {
   const n = lock.usdcNotional;
   const lockPnl = lockPnlAt(lock, markMid);
   const hedgePnl = entry ? hedgePnlAt(lock, entry.rate, exit?.rate ?? markMid) : 0n;
-  const venueFees = feeShare(entry, n) + feeShare(exit, n);
+  const q = entry ? sliceSize(lock, entry.rate) : 0n;
+  const venueFees = feeShare(entry, q) + feeShare(exit, q);
   const net = lock.fee + lockPnl + hedgePnl + venueFees + funding;
   const priced = pricedMargin(lock);
   const deviation = priced ? net - priced.total : null;
@@ -211,7 +226,12 @@ export function markAt(
     mid,
     lockPnl,
     hedgePnl,
-    net: lock.fee + lockPnl + hedgePnl + feeShare(entry, lock.usdcNotional) + (extra.funding ?? 0n),
+    net:
+      lock.fee +
+      lockPnl +
+      hedgePnl +
+      feeShare(entry, entry ? sliceSize(lock, entry.rate) : 0n) +
+      (extra.funding ?? 0n),
   };
 }
 

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { HedgeChart } from "../../components/hedge-chart";
-import { PRODUCT, SANDBOX_API_URL } from "../../lib/site";
+import { PRODUCT, SANDBOX_API_CONFIGURED, SANDBOX_API_URL } from "../../lib/site";
 
 export const metadata: Metadata = {
   title: "Hedge demo",
@@ -25,7 +25,7 @@ export default function HedgeDemo() {
         line the hedge, the white line the net. The target is a net within ±0.05% of the notional of
         the priced margin.
       </p>
-      <HedgeChart apiUrl={SANDBOX_API_URL} />
+      <HedgeChart apiUrl={SANDBOX_API_URL} configured={SANDBOX_API_CONFIGURED} />
       <h2 id="how">How it is measured</h2>
       <ul>
         <li>
@@ -38,9 +38,10 @@ export default function HedgeDemo() {
           open.
         </li>
         <li>
-          The small gap that remains is mostly the hedge&apos;s closing fee (the quote prices one
-          fill at the venue, the hedge pays two: about 2 bps), plus the carry between the forward
-          rate the lock is priced at and the spot rate the hedge is struck at (about 0.4 bps a day).
+          The quote is priced off what the hedge can lock: the spot rate carried at the venue&apos;s
+          funding rate, less the venue fee on both fills, slippage and the risk buffer. The hedge
+          holds the lock&apos;s EURC, so lock and hedge together keep the priced margin at any
+          tenor: the same four scenarios land within 0.1 bps of it at 1, 30 and 180 days.
         </li>
       </ul>
       <p>

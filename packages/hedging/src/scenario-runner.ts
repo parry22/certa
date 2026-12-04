@@ -24,6 +24,7 @@ import {
   attribute,
   markAt,
   plain,
+  sliceSize,
   wadOf,
   type AttributedLock,
   type HedgeLeg,
@@ -436,7 +437,7 @@ export function apiEntryLeg(v: ApiLockHedge): HedgeLeg | null {
   return {
     rate: wadOf(v.entryRate),
     mid: wadOrNull(v.entryMid),
-    filled: BigInt(v.usdcNotional),
+    filled: sliceSize({ eurcAmount: BigInt(v.eurcAmount) }, wadOf(v.entryRate)),
     fee: -BigInt(v.venueFees),
     at: new Date(v.openedAt ?? 0),
   };

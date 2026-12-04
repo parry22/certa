@@ -1248,9 +1248,9 @@ testnet yet".
   hedger trades the pool's net book, so a lock's slice is found by time: its entry is the first
   filled order in the hedge's direction after the lock opened, its exit the first the other way
   after it closed (each within ten minutes). Lock P&L is the pool's side marked at the exit
-  order's mid (`N − EURC/mid` for sell_base); hedge P&L is the slice of N opened and closed at
-  the fills; venue fees are each order's fee pro rata; funding accrues at the configured rate
-  while the slice is open. Priced margin = fee + N·(forward − rate)/forward − N·hedge cost bps,
+  order's mid (`N − EURC/mid` for sell_base); hedge P&L is the lock's slice, its EURC at the
+  entry fill (`Q = EURC/entry`), opened and closed at the fills; venue fees are each order's fee
+  pro rata; funding accrues on the slice at the configured rate while it is open. Priced margin = fee + N·(forward − rate)/forward − N·hedge cost bps,
   all from the quote's stored components. `pass` means |net − priced| ≤ 5 bps of N, given only
   once the slice has closed (basis `settled`). The hedger now records the mid with each order
   (`reason.mid`). The public list shows only locks whose `reference` starts `hedge-demo:`; any
@@ -1275,48 +1275,93 @@ testnet yet".
   the market ignoring the `stale` drill (it still watches the live price). The drill pauses
   quotes (STALE_PRICE), never the chain.
 
+### Pricing and hedging fixes (decided 2026-12-04, delegated by the owner)
+
+The first runs left a gap that grew with the tenor (+11 bps on a 30-day 50,000 USDC lock): the
+quote charged the venue's funding on top of the forward points (the carry counted twice, or
+kept by Certa when the venue charged none), priced one venue fill where the hedge pays two, and
+the hedge was sized on the lock's USDC while the lock pays a fixed EURC amount. All three are
+fixed, so lock P&L + hedge P&L equals the priced margin by construction, at any tenor:
+
+1. **Priced off what the perp hedge locks** (`packages/pricing-model/src/price.ts`). A perp is
+   struck at spot and pays (or earns) funding while open; it never earns the forward points. So
+   the rate is built on `H = S / (1 + φ·t)` (sell_base) or `S / (1 − φ·t)` (buy_base), φ the
+   funding the hedge pays a year (signed: a venue rate of −150 bps, shorts paying, is φ = +1.5%
+   for the short-USDC hedge of a sell_base lock and −1.5% for the long hedge of a buy_base
+   one). The hedge holds E/S of USDC and funding accrues on that, so its result at maturity is
+   `N − E·(1 + φ·t)/S`: dividing by `1 ± φ·t` makes this exact. Then
+   `rate = H × (1 ∓ (2 × venue fee + slippage + buffer))`. The components are reported as
+   before (`rate = F × (1 ∓ (hedgeCostBps + bufferBps))`); `fundingBps` is now the hedge's
+   funding net of the forward points, signed, and new components `hedgeForward` (H) and
+   `venueFundingBpsPerYear` show the inputs.
+   Why not the alternative (strike or mark the hedge at the forward and let the forward points
+   accrue): a perp does not accrue forward points, so marking it at the forward would make the
+   report agree while the venue's cash did not. Pricing off H makes the venue's own books, the
+   attribution and the quote agree. A venue whose funding tracks the rate gap prices at F, as
+   before; one charging less raises sell_base rates and lowers buy_base ones, and the reverse.
+   Funding credits are now passed on (the old engine counted a funding credit as zero, because
+   funding can turn). The quote uses the venue's funding rate when it is made: if funding turns
+   over a lock's life, Certa carries the difference, as it did before when funding rose.
+2. **Venue fee as a round trip**: `2 × venueFee` in the rate and in `hedgeCostBps`.
+   `venueFeeBps` in the components stays the per-fill fee. The early-exit price
+   (`cancel.ts`, one unwind fill) is unchanged.
+3. **Hedges sized on the EURC leg** (`packages/hedging/src/hedger.ts`, `exposure.ts`). The
+   hedger targets the EURC the open locks owe net (`eurcExposure`) against the EURC its
+   positions hold (size × entry rate), and converts the gap to USDC: at the mid to open, at the
+   position's own entry to close. The $5K threshold still compares the gap in USDC, the slippage
+   cap, child sizes, limits and the production threshold are unchanged. Per-lock attribution
+   sizes each lock's slice the same way (`Q = E / entry`), and funding accrues on that slice.
+
+**Quoted prices change** (bps of the rate; positive is better for the customer; EUR/USD 1.08,
+SOFR 4.03%, €STR 2.445%, venue fee 2 bps a fill; the buffer and slippage are unchanged):
+
+| Venue                                  | Side      | 1 day | 30 days | 180 days |
+| -------------------------------------- | --------- | ----- | ------- | -------- |
+| Mock venue (funding −150 bps, default) | sell_base | −1.6  | +11.0   | +75.8    |
+| Mock venue (funding −150 bps, default) | buy_base  | −2.0  | −2.7    | −5.2     |
+| Simulated venue (funding 0)            | sell_base | −1.6  | +11.0   | +75.2    |
+| Simulated venue (funding 0)            | buy_base  | −2.4  | −15.0   | −79.2    |
+
+Every quote pays 2 bps more for the second venue fill. With the mock venue's −150 bps, sell_base
+was charged 150 bps a year of funding on top of forward points worth 158.5: it now pays only
+the difference, so long sell_base locks improve. buy_base locks no longer get the forward points
+for free (the long hedge earns 150, not 158.5). With funding 0, the sim's default, the hedge
+locks spot: sell_base keeps the carry, buy_base pays it. The fee (30 bps) and deposit do not
+change. The backtest (`docs/backtest.md`) now assumes a venue whose funding tracks the rate gap,
+so its hedge locks the fair forward: hedge cost doubles to the two fees (for example $1,032
+on 255 one-day locks, was $523), hedged P&L is unchanged at $79,483 (fee plus buffer), and the
+unhedged book makes $3,797 more because every rate is 2 bps wider.
+
 ### Results
 
-`pnpm --filter @certa/hedging hedge:scenarios --live`, in memory: the real quote engine and
-hedger on the simulated market and venue; 3 USDC sell_base locks of one day; EUR/USD 1.08104
-from Coinbase; venue fee 2 bps a fill, funding 0. The committed run is
-`sites/docs/lib/hedge-demo.json`, charted at `/hedge-demo` in the docs.
+`pnpm --filter @certa/hedging hedge:scenarios`, in memory: the real quote engine and hedger on
+the simulated market and venue; sell_base locks; EUR/USD 1.08 fixed; venue fee 2 bps a fill,
+funding 0. Net − priced margin, bps of the notional (the target is ±5):
 
-| Scenario       | Lock P&L | Hedge P&L | Venue fees | Net     | Priced margin | Net − priced | Result |
-| -------------- | -------- | --------- | ---------- | ------- | ------------- | ------------ | ------ |
-| EUR +10%       | −0.2982  | +0.3000   | −0.0012    | +0.0096 | 0.0099        | −1.04 bps    | Pass   |
-| EUR −10%       | +0.3014  | −0.3000   | −0.0012    | +0.0092 | 0.0099        | −2.11 bps    | Pass   |
-| EUR flat       | +0.0016  | 0.0000    | −0.0012    | +0.0094 | 0.0099        | −1.57 bps    | Pass   |
-| EUR +20% shock | −0.5981  | +0.6000   | −0.0012    | +0.0097 | 0.0099        | −0.51 bps    | Pass   |
+| Tenor    | Notional (USDC) | EUR +10% | EUR −10% | EUR flat | EUR +20% shock | Result   |
+| -------- | --------------- | -------- | -------- | -------- | -------------- | -------- |
+| 1 day    | 3               | 0        | 0        | 0        | 0              | All pass |
+| 1 day    | 50,000          | −0.01    | +0.02    | 0        | −0.02          | All pass |
+| 30 days  | 3               | 0        | 0        | 0        | 0              | All pass |
+| 30 days  | 50,000          | 0        | +0.02    | +0.01    | −0.02          | All pass |
+| 180 days | 3               | +0.01    | +0.01    | +0.01    | +0.01          | All pass |
+| 180 days | 50,000          | +0.01    | +0.03    | +0.02    | −0.01          | All pass |
 
-Amounts in USDC. Priced margin = fee 0.0090 + spread to the forward 0.0015 − priced hedge cost
-0.0006. What is left over, in bps of the notional:
+With funding at the venue, 180 days, 50,000 USDC: −150 bps a year, +0.03 to +0.06; +150,
+−0.04 to 0. What is left is rounding and the hedger's hourly rebalancing. A test
+(`scenario-runner.test.ts`) holds 30 and 180 days, with and without funding, under 0.2 bps.
 
-- **Second venue fee, −2 bps.** The quote prices one venue fill (`hedgeCostBps` covers the
-  entry); the hedge pays a second on close.
-- **Carry, +0.43 bps a day.** The lock is priced at the forward
-  (`F = S(1 + r_USD·t)/(1 + r_EUR·t)`), the perp hedge is struck at spot, and with no funding at
-  the venue Certa keeps the forward points, (4.03% − 2.445%) × t.
-- **Sizing, ±(spread × move).** The hedge is sized on the lock's USDC; the lock pays a fixed
-  EURC amount, so the two differ by the rate's spread to the mid (about 5 bps) times the move:
-  ±0.5 bps at 10%, 1 bps at 20%.
+The committed run, charted at `/hedge-demo` in the docs, is `sites/docs/lib/hedge-demo.json`:
+3 USDC one-day locks at the live EUR/USD (1.081306, Coinbase), all four within 0 bps.
 
-### Long tenors: not within ±0.05%, and why
+| Scenario       | Lock P&L | Hedge P&L | Net     | Priced margin | Result |
+| -------------- | -------- | --------- | ------- | ------------- | ------ |
+| EUR +10%       | −0.2977  | +0.2998   | +0.0099 | 0.0099        | Pass   |
+| EUR −10%       | +0.3019  | −0.2998   | +0.0099 | 0.0099        | Pass   |
+| EUR flat       | +0.0021  | 0.0000    | +0.0099 | 0.0099        | Pass   |
+| EUR +20% shock | −0.5975  | +0.5996   | +0.0099 | 0.0099        | Pass   |
 
-A 30-day 50,000 USDC lock deviates by +10.96 bps flat (+14 at EUR +10%, +7.9 at −10%, +17 at the
-shock): the carry, 1.585% × 30/365 = 13.0 bps, less the 2 bps second fee, ± the sizing term.
-Setting the sim venue's funding to the carry (−158 bps a year, shorts paying longs) does not
-close it, because the quote engine adds the venue's funding cost on top of the forward points,
-so the carry is charged twice. Three changes would close it; each changes production pricing or
-the hedger, so none is made here (owner decision):
-
-1. Price venue funding net of the forward points (or set the forward points from the venue's
-   funding), not both.
-2. Price the venue fee as a round trip (two fills), not one.
-3. Size each hedge on the lock's EURC leg rather than its USDC notional.
-
-The demo therefore uses short tenors: one day in memory, one hour against a stack. A test
-(`scenario-runner.test.ts`) pins the 30-day number to the carry so it cannot drift unnoticed.
+Amounts in USDC; the net is after the hedge's two venue fees (0.0006 a fill).
 
 ### Running it
 
@@ -1338,6 +1383,5 @@ The demo therefore uses short tenors: one day in memory, one hour against a stac
 | Item                           | Note                                                                                                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hosted run                     | Set `CERTA_ADAPTER_PRICE_FEED=sim`, `CERTA_ADAPTER_FX_VENUE=sim`, `HEDGE_MIN_NOTIONAL_MINOR=100000` and `SANDBOX_OPS_TOKEN` on the sandbox, then run api mode |
-| Pricing gap on long tenors     | The three changes above (owner decision)                                                                                                                      |
 | Hedger restart                 | The simulated venue's book lives in the hedger process; a restart starts it flat, and the next sweep re-hedges the open book at the market then               |
 | Shared hedge in a busy sandbox | Attribution by time is exact only while the demo's locks are the only flow in their window                                                                    |

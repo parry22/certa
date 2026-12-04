@@ -9,7 +9,8 @@
     "start": "next start --port 3010",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lighthouse": "lhci autorun"
   },
   "dependencies": {
     "@certa/config": "workspace:*",
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@certa/eslint-config": "workspace:*",
     "@certa/tsconfig": "workspace:*",
+    "@lhci/cli": "0.16.1",
     "@next/eslint-plugin-next": "16.4.6",
     "@tailwindcss/postcss": "4.3.5",
     "@types/react": "19.3.3",

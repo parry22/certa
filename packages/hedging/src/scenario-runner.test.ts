@@ -6,6 +6,7 @@ import {
   hedgePnlAt,
   lockPnlAt,
   pricedMargin,
+  sliceSize,
   type AttributedLock,
 } from "./attribution.js";
 import {
@@ -52,15 +53,18 @@ describe("per-lock attribution", () => {
     const hedgeGain = hedgePnlAt(lock, lock.quote!.spot, up);
     expect(lockLoss).toBeLessThan(-90n * USDC);
     expect(hedgeGain).toBeGreaterThan(90n * USDC);
-    // What is left is the spread to the forward, scaled by the move: a few basis points.
-    expect(lockLoss + hedgeGain).toBe(597_501n);
+    // The slice is sized on the EURC leg (920 EURC at 0.9205: 999.457 USDC), so what is left
+    // is N − E / e, the spread to the hedge's entry, whatever the mid does (decision 2026-12-04).
+    expect(lockLoss + hedgeGain).toBe(543_182n);
+    const down = (9205n * WAD) / 9_000n; // EUR 10% cheaper
+    expect(lockPnlAt(lock, down) + hedgePnlAt(lock, lock.quote!.spot, down)).toBe(543_182n);
   });
 
   it("passes inside ±0.05% of notional and fails outside it", () => {
     const leg = (rate: bigint) => ({
       rate,
       mid: rate,
-      filled: lock.usdcNotional,
+      filled: sliceSize(lock, rate),
       fee: 200_000n,
       at: new Date(),
     });
@@ -105,8 +109,10 @@ describe("the hedge demo, in memory (owner's metric: the hedge visibly works)", 
         expect(Math.sign(Number(a.lockPnl))).toBe(-Math.sign(Number(a.hedgePnl)));
         expect(a.lockPnl + a.hedgePnl).toBeLessThan(5_000n); // under 0.17% of 3 USDC
       }
-      // The venue's own books agree with the attribution to the minor unit.
-      expect(s.venueCheck!.venueResult).toBe(s.venueCheck!.attributed);
+      // The venue's own books agree with the attribution to a minor unit (the slice is the EURC
+      // leg converted at the fill, and the venue rounds its realised P&L its own way).
+      const diff = s.venueCheck!.venueResult - s.venueCheck!.attributed;
+      expect(diff >= -1n && diff <= 1n, `${s.name}: venue ${diff} off`).toBe(true);
       expect(s.path.length).toBe(13);
       expect(s.path.at(-1)!.net).toBe(a.net);
     }
@@ -115,22 +121,35 @@ describe("the hedge demo, in memory (owner's metric: the hedge visibly works)", 
     expect(JSON.parse(reportJson(report)).scenarios[0].attribution.net).toMatch(/^-?\d+$/);
   });
 
-  it("explains the gap on long tenors: the carry a spot-struck perp hedge keeps", async () => {
-    // A perp hedge is struck at spot while the lock is priced at the forward. With no funding
-    // at the venue (the sim's default), Certa keeps the forward points, (r_USD − r_EUR) × t:
-    // 1.585% × 30/365 = 13.0 bps on a 30-day lock, less the 2 bps of the hedge's second fee.
-    const report = await runMemoryScenarios({
-      quote: engineQuote,
-      eurUsd: EURUSD,
-      source: "fixed",
-      usdcNotional: 50_000n * USDC,
-      tenorSeconds: 30 * 86_400,
-      scenarios: [DEMO_SCENARIOS[2]!],
-    });
-    const flat = report.scenarios[0]!.attribution;
-    const carryBps = (0.0403 - 0.02445) * (30 / 365) * 10_000;
-    expect(flat.deviationBps!).toBeCloseTo(carryBps - 2, 0);
-    expect(flat.pass).toBe(false);
+  it("holds at long tenors: 30 and 180 days, 50,000 USDC, with and without funding", async () => {
+    // Priced off what the perp hedge locks (spot carried at the venue's funding, net of the
+    // forward points), two venue fees, and the slice sized on the EURC leg: lock + hedge is the
+    // priced margin by construction, so the deviation stays near zero however long the lock
+    // runs (it was +11 bps at 30 days before decision 2026-12-04).
+    // Funding at the venue too, either way: the quote prices it in, the hedge pays or earns it.
+    for (const [days, fundingBps] of [
+      [30, 0],
+      [180, 0],
+      [180, -150],
+      [180, 150],
+    ] as const) {
+      const report = await runMemoryScenarios({
+        quote: engineQuote,
+        eurUsd: EURUSD,
+        source: "fixed",
+        usdcNotional: 50_000n * USDC,
+        tenorSeconds: days * 86_400,
+        venue: { fundingBps },
+        now: () => new Date("2026-12-04T00:00:00Z"),
+      });
+      for (const s of report.scenarios) {
+        const a = s.attribution;
+        const what = `${days}d funding ${fundingBps} ${s.name}: ${a.deviationBps} bps`;
+        expect(a.pass, what).toBe(true);
+        expect(Math.abs(a.deviationBps!), what).toBeLessThan(0.2);
+      }
+      expect(report.allPass).toBe(true);
+    }
   });
 });
 
@@ -209,7 +228,7 @@ describe("api-mode outcomes", () => {
     expect(pricedMargin(apiLock(view))).toEqual(a.priced);
     expect(apiEntryLeg({ ...view, venueFees: "-600" })).toMatchObject({
       fee: 600n,
-      filled: 3n * USDC,
+      filled: sliceSize(apiLock(view), a.entryRate!),
     });
     // Not settled yet: no verdict.
     expect(
