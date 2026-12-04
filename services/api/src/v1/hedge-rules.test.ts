@@ -220,6 +220,23 @@ describe.skipIf(!url)("/v1 hedge rules", { timeout: 120_000 }, () => {
     await h.del(`/v1/hedge-rules/${r.id}`, p.auth);
   });
 
+  it("locks through acceptQuote's receipt fast path: active with confirmedAt at once", async () => {
+    const r = await rule({ cadence: { type: "minutes", everyMinutes: 30 } });
+    await toNextRun(r.id);
+    const confirmedAt = new Date(h.clock.now().getTime() + 1_000);
+    h.chain.confirmAt = confirmedAt;
+    try {
+      await pass();
+    } finally {
+      h.chain.confirmAt = null;
+    }
+    const [run] = await runsOf(r.id);
+    expect(run).toMatchObject({ outcome: "ok", trigger: "schedule" });
+    const lock = conforms("getLock", await h.get(`/v1/locks/${run!.lockId}`, p.auth));
+    expect(lock).toMatchObject({ status: "active", confirmedAt: confirmedAt.toISOString() });
+    await h.del(`/v1/hedge-rules/${r.id}`, p.auth);
+  });
+
   it("caps a run at maxPerRunUsdc", async () => {
     const r = await rule({
       maxPerRunUsdc: "5000000",

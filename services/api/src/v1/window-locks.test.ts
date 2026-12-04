@@ -344,6 +344,55 @@ describe.skipIf(!url)("/v1 window locks", { timeout: 60_000 }, () => {
     });
   });
 
+  it("confirms a managed window lock from its receipt; drawdowns and time travel wait for the mirror", async () => {
+    const q = await windowQuote({
+      customerId: managed.id,
+      wallet: managed.wallet,
+      windowStart: h.clock.now().toISOString(),
+    });
+    const confirmedAt = new Date(h.clock.now().getTime() + 1_000);
+    h.chain.confirmAt = confirmedAt;
+    let created;
+    try {
+      created = await h.post("/v1/locks", { quoteId: q.id, execution: "managed" }, p.auth);
+    } finally {
+      h.chain.confirmAt = null;
+    }
+    expect(created.statusCode, created.body).toBe(201);
+    const l = conforms("createLock", created);
+    expect(l).toMatchObject({
+      status: "active",
+      confirmedAt: confirmedAt.toISOString(),
+      chain: { lockId: null },
+    });
+    // Not indexed yet (the harness does not wait): the routes that need the on-chain id say so.
+    const draw = await h.post(
+      `/v1/locks/${l.id}/drawdowns`,
+      { usdcAmount: "1000000", execution: "managed" },
+      p.auth,
+    );
+    expect(draw.statusCode).toBe(409);
+    expect(conforms("createDrawdown", draw).message).toMatch(/being indexed/);
+    const travel = await h.post(`/v1/sandbox/locks/${l.id}/advance`, { to: "mid_window" }, p.auth);
+    expect(travel.statusCode).toBe(409);
+    expect(conforms("advanceLock", travel).message).toMatch(/being indexed/);
+    // Once indexed, the drawdown goes through from the remainder.
+    await activateLock(h, l.id);
+    const res = conforms(
+      "createDrawdown",
+      await h.post(
+        `/v1/locks/${l.id}/drawdowns`,
+        { usdcAmount: "250000000", execution: "managed" },
+        p.auth,
+      ),
+    );
+    expect(res.remaining.usdcNotional).toBe("750000000");
+    expect(conforms("getLock", await h.get(`/v1/locks/${l.id}`, p.auth))).toMatchObject({
+      status: "active",
+      confirmedAt: confirmedAt.toISOString(),
+    });
+  });
+
   it("sizes a drawdown from the chain when the mirror trails one the indexer has not seen", async () => {
     const q = await windowQuote({ windowStart: h.clock.now().toISOString() });
     const created = await h.post("/v1/locks", { quoteId: q.id }, p.auth);
