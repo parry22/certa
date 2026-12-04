@@ -7,6 +7,7 @@ import {
   LOCAL_ENCRYPTION_KEY,
   SecretBox,
   customerView,
+  drawdownData,
   emit,
   eventView,
   lockData,
@@ -93,7 +94,26 @@ describe("webhooks in the spec", () => {
       ? quoteData(quote as never, "expired", A)
       : type === "customer.kyb_updated"
         ? customerView(customer)
-        : lockData(apiLock(type === "lock.created" ? "Payroll Jan 2027" : null), quote, mirror, 1);
+        : type === "lock.drawdown"
+          ? {
+              ...lockData(apiLock(null), quote, mirror, 1),
+              drawdown: drawdownData({
+                id: randomUUID(),
+                seq: 1,
+                usdcAmount: { toFixed: () => "250000000" },
+                deliverAmount: { toFixed: () => "250000000" },
+                receiveAmount: { toFixed: () => "229500000" },
+                depositReleased: { toFixed: () => "12500000" },
+                txHash: `0x${"ab".repeat(32)}`,
+                at: T,
+              }),
+            }
+          : lockData(
+              apiLock(type === "lock.created" ? "Payroll Jan 2027" : null),
+              quote,
+              mirror,
+              1,
+            );
 
   it("has one webhook per event type the code emits", () => {
     expect(Object.keys(spec.webhooks as object).sort()).toEqual([...EVENT_TYPES].sort());

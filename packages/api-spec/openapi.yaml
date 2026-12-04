@@ -280,6 +280,74 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/locks/{id}/drawdowns:
+    post:
+      tags: [Locks]
+      operationId: createDrawdown
+      summary: Draw down part of a window lock at the locked rate
+      description: |
+        Window locks only (quotes with `windowStart`). From the window start until maturity the
+        customer settles part of the notional early, at the locked rate, as many times as it
+        likes: `usdcAmount` of the USDC leg, the other leg at the locked rate (rounded against
+        the customer, as the contract does), and that share of the deposit back. What is left
+        settles at maturity, or can be cancelled; it defaults like any lock if not delivered.
+        Drawing everything that is left settles the lock.
+
+        Returns the customer's transactions (approve the delivery, then
+        `WindowSettlement.drawdown`) or executes them (`managed`). The lock follows when the
+        chain confirms the drawdown, with a `lock.drawdown` event.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DrawdownRequest" }
+      responses:
+        "200":
+          description: The drawdown's amounts, what will be left, and what to sign or what Certa sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DrawdownResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    get:
+      tags: [Locks]
+      operationId: listDrawdowns
+      summary: List a window lock's drawdowns
+      description: The drawdowns the chain has confirmed, newest first. Empty for a regular lock.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/StartingAfter"
+        - $ref: "#/components/parameters/OnBehalfOf"
+      responses:
+        "200":
+          description: A page of drawdowns, newest first.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Page"
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/Drawdown" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /v1/customers:
     post:
       tags: [Customers]
@@ -1024,6 +1092,10 @@ paths:
         at once, or to before its default grace (`to: grace_end`), so Certa defaults it within
         a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
         own contracts move the lock's maturity instead.
+
+        A window lock moves its window with its maturity (the window keeps its length), and has
+        two more targets: `window_start` opens the window now, `mid_window` puts now halfway
+        through it. Only window locks accept those two.
       parameters:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1037,7 +1109,7 @@ paths:
               additionalProperties: false
               required: [to]
               properties:
-                to: { type: string, enum: [maturity, grace_end] }
+                to: { type: string, enum: [maturity, grace_end, window_start, mid_window] }
       responses:
         "200":
           description: The lock with its new maturity, and the transaction Certa sent.
@@ -1288,6 +1360,29 @@ webhooks:
                 - type: object
                   properties:
                     type: { const: lock.defaulted }
+      responses:
+        "200":
+          description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
+  lock.drawdown:
+    post:
+      tags: [Webhooks and events]
+      operationId: lockDrawdownWebhook
+      summary: Part of a window lock settled early
+      description: |
+        The chain confirmed a drawdown of a window lock. `data` is the Lock, with `window` holding what is left, and `drawdown` the amounts that moved. Drawing everything that is left is followed by `lock.settled`.
+        Delivered to each enabled endpoint subscribed to `lock.drawdown`, signed with `Certa-Signature`.
+      parameters:
+        - $ref: "#/components/parameters/CertaSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/LockDrawdownEvent"
+                - type: object
+                  properties:
+                    type: { const: lock.drawdown }
       responses:
         "200":
           description: Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours.
@@ -1594,6 +1689,14 @@ components:
         maturity:
           description: Send this or `tenorSeconds`, not both.
           $ref: "#/components/schemas/Timestamp"
+        windowStart:
+          description: |
+            Makes a window lock: the customer may draw down part of the notional at the locked
+            rate from this time until maturity (`POST /v1/locks/{id}/drawdowns`), and the rest
+            settles at maturity. Must be before maturity; a time already past opens the window as
+            soon as the lock exists. Priced at the worse of the forwards at the window's two
+            ends for the customer, plus the usual margin; fee and deposit as for the full tenor.
+          $ref: "#/components/schemas/Timestamp"
         customerId: { $ref: "#/components/schemas/Uuid" }
         wallet:
           description: Which of the customer's wallets locks. Default the first.
@@ -1647,6 +1750,9 @@ components:
         partnerMarkup: { $ref: "#/components/schemas/Amount" }
         deposit: { $ref: "#/components/schemas/Amount" }
         maturity: { $ref: "#/components/schemas/Timestamp" }
+        windowStart:
+          description: Window locks only, when drawdowns may start; null for a regular quote.
+          oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }]
         expiresAt: { $ref: "#/components/schemas/Timestamp" }
         createdAt: { $ref: "#/components/schemas/Timestamp" }
         status:
@@ -1738,6 +1844,9 @@ components:
         partnerMarkup: { $ref: "#/components/schemas/Amount" }
         deposit: { $ref: "#/components/schemas/Amount" }
         maturity: { $ref: "#/components/schemas/Timestamp" }
+        window:
+          description: A window lock's window and what is left of it after its drawdowns; null for a regular lock. The amounts above are the lock as quoted.
+          oneOf: [{ $ref: "#/components/schemas/LockWindow" }, { type: "null" }]
         createdAt: { $ref: "#/components/schemas/Timestamp" }
         openedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
         closedAt: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
@@ -1767,6 +1876,104 @@ components:
               description: For `managed`, the transactions Certa sent. Empty for `unsigned`.
               type: array
               items: { $ref: "#/components/schemas/TxHash" }
+    LockWindow:
+      type: object
+      additionalProperties: false
+      required: [windowStart, drawdowns, drawnUsdc, remaining]
+      properties:
+        windowStart:
+          description: Drawdowns are allowed from then until maturity.
+          $ref: "#/components/schemas/Timestamp"
+        drawdowns:
+          description: How many drawdowns the chain has confirmed.
+          type: integer
+          minimum: 0
+        drawnUsdc:
+          description: USDC notional drawn so far.
+          $ref: "#/components/schemas/Amount"
+        remaining:
+          description: What is left to settle at maturity (or cancel), and the deposit still held for it.
+          $ref: "#/components/schemas/WindowRemainder"
+    WindowRemainder:
+      type: object
+      additionalProperties: false
+      required: [usdcNotional, deliverAmount, receiveAmount, deposit]
+      properties:
+        usdcNotional: { $ref: "#/components/schemas/Amount" }
+        deliverAmount: { $ref: "#/components/schemas/Amount" }
+        receiveAmount: { $ref: "#/components/schemas/Amount" }
+        deposit: { $ref: "#/components/schemas/Amount" }
+    DrawdownRequest:
+      type: object
+      additionalProperties: false
+      required: [usdcAmount]
+      properties:
+        usdcAmount:
+          description: How much of the USDC leg to settle now, in USDC minor units; at most what is left.
+          $ref: "#/components/schemas/Amount"
+        execution: { $ref: "#/components/schemas/Execution" }
+    DrawdownResult:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          lockId,
+          usdcAmount,
+          deliverAmount,
+          receiveAmount,
+          depositReleased,
+          remaining,
+          transactions,
+          submitted,
+        ]
+      properties:
+        lockId: { $ref: "#/components/schemas/Uuid" }
+        usdcAmount: { $ref: "#/components/schemas/Amount" }
+        deliverAmount:
+          description: What the customer delivers for this drawdown.
+          $ref: "#/components/schemas/Amount"
+        receiveAmount:
+          description: What the receiver gets for it, at the locked rate.
+          $ref: "#/components/schemas/Amount"
+        depositReleased:
+          description: The share of the deposit that comes back with it.
+          $ref: "#/components/schemas/Amount"
+        remaining:
+          description: What will be left once the chain confirms it.
+          $ref: "#/components/schemas/WindowRemainder"
+        transactions:
+          description: For `unsigned`, what the wallet signs, in order. Empty for `managed`.
+          type: array
+          items: { $ref: "#/components/schemas/Transaction" }
+        submitted:
+          description: For `managed`, the transactions Certa sent. Empty for `unsigned`.
+          type: array
+          items: { $ref: "#/components/schemas/TxHash" }
+    Drawdown:
+      description: One drawdown of a window lock, as the chain confirmed it.
+      type: object
+      additionalProperties: false
+      required: [id, seq, usdcAmount, deliverAmount, receiveAmount, depositReleased, txHash, at]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid" }
+        seq:
+          description: 1 for the lock's first drawdown.
+          type: integer
+          minimum: 1
+        usdcAmount: { $ref: "#/components/schemas/Amount" }
+        deliverAmount: { $ref: "#/components/schemas/Amount" }
+        receiveAmount: { $ref: "#/components/schemas/Amount" }
+        depositReleased: { $ref: "#/components/schemas/Amount" }
+        txHash: { $ref: "#/components/schemas/TxHash" }
+        at: { $ref: "#/components/schemas/Timestamp" }
+    LockWithDrawdown:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/LockFields"
+        - type: object
+          required: [drawdown]
+          properties:
+            drawdown: { $ref: "#/components/schemas/Drawdown" }
     CancelRequest:
       type: object
       additionalProperties: false
@@ -1924,6 +2131,7 @@ components:
         - lock.settled
         - lock.cancelled
         - lock.defaulted
+        - lock.drawdown
         - deposit.low
         - customer.kyb_updated
     Event:
@@ -1953,6 +2161,13 @@ components:
         - type: object
           properties:
             data: { $ref: "#/components/schemas/Lock" }
+    LockDrawdownEvent:
+      description: A window lock's drawdown (`lock.drawdown`).
+      allOf:
+        - $ref: "#/components/schemas/Event"
+        - type: object
+          properties:
+            data: { $ref: "#/components/schemas/LockWithDrawdown" }
     CustomerEvent:
       description: An event about a customer (`customer.kyb_updated`).
       allOf:

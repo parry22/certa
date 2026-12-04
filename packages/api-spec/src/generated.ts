@@ -152,6 +152,39 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/locks/{id}/drawdowns": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a window lock's drawdowns
+     * @description The drawdowns the chain has confirmed, newest first. Empty for a regular lock.
+     */
+    get: operations["listDrawdowns"];
+    put?: never;
+    /**
+     * Draw down part of a window lock at the locked rate
+     * @description Window locks only (quotes with `windowStart`). From the window start until maturity the
+     *     customer settles part of the notional early, at the locked rate, as many times as it
+     *     likes: `usdcAmount` of the USDC leg, the other leg at the locked rate (rounded against
+     *     the customer, as the contract does), and that share of the deposit back. What is left
+     *     settles at maturity, or can be cancelled; it defaults like any lock if not delivered.
+     *     Drawing everything that is left settles the lock.
+     *
+     *     Returns the customer's transactions (approve the delivery, then
+     *     `WindowSettlement.drawdown`) or executes them (`managed`). The lock follows when the
+     *     chain confirms the drawdown, with a `lock.drawdown` event.
+     */
+    post: operations["createDrawdown"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/customers": {
     parameters: {
       query?: never;
@@ -607,6 +640,10 @@ export interface paths {
      *     at once, or to before its default grace (`to: grace_end`), so Certa defaults it within
      *     a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
      *     own contracts move the lock's maturity instead.
+     *
+     *     A window lock moves its window with its maturity (the window keeps its length), and has
+     *     two more targets: `window_start` opens the window now, `mid_window` puts now halfway
+     *     through it. Only window locks accept those two.
      */
     post: operations["advanceLock"];
     delete?: never;
@@ -809,6 +846,27 @@ export interface webhooks {
     patch?: never;
     trace?: never;
   };
+  "lock.drawdown": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Part of a window lock settled early
+     * @description The chain confirmed a drawdown of a window lock. `data` is the Lock, with `window` holding what is left, and `drawdown` the amounts that moved. Drawing everything that is left is followed by `lock.settled`.
+     *     Delivered to each enabled endpoint subscribed to `lock.drawdown`, signed with `Certa-Signature`.
+     */
+    post: operations["lockDrawdownWebhook"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "deposit.low": {
     parameters: {
       query?: never;
@@ -930,6 +988,14 @@ export interface components {
       tenorSeconds?: number;
       /** @description Send this or `tenorSeconds`, not both. */
       maturity?: components["schemas"]["Timestamp"];
+      /**
+       * @description Makes a window lock: the customer may draw down part of the notional at the locked
+       *     rate from this time until maturity (`POST /v1/locks/{id}/drawdowns`), and the rest
+       *     settles at maturity. Must be before maturity; a time already past opens the window as
+       *     soon as the lock exists. Priced at the worse of the forwards at the window's two
+       *     ends for the customer, plus the usual margin; fee and deposit as for the full tenor.
+       */
+      windowStart?: components["schemas"]["Timestamp"];
       customerId: components["schemas"]["Uuid"];
       /** @description Which of the customer's wallets locks. Default the first. */
       wallet?: components["schemas"]["Address"];
@@ -955,6 +1021,8 @@ export interface components {
       partnerMarkup: components["schemas"]["Amount"];
       deposit: components["schemas"]["Amount"];
       maturity: components["schemas"]["Timestamp"];
+      /** @description Window locks only, when drawdowns may start; null for a regular quote. */
+      windowStart?: components["schemas"]["Timestamp"] | null;
       expiresAt: components["schemas"]["Timestamp"];
       createdAt: components["schemas"]["Timestamp"];
       /** @enum {string} */
@@ -1004,6 +1072,8 @@ export interface components {
       partnerMarkup: components["schemas"]["Amount"];
       deposit: components["schemas"]["Amount"];
       maturity: components["schemas"]["Timestamp"];
+      /** @description A window lock's window and what is left of it after its drawdowns; null for a regular lock. The amounts above are the lock as quoted. */
+      window?: components["schemas"]["LockWindow"] | null;
       createdAt: components["schemas"]["Timestamp"];
       openedAt?: components["schemas"]["Timestamp"] | null;
       closedAt?: components["schemas"]["Timestamp"] | null;
@@ -1020,6 +1090,58 @@ export interface components {
       transactions: components["schemas"]["Transaction"][];
       /** @description For `managed`, the transactions Certa sent. Empty for `unsigned`. */
       submitted: components["schemas"]["TxHash"][];
+    };
+    LockWindow: {
+      /** @description Drawdowns are allowed from then until maturity. */
+      windowStart: components["schemas"]["Timestamp"];
+      /** @description How many drawdowns the chain has confirmed. */
+      drawdowns: number;
+      /** @description USDC notional drawn so far. */
+      drawnUsdc: components["schemas"]["Amount"];
+      /** @description What is left to settle at maturity (or cancel), and the deposit still held for it. */
+      remaining: components["schemas"]["WindowRemainder"];
+    };
+    WindowRemainder: {
+      usdcNotional: components["schemas"]["Amount"];
+      deliverAmount: components["schemas"]["Amount"];
+      receiveAmount: components["schemas"]["Amount"];
+      deposit: components["schemas"]["Amount"];
+    };
+    DrawdownRequest: {
+      /** @description How much of the USDC leg to settle now, in USDC minor units; at most what is left. */
+      usdcAmount: components["schemas"]["Amount"];
+      execution?: components["schemas"]["Execution"];
+    };
+    DrawdownResult: {
+      lockId: components["schemas"]["Uuid"];
+      usdcAmount: components["schemas"]["Amount"];
+      /** @description What the customer delivers for this drawdown. */
+      deliverAmount: components["schemas"]["Amount"];
+      /** @description What the receiver gets for it, at the locked rate. */
+      receiveAmount: components["schemas"]["Amount"];
+      /** @description The share of the deposit that comes back with it. */
+      depositReleased: components["schemas"]["Amount"];
+      /** @description What will be left once the chain confirms it. */
+      remaining: components["schemas"]["WindowRemainder"];
+      /** @description For `unsigned`, what the wallet signs, in order. Empty for `managed`. */
+      transactions: components["schemas"]["Transaction"][];
+      /** @description For `managed`, the transactions Certa sent. Empty for `unsigned`. */
+      submitted: components["schemas"]["TxHash"][];
+    };
+    /** @description One drawdown of a window lock, as the chain confirmed it. */
+    Drawdown: {
+      id: components["schemas"]["Uuid"];
+      /** @description 1 for the lock's first drawdown. */
+      seq: number;
+      usdcAmount: components["schemas"]["Amount"];
+      deliverAmount: components["schemas"]["Amount"];
+      receiveAmount: components["schemas"]["Amount"];
+      depositReleased: components["schemas"]["Amount"];
+      txHash: components["schemas"]["TxHash"];
+      at: components["schemas"]["Timestamp"];
+    };
+    LockWithDrawdown: components["schemas"]["LockFields"] & {
+      drawdown: components["schemas"]["Drawdown"];
     };
     CancelRequest: {
       execution?: components["schemas"]["Execution"];
@@ -1123,6 +1245,7 @@ export interface components {
       | "lock.settled"
       | "lock.cancelled"
       | "lock.defaulted"
+      | "lock.drawdown"
       | "deposit.low"
       | "customer.kyb_updated";
     Event: {
@@ -1142,6 +1265,10 @@ export interface components {
     /** @description An event about a lock (`lock.*` and `deposit.low`). */
     LockEvent: components["schemas"]["Event"] & {
       data?: components["schemas"]["Lock"];
+    };
+    /** @description A window lock's drawdown (`lock.drawdown`). */
+    LockDrawdownEvent: components["schemas"]["Event"] & {
+      data?: components["schemas"]["LockWithDrawdown"];
     };
     /** @description An event about a customer (`customer.kyb_updated`). */
     CustomerEvent: components["schemas"]["Event"] & {
@@ -1652,6 +1779,80 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["LockWithTransactions"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      422: components["responses"]["Unprocessable"];
+      429: components["responses"]["RateLimited"];
+      503: components["responses"]["Unavailable"];
+    };
+  };
+  listDrawdowns: {
+    parameters: {
+      query?: {
+        limit?: components["parameters"]["Limit"];
+        startingAfter?: components["parameters"]["StartingAfter"];
+      };
+      header?: {
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of drawdowns, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Page"] & {
+            data: components["schemas"]["Drawdown"][];
+          };
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthorized"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      429: components["responses"]["RateLimited"];
+    };
+  };
+  createDrawdown: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+        /** @description Platform admins only. The organisation to act for; every such call is audited. */
+        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+      };
+      path: {
+        id: components["parameters"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DrawdownRequest"];
+      };
+    };
+    responses: {
+      /** @description The drawdown's amounts, what will be left, and what to sign or what Certa sent. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DrawdownResult"];
         };
       };
       400: components["responses"]["BadRequest"];
@@ -2557,7 +2758,7 @@ export interface operations {
       content: {
         "application/json": {
           /** @enum {string} */
-          to: "maturity" | "grace_end";
+          to: "maturity" | "grace_end" | "window_start" | "mid_window";
         };
       };
     };
@@ -2902,6 +3103,43 @@ export interface operations {
         "application/json": components["schemas"]["LockEvent"] & {
           /** @constant */
           type?: "lock.defaulted";
+        };
+      };
+    };
+    responses: {
+      /** @description Received. Any 2xx within 10 seconds counts as delivered; anything else, a redirect or no answer is retried (after 1, 5 and 30 minutes, then 2, 6 and 12 hours) for 24 hours. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  lockDrawdownWebhook: {
+    parameters: {
+      query?: never;
+      header: {
+        /**
+         * @description `t=<unix seconds>,v1=<hex HMAC-SHA256>`: Certa's signature of this delivery. Each `v1` is
+         *     the lowercase hex HMAC-SHA256, keyed with the endpoint's signing secret (the whole
+         *     `whsec_…` string as UTF-8), of `<t>.<raw body>`: the value of `t`, a full stop, then the
+         *     request body exactly as received. There is one `v1` per active secret: two during the
+         *     24 hours after a secret rotation (the new secret, then the previous one), so check that
+         *     any one matches. Refuse a delivery whose `t` is more than 300 seconds from your clock,
+         *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
+         *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
+         */
+        "Certa-Signature": components["parameters"]["CertaSignature"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LockDrawdownEvent"] & {
+          /** @constant */
+          type?: "lock.drawdown";
         };
       };
     };

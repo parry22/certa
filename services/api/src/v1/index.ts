@@ -10,6 +10,7 @@ import type { GoogleIdTokens, KybChecks, RequestLimiter, SecretBox } from "@cert
 import { registerAccount } from "./account.js";
 import { registerCustomers } from "./customers.js";
 import { registerCancel, registerLimits, registerLocks, type LockChain } from "./locks.js";
+import { registerDrawdowns } from "./drawdowns.js";
 import { registerQuotes, type QuotingDeps } from "./quotes.js";
 import {
   memorySignupLimiter,
@@ -144,6 +145,7 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
   };
   registerLocks(router, lockDeps);
   registerCancel(router, lockDeps);
+  registerDrawdowns(router, lockDeps);
   registerLimits(router, lockDeps);
   registerWebhooks(router, { env: d.env, secretBox: d.secretBox });
   registerSandbox(router, {

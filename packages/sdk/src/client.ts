@@ -23,6 +23,11 @@ export type CancelRequest = S["CancelRequest"];
 export type LockWithTransactions = S["LockWithTransactions"];
 export type Cancellation = S["Cancellation"];
 export type SettlementPreview = S["SettlementPreview"];
+/** Window locks (2026-12-04): the window and what is left of it, a drawdown and its result. */
+export type LockWindow = S["LockWindow"];
+export type DrawdownRequest = S["DrawdownRequest"];
+export type DrawdownResult = S["DrawdownResult"];
+export type Drawdown = S["Drawdown"];
 export type Customer = S["Customer"];
 export type CustomerRequest = S["CustomerRequest"];
 export type Kyb = S["Kyb"];
@@ -43,6 +48,7 @@ export type SandboxPartner = S["SandboxPartner"];
 /** A webhook delivery's body, by event type (`data` is the Quote, Lock or Customer). */
 export type QuoteEvent = S["QuoteEvent"];
 export type LockEvent = S["LockEvent"];
+export type LockDrawdownEvent = S["LockDrawdownEvent"];
 export type CustomerEvent = S["CustomerEvent"];
 export type Execution = S["Execution"];
 export type Me = S["Me"];
@@ -297,6 +303,16 @@ export class Certa {
       this.request<SettlementPreview>("GET", `/v1/locks/${id}/preview`, {
         query: { marketRate },
       }),
+    /**
+     * Window locks: settle `usdcAmount` of the USDC leg now, at the locked rate, inside the
+     * window (from `window.windowStart` until maturity). Returns the amounts, what will be left,
+     * and the transactions to sign (`unsigned`) or those Certa sent (`managed`).
+     */
+    drawdown: (id: string, body: DrawdownRequest, o?: RequestOptions) =>
+      this.request<DrawdownResult>("POST", `/v1/locks/${id}/drawdowns`, { body, ...o }),
+    /** A window lock's confirmed drawdowns, newest first. */
+    drawdowns: (id: string, q: PageParams = {}) =>
+      this.request<Page<Drawdown>>("GET", `/v1/locks/${id}/drawdowns`, { query: q }),
     /** Poll until the lock reaches one of `statuses` (default: any but pending). */
     waitFor: async (
       id: string,
@@ -430,8 +446,15 @@ export class Certa {
     /** 15 test USDC once a day; `eurc: true` adds 15 test EURC (only `buy_base` needs it). */
     faucet: (body: { customerId: string; wallet?: string; eurc?: boolean }, o?: RequestOptions) =>
       this.request<FaucetGrant>("POST", "/v1/sandbox/faucet", { body, ...o }),
-    /** Move a lock's maturity to now, or past its default grace. */
-    advance: (lockId: string, to: "maturity" | "grace_end", o?: RequestOptions) =>
+    /**
+     * Move a lock's maturity to now, or past its default grace. A window lock moves its window
+     * with it, and can also go to `window_start` (the window opens now) or `mid_window`.
+     */
+    advance: (
+      lockId: string,
+      to: "maturity" | "grace_end" | "window_start" | "mid_window",
+      o?: RequestOptions,
+    ) =>
       this.request<LockWithTransactions>("POST", `/v1/sandbox/locks/${lockId}/advance`, {
         body: { to },
         ...o,

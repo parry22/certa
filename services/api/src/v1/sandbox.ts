@@ -20,6 +20,7 @@ import { PrismaQuoteStore } from "@certa/quoting";
 import { apiKeyView } from "./account.js";
 import { ApiError, notFound, wrongState } from "./errors.js";
 import { loadLock, lockView } from "./locks.js";
+import { advanceWindowLock, type AdvanceTarget } from "./sandbox-window.js";
 import { customerOf, ownCustomer, quoteView, type QuotingDeps } from "./quotes.js";
 import type { V1Router } from "./router.js";
 
@@ -534,7 +535,7 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
     },
   );
 
-  r.op<{ to: "maturity" | "grace_end" }, { id: string }>(
+  r.op<{ to: AdvanceTarget }, { id: string }>(
     "advanceLock",
     { kind: "principal", scope: "lock" },
     async (c) => {
@@ -551,6 +552,16 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
       const { a, q, m } = await loadLock(c.db, p, c.params.id);
       if (a.status !== "active" || !m) {
         throw wrongState(`Only an active lock can time travel; this one is ${a.status}.`);
+      }
+      // Window locks (2026-12-04) move their window with their maturity: sandbox-window.ts.
+      if (m.kind === "window") {
+        const chain = { ...d.chain, advanceMaturity: d.chain.advanceMaturity };
+        return advanceWindowLock(c.db, chain, p, c.body.to, { a, q, m });
+      }
+      if (c.body.to === "window_start" || c.body.to === "mid_window") {
+        throw wrongState(
+          "Only a window lock has a window to travel to; use maturity or grace_end.",
+        );
       }
       const now = await d.chain.time();
       const createdAt = BigInt(Math.floor(m.openedAt.getTime() / 1000));

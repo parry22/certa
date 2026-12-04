@@ -98,6 +98,40 @@ describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
     expect(err).toMatchObject({ status: 404, code: "NOT_FOUND" });
   });
 
+  it("window locks: quote with a window, travel to it, draw down, list the drawdowns", async () => {
+    const fetch = injectFetch(h);
+    const account = await Certa.signup(
+      "http://api.test",
+      { email: "sdk-window@example.com" },
+      { fetch },
+    );
+    const certa = new Certa({ apiKey: account.apiKey.secret!, baseUrl: "http://api.test", fetch });
+    const customer = await certa.customers.create({
+      name: "Acme GmbH",
+      country: "DE",
+      wallets: [],
+      managedWallet: true,
+    });
+    await h.db.customer.update({ where: { id: customer.id }, data: { kybStatus: "approved" } });
+    const quote = await certa.quotes.create({
+      pair: "USDC/EURC",
+      side: "sell_base",
+      usdcNotional: "10000000",
+      tenorSeconds: 7 * 86_400,
+      windowStart: new Date(h.clock.now().getTime() + 86_400_000).toISOString(),
+      customerId: customer.id,
+    });
+    expect(quote.windowStart).not.toBeNull();
+    const lock = await certa.locks.create({ quoteId: quote.id, execution: "managed" });
+    await activateLock(h, lock.id);
+    const opened = await certa.sandbox.advance(lock.id, "window_start");
+    expect(Date.parse(opened.window!.windowStart)).toBeLessThanOrEqual(h.clock.now().getTime());
+    const d = await certa.locks.drawdown(lock.id, { usdcAmount: "4000000", execution: "managed" });
+    expect(d.remaining.usdcNotional).toBe("6000000");
+    expect(d.submitted).toHaveLength(2);
+    expect((await certa.locks.drawdowns(lock.id)).data).toEqual([]); // until the indexer sees it
+  });
+
   it("signs in with Google, makes an organisation and manages its keys with the session", async () => {
     const fetch = injectFetch(h);
     const idToken = await h.googleIdToken();
