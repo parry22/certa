@@ -180,14 +180,18 @@ export class Wallet {
     const fees = await this.chain.client.estimateFeesPerGas().catch(() => null);
     const floor = BigInt(this.chain.config.chain.minMaxFeePerGasWei) * 2n;
     const maxFeePerGas = fees && fees.maxFeePerGas > floor ? fees.maxFeePerGas : floor;
-    const submittedAt = Date.now();
-    const t0 = performance.now();
-    const hash = await this.wallet.sendTransaction({
+    // Nonce, gas and chain id are fetched and the transaction signed before the clock starts:
+    // the figure is the chain's (submit → receipt), not this machine's round trips to the RPC.
+    const request = await this.wallet.prepareTransactionRequest({
       to,
       data,
       maxFeePerGas,
       maxPriorityFeePerGas: fees?.maxPriorityFeePerGas ?? 1_000_000_000n,
     });
+    const serializedTransaction = await this.wallet.signTransaction(request);
+    const submittedAt = Date.now();
+    const t0 = performance.now();
+    const hash = await this.wallet.sendRawTransaction({ serializedTransaction });
     const receipt = await this.chain.client.waitForTransactionReceipt({
       hash,
       pollingInterval: 250,
