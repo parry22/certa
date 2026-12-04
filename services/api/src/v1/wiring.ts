@@ -13,9 +13,9 @@ import {
   type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { publicClient, type TxSigner } from "@certa/hedging";
+import { alerterFromEnv, publicClient, type TxSigner } from "@certa/hedging";
 import { mockPricesAllowed, type CertaConfig } from "@certa/config";
-import type { Adapters } from "@certa/adapters";
+import type { Adapters, EmailSender } from "@certa/adapters";
 import type { PrismaClient } from "@certa/db";
 import type { Redis } from "ioredis";
 import {
@@ -29,7 +29,13 @@ import {
 import { systemClock } from "@certa/adapters";
 import type { QuotingDeps } from "./quotes.js";
 import type { LockChain } from "./locks.js";
-import { faucetAmountsFromEnv, type SandboxChain } from "./sandbox.js";
+import {
+  faucetAmountsFromEnv,
+  faucetFloorsFromEnv,
+  redisAlertGate,
+  type FaucetAlerts,
+  type SandboxChain,
+} from "./sandbox.js";
 
 /** Anvil's well-known account 0: a public test key, only ever used on the local chain. */
 const ANVIL_KEY_0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -242,6 +248,26 @@ export function sandboxChainFromConfig(
         encodeFunctionData({ abi: SANDBOX_ABI, functionName: "transfer", args: [to, amount] }),
       );
     },
+  };
+}
+
+/**
+ * The faucet's low-balance alerts: the floors from SANDBOX_FAUCET_LOW_*_MINOR, sent through the
+ * risk alerts' channels (SLACK_WEBHOOK_URL, ALERT_EMAIL_TO), once per asset per 6 hours across
+ * every API process (the gate is in Redis).
+ */
+export function faucetAlertsFromEnv(
+  config: CertaConfig,
+  email: EmailSender,
+  redis: Redis,
+  log: (msg: string, err?: unknown) => void,
+  env: Record<string, string | undefined> = process.env,
+): FaucetAlerts {
+  const alerter = alerterFromEnv(env, { email, environment: config.env, log });
+  return {
+    floors: faucetFloorsFromEnv(env),
+    gate: redisAlertGate(redis),
+    send: (subject, text) => alerter.notice(subject, text),
   };
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { messages } from "./i18n";
 import { depositLine, feeCopy, heroExample } from "./site-copy";
 import { siteTerms } from "./terms";
 
@@ -54,6 +55,22 @@ describe("fee and deposit copy follows config", () => {
       expect(text, path).not.toMatch(/\b0\.30%/);
       expect(text, path).not.toMatch(/\d+(–|-)\d+% deposit/);
     }
+  });
+
+  it("shows the licence placeholder (W11) in the footer and on /legal, from the messages", () => {
+    const t = messages();
+    expect(t.footer.licence).toBe("Licence: to be confirmed");
+    expect(t.legal.licenceTitle).toBe("Licence");
+    expect(t.legal.licenceBody).toBe("Licence: to be confirmed.");
+    const footer = source("../components/site-footer.tsx");
+    expect(footer).toContain('{ href: "/legal#licence", label: f.licence }');
+    const legal = source("../app/legal/page.tsx");
+    expect(legal).toContain('id: "licence"');
+    expect(legal).toContain("messages().legal.licenceTitle");
+    expect(legal).toContain("messages().legal.licenceBody");
+    // Every block of /legal, the licence included, carries the "for counsel" marker.
+    expect(legal).toMatch(/\.map\(\(s\) => \([\s\S]*<DraftMarker \/>/);
+    for (const text of [footer, legal]) expect(text).not.toContain("to be confirmed");
   });
 
   it("labels the hero's figures as an example", () => {

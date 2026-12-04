@@ -9,7 +9,7 @@
  */
 import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import { WAD, formatWad, parseWad } from "@certa/pricing-model";
-import { MemoryQuoteStore, pairIdOf, priceCancel, shiftedFeeds } from "@certa/quoting";
+import { MemoryQuoteStore, hashKey, pairIdOf, priceCancel, shiftedFeeds } from "@certa/quoting";
 import {
   audit,
   lockData,
@@ -21,9 +21,10 @@ import {
   type SecretBox,
 } from "@certa/platform";
 import type { CertaConfig } from "@certa/config";
+import type { ApiLock } from "@certa/db";
 import { ApiError, notFound, wrongState } from "./errors.js";
 import { page, pageArgs, type PageQuery } from "./pagination.js";
-import { customerOf, ownCustomer, refusal, type QuotingDeps } from "./quotes.js";
+import { callerOf, customerOf, ownCustomer, refusal, type QuotingDeps } from "./quotes.js";
 import type { V1Router } from "./router.js";
 import { managedWalletsAllowed } from "./customers.js";
 
@@ -226,6 +227,31 @@ export async function managedKey(
   return d.secretBox.open(c.managedKeyCipher) as Hex;
 }
 
+/**
+ * The lock a managed retry finds already recorded for its quote, completed with what the retry
+ * asks for; null when the row is not one a retry may claim. Two rows qualify:
+ * - a managed lock with the same reference (an earlier attempt committed; its answer was lost);
+ * - the indexer's own row (`unsigned`, no reference, nothing submitted): the first attempt sent
+ *   the lock, its database step failed, and the indexer linked the lock before the retry came.
+ *   The retry turns it back into what the first attempt asked for: managed, with its reference.
+ */
+async function managedRetry(db: Db, a: ApiLock, reference: string | null): Promise<ApiLock | null> {
+  if (a.execution === "managed") {
+    return reference === null || a.reference === reference ? a : null;
+  }
+  const linkedByIndexer =
+    a.execution === "unsigned" && a.reference === null && a.submittedTxs.length === 0;
+  if (!linkedByIndexer) return null;
+  // Only while the row is as the indexer left it: a concurrent retry may have claimed it.
+  const { count } = await db.apiLock.updateMany({
+    where: { id: a.id, execution: "unsigned", reference: null },
+    data: { execution: "managed", reference },
+  });
+  const row = await db.apiLock.findUniqueOrThrow({ where: { id: a.id } });
+  if (count === 1) return row;
+  return row.execution === "managed" && row.reference === reference ? row : null;
+}
+
 export function registerLocks(r: V1Router, d: LockDeps): void {
   r.op<{ quoteId: string; execution?: Execution; reference?: string }>(
     "createLock",
@@ -270,8 +296,41 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
           "quoteId",
         );
       }
-      if (await c.db.apiLock.findUnique({ where: { quoteId: q.id } })) {
-        throw new ApiError(409, "QUOTE_USED", "That quote was already accepted.", "quoteId");
+      const existing = await c.db.apiLock.findUnique({ where: { quoteId: q.id } });
+      if (existing) {
+        // A managed retry whose first attempt reached the chain but not the database: the
+        // indexer may already have linked the on-chain lock to the quote, as an `unsigned`
+        // lock without the partner's reference. The caller that made the quote gets that lock
+        // back, completed with what it asked for; anyone else, or anything else, is refused.
+        const sameCaller = alreadyOnChain && q.apiKeyHash === hashKey(callerOf(p));
+        // The same checks as a first request: managed execution allowed, the managed wallet.
+        if (sameCaller) await managedKey(c.db, d, p, customer.id, q.customer);
+        const retry = sameCaller
+          ? await managedRetry(c.db, existing, c.body.reference ?? null)
+          : null;
+        if (!retry) {
+          throw new ApiError(409, "QUOTE_USED", "That quote was already accepted.", "quoteId");
+        }
+        const m = retry.lockId ? await c.db.lock.findUnique({ where: { id: retry.lockId } }) : null;
+        await audit(c.db, p, "lock.requested", `api_lock:${retry.id}`, {
+          before: { execution: existing.execution, reference: existing.reference },
+          after: {
+            quoteId: q.id,
+            execution: retry.execution,
+            reference: retry.reference,
+            submitted: [],
+            alreadyOnChain,
+            alreadyRecorded: true,
+          },
+        });
+        return {
+          status: 200,
+          body: {
+            ...lockView(retry, q, m, chain.chainId),
+            transactions: [],
+            submitted: retry.submittedTxs,
+          },
+        };
       }
       const key =
         execution === "managed" ? await managedKey(c.db, d, p, customer.id, q.customer) : null;

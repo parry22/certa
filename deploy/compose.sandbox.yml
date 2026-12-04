@@ -74,6 +74,12 @@ services:
       SANDBOX_FAUCET_USDC_MINOR: ${SANDBOX_FAUCET_USDC_MINOR:-}
       SANDBOX_FAUCET_EURC_MINOR: ${SANDBOX_FAUCET_EURC_MINOR:-}
       SANDBOX_FAUCET_DAILY_USDC_MINOR: ${SANDBOX_FAUCET_DAILY_USDC_MINOR:-}
+      # Faucet wallet floors (minor units); below one the API alerts on Slack, at most once per
+      # asset every 6 hours. Empty means 20 USDC and 10 EURC.
+      SANDBOX_FAUCET_LOW_USDC_MINOR: ${SANDBOX_FAUCET_LOW_USDC_MINOR:-}
+      SANDBOX_FAUCET_LOW_EURC_MINOR: ${SANDBOX_FAUCET_LOW_EURC_MINOR:-}
+      # Where the faucet's low-balance alerts go (the hedger's risk pages use it too).
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
       CERTA_MOCK_KYB_DELAY_SECONDS: "5"
       # Proxy addresses or hop count to trust for the client IP (Coolify's proxy). Optional.
       API_TRUST_PROXY: ${API_TRUST_PROXY:-}

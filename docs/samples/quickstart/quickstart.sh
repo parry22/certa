@@ -23,11 +23,12 @@ CUSTOMER=$(post /v1/customers '{"name":"Acme GmbH","country":"DE","managedWallet
 post "/v1/customers/$CUSTOMER/kyb" '{"company":"Acme GmbH","country":"DE"}' >/dev/null
 wait_until "/v1/customers/$CUSTOMER" '.kybStatus == "approved"'
 
-# 2. Test USDC for the wallet (15 USDC, once a day).
+# 2. Test USDC for the wallet, once a day. The grant depends on the deployment:
+#    5 USDC in the hosted sandbox.
 post /v1/sandbox/faucet "{\"customerId\":\"$CUSTOMER\"}" >/dev/null
 
-# 3. A quote: sell 10 USDC for EURC in one hour, at a guaranteed rate.
-QUOTE=$(post /v1/quotes "{\"pair\":\"USDC/EURC\",\"side\":\"sell_base\",\"usdcNotional\":\"10000000\",\"tenorSeconds\":3600,\"customerId\":\"$CUSTOMER\"}")
+# 3. A quote: sell 3 USDC for EURC in one hour, at a guaranteed rate.
+QUOTE=$(post /v1/quotes "{\"pair\":\"USDC/EURC\",\"side\":\"sell_base\",\"usdcNotional\":\"3000000\",\"tenorSeconds\":3600,\"customerId\":\"$CUSTOMER\"}")
 echo "$QUOTE" | jq '{rate, receiveAmount, fee}'
 
 # 4. Lock it. "managed" signs with the customer's sandbox wallet.

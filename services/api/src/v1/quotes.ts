@@ -104,7 +104,8 @@ export async function customerOf(db: Db, p: Principal, id: string) {
   return c;
 }
 
-const callerOf = (p: Principal) => `${p.actor.kind}:${p.actor.id}`;
+/** Who made a request, as a quote stores it (hashed, in `apiKeyHash`). */
+export const callerOf = (p: Principal) => `${p.actor.kind}:${p.actor.id}`;
 
 export function registerQuotes(r: V1Router, d: QuotingDeps | null): void {
   r.op<QuoteBody>(

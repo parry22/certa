@@ -29,7 +29,12 @@ import {
 import { buildApi } from "../app.js";
 import type { QuotingDeps } from "./quotes.js";
 import { LOCK_ABI, type LockChain, type TxCall } from "./locks.js";
-import type { SandboxChain } from "./sandbox.js";
+import {
+  DEFAULT_FAUCET_FLOORS,
+  memoryAlertGate,
+  type FaucetAlerts,
+  type SandboxChain,
+} from "./sandbox.js";
 
 const spec = specValidator();
 
@@ -81,6 +86,8 @@ export interface Harness {
     activated: Array<{ partnerId: string; payout: string }>;
     balances: { usdc: bigint; eurc: bigint };
   };
+  /** The faucet's low-balance alerts (gate on the SimClock), and what they sent. */
+  faucetAlerts: FaucetAlerts & { sent: Array<{ subject: string; text: string }> };
   post(
     path: string,
     body: unknown,
@@ -181,6 +188,14 @@ export function harness(
       return fakeHash(100 + sandbox.sentFromFaucet.length);
     },
   };
+  const faucetAlerts: Harness["faucetAlerts"] = {
+    floors: { ...DEFAULT_FAUCET_FLOORS },
+    gate: memoryAlertGate(() => clock.now().getTime()),
+    sent: [],
+    async send(subject, text) {
+      faucetAlerts.sent.push({ subject, text });
+    },
+  };
   const quoting: QuotingDeps = {
     engine: {
       config,
@@ -214,6 +229,7 @@ export function harness(
       secretBox: new SecretBox(LOCAL_ENCRYPTION_KEY),
       chain,
       sandbox,
+      faucetAlerts,
       corsOrigins: ["https://docs.test"],
       signups: { take: () => signupsLeft-- > 0 },
       magicLink: opts.magicLink ?? true,
@@ -286,6 +302,7 @@ export function harness(
     sends,
     chain,
     sandbox,
+    faucetAlerts,
     setSignupsLeft: (n: number) => {
       signupsLeft = n;
     },

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { productName } from "@certa/config";
 import { ContractList } from "../../components/contract-list";
 import { DraftMarker } from "../../components/draft-marker";
+import { messages } from "../../lib/i18n";
 import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
 
@@ -31,6 +32,12 @@ const sections = (name: string) => [
     id: "privacy",
     title: "Privacy Policy",
     body: "We collect only the entity verification and operational telemetry required to satisfy KYB/AML obligations, maintain API uptime, and deliver lifecycle webhooks. Business records are encrypted at rest and never sold to third parties.",
+  },
+  {
+    // A placeholder until counsel settles the licence (W11); the footer links here.
+    id: "licence",
+    title: messages().legal.licenceTitle,
+    body: messages().legal.licenceBody,
   },
 ];
 

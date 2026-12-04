@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createDb } from "@certa/db";
 import { PrismaBufferControl, toScaled } from "./buffers.js";
 import { Hedger } from "./hedger.js";
-import { Ledger } from "./ledger.js";
+import { BOOK_KEY, Ledger } from "./ledger.js";
 import {
   PrismaHedgeStore,
   PrismaLedgerStore,
@@ -190,6 +190,18 @@ describe.skipIf(!url)("Postgres stores", { timeout: 30_000 }, () => {
         yield: 0n,
         net: 0n,
       });
+      // A day with no lock open still posts what the venues did, to the book.
+      await ledger.closeDay("1999-01-01", [], { trading: -9n, fees: -2n, funding: 1n });
+      expect(
+        (await new PrismaLedgerStore(tx).entries({ day: "1999-01-01", lockKey: BOOK_KEY })).map(
+          (e) => [e.type, e.amount],
+        ),
+      ).toEqual([
+        ["funding", 1n],
+        ["hedge_result", -9n],
+        ["venue_fee", -2n],
+        ["yield", 0n],
+      ]);
 
       await new PrismaReconciliationStore(tx).save({
         id: "00000000-0000-4000-8000-000000000001",

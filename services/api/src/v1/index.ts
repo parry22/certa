@@ -14,6 +14,7 @@ import { registerQuotes, type QuotingDeps } from "./quotes.js";
 import {
   memorySignupLimiter,
   registerSandbox,
+  type FaucetAlerts,
   type SandboxChain,
   type SignupLimiter,
 } from "./sandbox.js";
@@ -47,6 +48,8 @@ export interface V1Deps {
   secretBox: SecretBox;
   /** The sandbox's chain (time travel, faucet). Null: those routes answer 503. */
   sandbox?: SandboxChain | null;
+  /** Alerts when the faucet wallet runs low (Slack, email). Unset: none. */
+  faucetAlerts?: FaucetAlerts | null;
   /**
    * Web origins that may call every route from a browser: the docs site's "Try it"
    * (default: the origin of `docsBase`). Customer-token routes accept any origin; the token
@@ -148,6 +151,7 @@ export function registerV1(app: FastifyInstance, d: V1Deps): V1Router {
     chain: d.sandbox ?? null,
     quoting: d.quoting,
     signups: d.signups ?? memorySignupLimiter(),
+    alerts: d.faucetAlerts ?? null,
   });
   registerSite(router, { interests: d.siteInterests ?? memoryIpLimiter() });
 

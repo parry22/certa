@@ -104,6 +104,14 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/LockRequest" }
       responses:
+        "200":
+          description: |
+            `execution: managed` retried by the caller that made the quote, after an earlier
+            attempt had already created the lock on-chain: that lock, as it stands, with the
+            retry's `reference`. Nothing is sent again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LockWithTransactions" }
         "201":
           description: The lock, pending until the chain confirms it.
           content:

@@ -13,7 +13,7 @@ export default function Quickstart() {
     <article className="prose-docs max-w-3xl">
       <h1 className="text-4xl font-normal tracking-[-0.035em]">Quickstart</h1>
       <p>
-        In about ten minutes: a customer, test funds, a guaranteed rate for 10 USDC, a lock,
+        In about ten minutes: a customer, test funds, a guaranteed rate for 3 USDC, a lock,
         settlement, and the <code>lock.settled</code> event. Everything runs in the sandbox on Arc
         testnet with test tokens.
       </p>
@@ -60,13 +60,15 @@ export default function Quickstart() {
       <h2>What happened</h2>
       <ol>
         <li>The customer passed sandbox KYB, which approves in about 5 seconds.</li>
-        <li>The faucet sent 15 test USDC to the customer&apos;s wallet.</li>
+        <li>
+          The faucet sent test USDC to the customer&apos;s wallet (5 USDC in the hosted sandbox).
+        </li>
         <li>
           The quote fixed the EURC the customer will receive. It is firm for 30 seconds; the lock
           made from it holds that amount until maturity.
         </li>
         <li>
-          Creating the lock took a 5% deposit and the fee. Settlement took the 10 USDC, paid the
+          Creating the lock took a 5% deposit and the fee. Settlement took the 3 USDC, paid the
           EURC, and returned the deposit.
         </li>
         <li>

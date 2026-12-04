@@ -3,7 +3,7 @@ import type { MockVenue } from "@certa/adapters";
 import { parseMoney } from "@certa/money";
 import { MemoryLockSource, netExposure, targetHedge } from "./exposure.js";
 import { Hedger } from "./hedger.js";
-import { allocate, dayEntries, Ledger, secondsOpen } from "./ledger.js";
+import { BOOK_KEY, allocate, dayEntries, Ledger, secondsOpen } from "./ledger.js";
 import { MarginManager, MemoryMarginSource, VaultMarginSource } from "./margin.js";
 import { floorDiv, lockMark, PnlTracker } from "./pnl.js";
 import { Reconciler, type ChainLock } from "./reconcile.js";
@@ -414,6 +414,30 @@ describe("ledger", () => {
     const sum = await ledger.lockSummary(small.key);
     expect(sum.hedge_result).toBe(-100n);
     expect(sum.net).toBe(sum.fee + sum.hedge_result + sum.funding + sum.venue_fee);
+  });
+
+  it("posts a day with no lock open to the book, so its hedge result, funding and fees stay", async () => {
+    const day = "2026-03-04";
+    // A lock that closed the day before: nothing open on the 4th (zero exposure).
+    const closed = lock("sell_base", 300_000n, new Date("2026-03-01T12:00:00Z"), {
+      status: "settled",
+      closedAt: new Date("2026-03-03T18:00:00Z"),
+    });
+    const hedge = { trading: -250n, fees: -30n, funding: 4n };
+    expect(dayEntries(day, [closed], hedge)).toEqual([
+      { day, lockKey: BOOK_KEY, type: "hedge_result", amount: -250n },
+      { day, lockKey: BOOK_KEY, type: "funding", amount: 4n },
+      { day, lockKey: BOOK_KEY, type: "venue_fee", amount: -30n },
+      { day, lockKey: BOOK_KEY, type: "yield", amount: 0n },
+    ]);
+    const store = new MemoryLedgerStore();
+    const ledger = new Ledger(store);
+    await ledger.closeDay(day, [], hedge);
+    await ledger.closeDay(day, [], { trading: 999n, fees: 0n, funding: 0n });
+    const book = await ledger.lockSummary(BOOK_KEY);
+    expect(book).toMatchObject({ hedge_result: -250n, funding: 4n, venue_fee: -30n, net: -276n });
+    // A quiet day (no lock, nothing at the venues) posts nothing.
+    expect(dayEntries("2026-03-05", [], { trading: 0n, fees: 0n, funding: 0n })).toEqual([]);
   });
 });
 

@@ -72,4 +72,28 @@ export class Alerter {
       false,
     );
   }
+
+  /** Anything else an operator must act on (e.g. the sandbox faucet running low). No page. */
+  async notice(subject: string, text: string) {
+    await this.#send(`[${this.o.environment}] ${subject}`, text, false);
+  }
+}
+
+/**
+ * The alert channels from the environment: ALERT_EMAIL_TO (comma-separated), SLACK_WEBHOOK_URL
+ * and SLACK_ONCALL_GROUP. A channel left empty is off.
+ */
+export function alerterFromEnv(
+  env: { ALERT_EMAIL_TO?: string; SLACK_WEBHOOK_URL?: string; SLACK_ONCALL_GROUP?: string },
+  o: Pick<AlertOptions, "email" | "environment" | "log" | "fetch">,
+): Alerter {
+  return new Alerter({
+    ...o,
+    emailTo: (env.ALERT_EMAIL_TO ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    ...(env.SLACK_WEBHOOK_URL ? { slackWebhookUrl: env.SLACK_WEBHOOK_URL } : {}),
+    ...(env.SLACK_ONCALL_GROUP ? { slackOncallGroup: env.SLACK_ONCALL_GROUP } : {}),
+  });
 }

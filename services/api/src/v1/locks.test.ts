@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
 import { decodeFunctionData, type Hex } from "viem";
+import { linkLockChange } from "@certa/platform";
 import { LOCK_ABI, settlementPreview } from "./locks.js";
 import { activateLock, conforms, harness, type Harness } from "./testing.js";
 
@@ -214,6 +215,101 @@ describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
     expect(l).toMatchObject({ status: "pending", reference: "inv-1", submitted: [] });
     const row = await h.db.apiLock.findUniqueOrThrow({ where: { id: l.id } });
     expect(row.execution).toBe("managed");
+  });
+
+  it("answers a managed retry with the lock the indexer linked, completed, and refuses anyone else", async () => {
+    const q = await quote({ customerId: managed.id, wallet: managed.wallet });
+    const send = h.chain.send;
+    h.chain.send = async (key, calls) => (await send(key, calls)).map((x) => `${x}\u0000` as Hex);
+    const before = h.sends.length;
+    const key = randomUUID();
+    const body = { quoteId: q.id, execution: "managed", reference: "inv-2" };
+    let failed;
+    try {
+      failed = await h.post("/v1/locks", body, { ...p.auth, "idempotency-key": key });
+    } finally {
+      h.chain.send = send;
+    }
+    expect(failed.statusCode).toBe(500);
+    expect(await h.db.apiLock.count({ where: { quoteId: q.id } })).toBe(0);
+
+    // The indexer sees LockCreated before the client retries: it links the lock to the quote
+    // by nonce, as an unsigned lock without the reference.
+    const row = await h.db.quote.findUniqueOrThrow({ where: { id: q.id } });
+    const mirror = await h.db.lock.create({
+      data: {
+        chainId: h.config.chain.id,
+        onchainId: String(Math.floor(Math.random() * 1e12)),
+        customer: row.customer,
+        receiver: row.receiver,
+        pair: row.pair,
+        side: row.side,
+        status: "active",
+        usdcNotional: row.usdcNotional,
+        deliverAmount: row.deliverAmount,
+        receiveAmount: row.receiveAmount,
+        rate: row.rate,
+        deposit: row.deposit,
+        reserve: "1",
+        fee: row.fee,
+        partnerMarkup: row.partnerMarkup,
+        partnerId: row.partnerId,
+        openedAt: h.clock.now(),
+        maturity: row.maturity,
+        createTx: `0x${"ce".repeat(32)}`,
+      },
+    });
+    const linkedId = await linkLockChange(
+      h.db,
+      { kind: "created", mirrorId: mirror.id, quoteNonce: BigInt(row.nonce.toFixed()) },
+      h.clock.now(),
+    );
+    const linked = await h.db.apiLock.findUniqueOrThrow({ where: { id: linkedId! } });
+    expect(linked).toMatchObject({ execution: "unsigned", reference: null, status: "active" });
+
+    // Another key of the same organisation did not make the quote: still refused.
+    const other = await h.post(
+      "/v1/api-keys",
+      { name: "other", scopes: ["read", "quote", "lock"] },
+      { cookie: p.cookie, "certa-organisation": p.orgId },
+    );
+    const otherAuth = { authorization: `Bearer ${other.json().secret as string}` };
+    const refused = await h.post("/v1/locks", body, otherAuth);
+    expect(refused.statusCode).toBe(409);
+    expect(conforms("createLock", refused).code).toBe("QUOTE_USED");
+    // The same caller without `managed` is not a managed retry: refused as before.
+    const unsigned = await h.post("/v1/locks", { quoteId: q.id, reference: "inv-2" }, p.auth);
+    expect(unsigned.statusCode).toBe(409);
+    expect(await h.db.apiLock.findUniqueOrThrow({ where: { id: linked.id } })).toMatchObject({
+      execution: "unsigned",
+      reference: null,
+    });
+
+    // The caller that made the quote retries (after its expiry): the linked lock comes back,
+    // managed and with its reference, and nothing is sent again.
+    h.clock.advance(60_000);
+    const retry = await h.post("/v1/locks", body, { ...p.auth, "idempotency-key": key });
+    expect(retry.statusCode, retry.body).toBe(200);
+    const l = conforms("createLock", retry);
+    expect(l).toMatchObject({
+      id: linked.id,
+      status: "active",
+      reference: "inv-2",
+      transactions: [],
+      submitted: [],
+      chain: { lockId: mirror.onchainId.toFixed(), createTx: mirror.createTx },
+    });
+    expect(h.sends.length).toBe(before + 1);
+    const stored = await h.db.apiLock.findUniqueOrThrow({ where: { id: linked.id } });
+    expect(stored).toMatchObject({ execution: "managed", reference: "inv-2", lockId: mirror.id });
+    expect(await h.db.apiLock.count({ where: { quoteId: q.id } })).toBe(1);
+
+    // Asked again (a new key): the same lock, unchanged. A different reference is refused.
+    const again = await h.post("/v1/locks", body, p.auth);
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toEqual(l);
+    const otherRef = await h.post("/v1/locks", { ...body, reference: "inv-3" }, p.auth);
+    expect(otherRef.statusCode).toBe(409);
   });
 
   it("lists with filters and reads one lock", async () => {
