@@ -67,8 +67,9 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           # npm accepts provenance only from a public repository: this one is private for now
-          # (v0.2.0 was refused with E422), so provenance turns on when it goes public.
-          PROVENANCE: ${{ github.event.repository.private && '' || '--provenance' }}
+          # (v0.2.0 was refused with E422), so provenance turns on when it goes public. npm 11
+          # signs provenance by itself whenever the OIDC token is there, so "off" is explicit.
+          PROVENANCE: ${{ github.event.repository.private && '--provenance=false' || '--provenance' }}
         run: |
           for t in "$RUNNER_TEMP"/pkgs/*.tgz; do
             npm publish "$t" --access public $PROVENANCE
