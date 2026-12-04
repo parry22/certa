@@ -3,8 +3,8 @@ import { loadConfig, type CertaConfig } from "@certa/config";
 import type { Adapters } from "@certa/adapters";
 import type { PrismaClient } from "@certa/db";
 import type { Redis } from "ioredis";
-import { faucetAmountsFromEnv } from "./sandbox.js";
-import { quotingFromEnv, sandboxChainFromConfig } from "./wiring.js";
+import { checkFaucetFloors, faucetAmountsFromEnv, faucetFloorsFromEnv } from "./sandbox.js";
+import { faucetAlertsFromEnv, quotingFromEnv, sandboxChainFromConfig } from "./wiring.js";
 
 // Decision 2026-12-03: quotes may be signed on mock prices only in local runs and in the sandbox
 // deployment on Arc testnet. The check runs before the database or Redis is used.
@@ -116,5 +116,84 @@ describe("faucetAmountsFromEnv", () => {
     );
     expect(() => faucetAmountsFromEnv({ SANDBOX_FAUCET_USDC_MINOR: "0" })).toThrow(/positive/);
     expect(() => faucetAmountsFromEnv({ SANDBOX_FAUCET_USDC_MINOR: "1.5" })).toThrow(/positive/);
+  });
+});
+
+describe("faucet low-balance alerts", () => {
+  const wallet = "0x3Ed3613483bb2e45A7E7a4Ccae4A366ab508Ba9c";
+  const grant = { usdc: 5_000_000n, eurc: 15_000_000n };
+
+  it("floor at 20 USDC and 10 EURC by default; 0 turns one off; anything else is refused", () => {
+    expect(faucetFloorsFromEnv({})).toEqual({ usdc: 20_000_000n, eurc: 10_000_000n });
+    expect(
+      faucetFloorsFromEnv({
+        SANDBOX_FAUCET_LOW_USDC_MINOR: "0",
+        SANDBOX_FAUCET_LOW_EURC_MINOR: "",
+      }),
+    ).toEqual({ usdc: 0n, eurc: 10_000_000n });
+    expect(() => faucetFloorsFromEnv({ SANDBOX_FAUCET_LOW_EURC_MINOR: "-1" })).toThrow(/whole/);
+    expect(() => faucetFloorsFromEnv({ SANDBOX_FAUCET_LOW_USDC_MINOR: "20 USDC" })).toThrow(
+      /whole/,
+    );
+  });
+
+  it("go out through the risk alerts' channels, once per asset per 6 hours (Redis SET NX PX)", async () => {
+    const keys = new Map<string, number>();
+    const fakeRedis = {
+      async set(key: string, _value: string, _px: "PX", ms: number, _nx: "NX") {
+        if (keys.has(key)) return null;
+        keys.set(key, ms);
+        return "OK";
+      },
+    } as unknown as Redis;
+    const mails: Array<{ to: string; subject: string; text: string }> = [];
+    const alerts = faucetAlertsFromEnv(
+      { ...base, env: "sandbox" },
+      { send: async (m) => (mails.push(m), { id: String(mails.length) }) },
+      fakeRedis,
+      () => {},
+      { ALERT_EMAIL_TO: "ops@example.com", SANDBOX_FAUCET_LOW_USDC_MINOR: "10000000" },
+    );
+    expect(alerts.floors).toEqual({ usdc: 10_000_000n, eurc: 10_000_000n });
+    const log = { error: () => {} };
+    await checkFaucetFloors(alerts, { usdc: 9_500_000n, eurc: 50_000_000n }, grant, wallet, log);
+    await checkFaucetFloors(alerts, { usdc: 1n, eurc: 50_000_000n }, grant, wallet, log);
+    // Above the floor but short of one EURC grant: alerted too.
+    await checkFaucetFloors(alerts, { usdc: 50_000_000n, eurc: 12_000_000n }, grant, wallet, log);
+    expect([...keys]).toEqual([
+      [`certa:alert:faucet-low:${wallet}:USDC`, 6 * 3_600_000],
+      [`certa:alert:faucet-low:${wallet}:EURC`, 6 * 3_600_000],
+    ]);
+    expect(mails).toEqual([
+      {
+        to: "ops@example.com",
+        subject: "[sandbox] Sandbox faucet low on test USDC",
+        text: expect.stringContaining(`${wallet} holds 9.5 test USDC, below its floor of 10.`),
+      },
+      {
+        to: "ops@example.com",
+        subject: "[sandbox] Sandbox faucet low on test EURC",
+        text: expect.stringContaining("holds 12 test EURC, less than one grant of 15."),
+      },
+    ]);
+  });
+
+  it("never fail the request: a gate that cannot reach Redis is logged", async () => {
+    const errors: string[] = [];
+    await expect(
+      checkFaucetFloors(
+        {
+          floors: { usdc: 20_000_000n, eurc: 0n },
+          gate: { take: () => Promise.reject(new Error("ECONNREFUSED")) },
+          send: () => Promise.reject(new Error("unreachable")),
+        },
+        { usdc: 0n, eurc: 0n },
+        grant,
+        wallet,
+        { error: (_o, msg) => errors.push(msg) },
+      ),
+    ).resolves.toBeUndefined();
+    // EURC's floor is 0 (off): only USDC tried, and its failure logged.
+    expect(errors).toEqual(["faucet low-balance alert failed"]);
   });
 });

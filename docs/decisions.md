@@ -1006,11 +1006,7 @@ limit or lock-lifecycle change; nothing deployed or published. Uncommitted.
 
 | Item                                       | Why                                                                                                         |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Licence placeholder (W11)                  | None in the footer or on `/legal`                                                                           |
 | Nightly samples against the hosted sandbox | Needs the hosted sandbox deployed first                                                                     |
-| Faucet low-balance alert                   | The Phase 5 plan's alert below a floor was never built                                                      |
-| Managed lock retry after the indexer links | Answers 409 `QUOTE_USED`; the lock is linked, but as `unsigned` and without its `reference`                 |
-| Ledger with no lock open                   | A day's hedge result, funding and fees are dropped when no lock was open that day                           |
 | Sandbox partner key                        | Holds FeeRouter's full admin role on the sandbox contracts (approved); a narrower role is a contract change |
 
 The home page order and the website caveats were closed the same day: see the next section.
@@ -1097,3 +1093,17 @@ Proposed: run the sandbox with plain `docker compose` behind TryPost's Caddy rat
 install Coolify. Adding a site block and `caddy reload` does not interrupt TryPost; Coolify
 would need 80/443 (its own proxy) and 8000, and about 2 GB more disk and 1 GB of memory.
 Waiting for the owner's choice.
+
+### Open items closed (2026-12-04)
+
+Four rows of the review's "Still open" table. No contract, fee, buffer, limit or schema change.
+
+| Item                                       | What changed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Faucet low-balance alert                   | Floors `SANDBOX_FAUCET_LOW_USDC_MINOR` (default 20 USDC) and `SANDBOX_FAUCET_LOW_EURC_MINOR` (default 10 EURC; `0` turns one off). Below a floor, or below one grant, the API alerts through the risk alerts' channels (`SLACK_WEBHOOK_URL`, `ALERT_EMAIL_TO`), at most once per asset every 6 hours (Redis `SET NX PX`, shared by every API process). A grant the wallet cannot cover still answers 503 `FAUCET_EMPTY`, now saying what it holds and what a grant is. The sandbox compose passes the floors and `SLACK_WEBHOOK_URL` to the API |
+| Managed lock retry after the indexer links | A managed retry from the caller that made the quote, once the nonce is used on-chain, gets the existing lock back: 200 with the same body as a first success (the lock as it stands, `transactions: []`). The indexer's `unsigned` row becomes `managed` with the retry's `reference`. Anyone else, an unsigned request, or a different reference still gets 409 `QUOTE_USED`. The spec documents the 200                                                                                                                                       |
+| Ledger with no lock open                   | A day with no lock open posts its hedge result, funding and venue fees (and a zero yield) under the ledger key `book`, so the day's venue totals are never dropped. A day with nothing at the venues still posts nothing                                                                                                                                                                                                                                                                                                                        |
+| Licence placeholder (W11)                  | The footer's Governance column has "Licence: to be confirmed" (links to `/legal#licence`); `/legal` has a "Licence" block with the "for counsel" marker. Both from `apps/web/messages/en.ts`                                                                                                                                                                                                                                                                                                                                                    |
+
+The Quickstart samples (and the docs page around them) now lock 3 USDC, and say the faucet's grant
+depends on the deployment (5 USDC in the hosted sandbox, at most 50 a day: owner decision).

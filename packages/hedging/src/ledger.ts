@@ -6,12 +6,19 @@
  * notional × seconds open that day (decision D6). Allocation is exact: the shares add up
  * to the day's total, with the remainder handed out by largest remainder (ties by key).
  * The fee is posted on the day the lock opened. Yield stays 0 until the pool earns any.
+ * A day with no lock open posts its venue totals to BOOK_KEY instead.
  */
 import type { LockView } from "./exposure.js";
 import { dayStart, floorDiv, type VenueTotals } from "./pnl.js";
 import type { LedgerRecord, LedgerStore, LedgerType } from "./stores.js";
 
 const DAY_MS = 86_400_000;
+
+/**
+ * The ledger key of a day with no lock open: its hedge result, funding and venue fees belong
+ * to the book as a whole, not to a lock.
+ */
+export const BOOK_KEY = "book";
 
 /** Seconds of [from, to) during which `lock` was open. */
 export function secondsOpen(lock: LockView, from: Date, to: Date): bigint {
@@ -61,6 +68,12 @@ export function dayEntries(
     if (w > 0n) weights.set(l.key, w);
   }
   const rows: LedgerRecord[] = [];
+  // No lock open all day (zero exposure), yet the venues still had a result, funding or fees
+  // (a position closing out, funding on a residual hedge): the book carries them, so the day
+  // is never lost.
+  const bookOnly =
+    weights.size === 0 && (hedge.trading !== 0n || hedge.funding !== 0n || hedge.fees !== 0n);
+  if (bookOnly) weights.set(BOOK_KEY, 1n);
   const add = (type: LedgerType, total: bigint) => {
     for (const [lockKey, amount] of allocate(total, weights))
       rows.push({ day, lockKey, type, amount });

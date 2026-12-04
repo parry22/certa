@@ -25,7 +25,8 @@ import type { V1Router } from "./router.js";
 
 /**
  * What the faucet sends (decision X6, lowered 2026-12-03 to spend fewer testnet tokens): 15
- * test USDC per grant (the Quickstart's 10 USDC lock, its deposit and fee), EURC only when asked
+ * test USDC per grant (the Quickstart locks 3 USDC; the hosted sandbox sends 5 a grant and 50 a
+ * day through the variables below), EURC only when asked
  * for (only `buy_base` needs it), and at most 300 USDC a day across every organisation. The
  * hosted sandbox can change them with SANDBOX_FAUCET_USDC_MINOR, SANDBOX_FAUCET_EURC_MINOR and
  * SANDBOX_FAUCET_DAILY_USDC_MINOR.
@@ -57,6 +58,112 @@ export function faucetAmountsFromEnv(env: Record<string, string | undefined>): F
     dailyUsdc: read("SANDBOX_FAUCET_DAILY_USDC_MINOR", DEFAULT_FAUCET.dailyUsdc),
   };
 }
+/**
+ * The faucet wallet's floors, minor units: below them the operators are alerted to top it up
+ * from faucet.circle.com. SANDBOX_FAUCET_LOW_USDC_MINOR and SANDBOX_FAUCET_LOW_EURC_MINOR;
+ * 0 turns that asset's alert off.
+ */
+export interface FaucetFloors {
+  usdc: bigint;
+  eurc: bigint;
+}
+export const DEFAULT_FAUCET_FLOORS: FaucetFloors = { usdc: 20_000_000n, eurc: 10_000_000n };
+/** At most one low-balance alert per asset per 6 hours. */
+export const FAUCET_ALERT_EVERY_MS = 6 * 3_600_000;
+
+/** Faucet floors from the environment; a value that is not a whole number is an error. */
+export function faucetFloorsFromEnv(env: Record<string, string | undefined>): FaucetFloors {
+  const read = (name: string, fallback: bigint): bigint => {
+    const v = env[name];
+    if (v === undefined || v === "") return fallback;
+    if (!/^(0|[1-9][0-9]{0,15})$/.test(v)) {
+      throw new Error(`${name} must be a whole number of minor units (6 decimals)`);
+    }
+    return BigInt(v);
+  };
+  return {
+    usdc: read("SANDBOX_FAUCET_LOW_USDC_MINOR", DEFAULT_FAUCET_FLOORS.usdc),
+    eurc: read("SANDBOX_FAUCET_LOW_EURC_MINOR", DEFAULT_FAUCET_FLOORS.eurc),
+  };
+}
+
+/** Lets one alert per key through per window: `take` answers true for the first caller. */
+export interface AlertGate {
+  take(key: string, windowMs: number): Promise<boolean>;
+}
+
+/** The gate in Redis (SET NX PX), so every API process and restart shares it. */
+export function redisAlertGate(redis: {
+  set(key: string, value: string, px: "PX", ms: number, nx: "NX"): Promise<string | null>;
+}): AlertGate {
+  return {
+    async take(key, windowMs) {
+      return (await redis.set(`certa:alert:${key}`, "1", "PX", windowMs, "NX")) === "OK";
+    },
+  };
+}
+
+/** The gate in memory (tests). */
+export function memoryAlertGate(now: () => number = Date.now): AlertGate {
+  const until = new Map<string, number>();
+  return {
+    async take(key, windowMs) {
+      const t = now();
+      if ((until.get(key) ?? 0) > t) return false;
+      until.set(key, t + windowMs);
+      return true;
+    },
+  };
+}
+
+/** Where the faucet's low-balance alerts go: the risk alerts' channels (Slack, email). */
+export interface FaucetAlerts {
+  floors: FaucetFloors;
+  gate: AlertGate;
+  send(subject: string, text: string): Promise<void>;
+}
+
+const whole = (minor: bigint) => {
+  const units = minor / 1_000_000n;
+  const cents = (minor % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return cents ? `${units}.${cents}` : `${units}`;
+};
+
+/**
+ * Alerts when the faucet wallet is below a floor, or cannot cover one grant, at most once per
+ * asset per FAUCET_ALERT_EVERY_MS. Never throws: a request is never failed over its alert.
+ */
+export async function checkFaucetFloors(
+  a: FaucetAlerts | null,
+  balances: { usdc: bigint; eurc: bigint },
+  grant: { usdc: bigint; eurc: bigint },
+  wallet: Address,
+  log: { error(o: object, msg: string): void },
+): Promise<void> {
+  if (!a) return;
+  for (const asset of ["USDC", "EURC"] as const) {
+    const k = asset === "USDC" ? "usdc" : "eurc";
+    const floor = a.floors[k];
+    const left = balances[k];
+    // A floor of 0 turns the alert off, even for a balance below one grant.
+    if (floor === 0n || (left >= floor && left >= grant[k])) continue;
+    try {
+      if (!(await a.gate.take(`faucet-low:${wallet}:${asset}`, FAUCET_ALERT_EVERY_MS))) continue;
+      const why =
+        left < floor
+          ? `below its floor of ${whole(floor)}`
+          : `less than one grant of ${whole(grant[k])}`;
+      await a.send(
+        `Sandbox faucet low on test ${asset}`,
+        `The faucet wallet ${wallet} holds ${whole(left)} test ${asset}, ${why}. Top it up ` +
+          "from faucet.circle.com. No further alert for this asset for 6 hours.",
+      );
+    } catch (e) {
+      log.error({ error: safeError(e).message, asset }, "faucet low-balance alert failed");
+    }
+  }
+}
+
 /** One faucet grant per organisation per 24 hours. */
 export const FAUCET_EVERY_MS = 24 * 3_600_000;
 /** Sign-ups per address per hour. */
@@ -119,6 +226,8 @@ export interface SandboxDeps {
   chain: SandboxChain | null;
   quoting: QuotingDeps | null;
   signups: SignupLimiter;
+  /** The faucet wallet's low-balance alerts. Null: none. */
+  alerts: FaucetAlerts | null;
 }
 
 const notHere = () =>
@@ -238,7 +347,11 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
       // transaction then failed, the grant would roll back, the router would free the
       // Idempotency-Key, and a retry would pass the 24-hour rule and the daily total and send
       // again. Committed first, the grant counts whatever happens after.
-      const { grant, eurc } = await (c.db as PrismaClient).$transaction(
+      // The wallet's balances as step 1 read them, for the low-balance alert after it.
+      const seen: { balances?: { usdc: bigint; eurc: bigint } } = {};
+      const alertIfLow = (balances: { usdc: bigint; eurc: bigint }) =>
+        checkFaucetFloors(d.alerts, balances, amounts, chain.faucetAddress, c.req.log);
+      const step1 = (c.db as PrismaClient).$transaction(
         async (tx) => {
           // One grant at a time per organisation, so two requests cannot both pass the check.
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`faucet:${p.organisationId}`}))`;
@@ -288,11 +401,12 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
             );
           }
           const balances = await chain.faucetBalances();
+          seen.balances = balances;
           if (balances.usdc < amounts.usdc) {
             throw new ApiError(
               503,
               "FAUCET_EMPTY",
-              "The sandbox faucet is out of test USDC. We top it up by hand; try again later, or use faucet.circle.com.",
+              `The sandbox faucet holds ${whole(balances.usdc)} test USDC, less than one grant of ${whole(amounts.usdc)}. It is topped up by hand: try again later, or get test USDC from faucet.circle.com.`,
             );
           }
           // EURC is only needed to buy USDC (buy_base): sent only when asked for, while the
@@ -313,6 +427,16 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
         },
         { timeout: 20_000, maxWait: 5_000 },
       );
+      let grant: Awaited<typeof step1>["grant"];
+      let eurc: bigint;
+      try {
+        ({ grant, eurc } = await step1);
+      } catch (e) {
+        // Refused (rate limit, daily total, or a wallet that cannot cover a grant): alert if
+        // the balances read show the wallet low.
+        if (seen.balances) await alertIfLow(seen.balances);
+        throw e;
+      }
 
       // Step 2, no transaction held: send, then write what went out on the grant.
       const to = wallet as Address;
@@ -320,6 +444,7 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
       try {
         usdcTx = await chain.faucetSend("USDC", to, amounts.usdc);
       } catch (e) {
+        await alertIfLow(seen.balances!);
         // Nothing was confirmed: the grant is marked failed (zero amounts, so it no longer
         // counts toward the 24-hour rule or the daily total) and the client may try again.
         // A send that reached the chain but whose receipt never came back is counted as failed
@@ -355,6 +480,9 @@ export function registerSandbox(r: V1Router, d: SandboxDeps): void {
       await audit(c.db, p, "sandbox.faucet", `customer:${customer.id}`, {
         after: { wallet, usdc: amounts.usdc.toString(), eurc: eurcSent.toString(), submitted },
       });
+      // What the wallet holds after this grant, as read before it, less what went out.
+      const before = seen.balances!;
+      await alertIfLow({ usdc: before.usdc - amounts.usdc, eurc: before.eurc - eurcSent });
       return {
         status: 201,
         body: {

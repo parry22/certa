@@ -17,14 +17,15 @@ const customer = await certa.customers.create({
 await certa.customers.startKyb(customer.id, { company: "Acme GmbH", country: "DE" });
 await certa.customers.waitForKyb(customer.id); // about 5 seconds in the sandbox
 
-// 2. Test USDC for the wallet (15 USDC, once a day).
+// 2. Test USDC for the wallet, once a day. The grant depends on the deployment:
+//    5 USDC in the hosted sandbox.
 await certa.sandbox.faucet({ customerId: customer.id });
 
-// 3. A quote: sell 10 USDC for EURC in one hour, at a guaranteed rate.
+// 3. A quote: sell 3 USDC for EURC in one hour, at a guaranteed rate.
 const quote = await certa.quotes.create({
   pair: "USDC/EURC",
   side: "sell_base",
-  usdcNotional: "10000000", // 10 USDC, in minor units (6 decimals)
+  usdcNotional: "3000000", // 3 USDC, in minor units (6 decimals)
   tenorSeconds: 3600,
   customerId: customer.id,
 });

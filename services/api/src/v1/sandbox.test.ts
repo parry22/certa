@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
 import type { Hex } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
+import { memoryAlertGate } from "./sandbox.js";
 import { activateLock, conforms, harness, type Harness } from "./testing.js";
 
 dotenv({ path: "../../.env", quiet: true });
@@ -175,6 +176,60 @@ describe.skipIf(!url)("/v1 sandbox", { timeout: 60_000 }, () => {
       expect(Number(res.headers["retry-after"])).toBeGreaterThan(0);
     } finally {
       h.sandbox.faucetAmounts = { usdc: 15_000_000n, eurc: 15_000_000n, dailyUsdc: 10n ** 30n };
+    }
+  });
+
+  it("alerts once per asset per 6 hours when the faucet wallet falls below its floor", async () => {
+    // A fresh gate: an earlier test emptied the faucet, which already alerted.
+    h.faucetAlerts.gate = memoryAlertGate(() => h.clock.now().getTime());
+    const sent = h.faucetAlerts.sent;
+    const start = sent.length;
+    const grant = async () => {
+      const { auth } = await h.partner();
+      const c = await approvedCustomer(auth);
+      return h.post("/v1/sandbox/faucet", { customerId: c.id, eurc: true }, auth);
+    };
+    // 30 USDC: one grant of 15 leaves 15, below the 20 USDC floor. EURC stays well above.
+    h.sandbox.balances = { usdc: 30_000_000n, eurc: 1_000_000_000n };
+    try {
+      expect((await grant()).statusCode).toBe(201);
+      expect(sent.slice(start)).toEqual([
+        {
+          subject: "Sandbox faucet low on test USDC",
+          text: expect.stringContaining("holds 15 test USDC, below its floor of 20."),
+        },
+      ]);
+      // The next grant empties it, and the one after is refused: no second alert within 6 hours.
+      expect((await grant()).statusCode).toBe(201);
+      const empty = await grant();
+      expect(empty.statusCode).toBe(503);
+      expect(conforms("sandboxFaucet", empty)).toMatchObject({
+        code: "FAUCET_EMPTY",
+        message: expect.stringContaining(
+          "holds 0 test USDC, less than one grant of 15. It is topped up by hand",
+        ),
+      });
+      expect(sent.length).toBe(start + 1);
+
+      // EURC has its own floor (10 EURC) and its own 6 hours.
+      h.sandbox.balances = { usdc: 1_000_000_000n, eurc: 20_000_000n };
+      expect((await grant()).statusCode).toBe(201);
+      expect(sent.slice(start + 1)).toEqual([
+        {
+          subject: "Sandbox faucet low on test EURC",
+          text: expect.stringContaining("holds 5 test EURC, below its floor of 10."),
+        },
+      ]);
+
+      // 6 hours later the wallet is still empty: the alert goes out again.
+      h.sandbox.balances = { usdc: 0n, eurc: 1_000_000_000n };
+      h.clock.advance(6 * 3_600_000);
+      expect((await grant()).statusCode).toBe(503);
+      expect(sent.slice(start + 2).map((a) => a.subject)).toEqual([
+        "Sandbox faucet low on test USDC",
+      ]);
+    } finally {
+      h.sandbox.balances = { usdc: 1_000_000_000n, eurc: 1_000_000_000n };
     }
   });
 

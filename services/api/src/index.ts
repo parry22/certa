@@ -11,7 +11,12 @@ import {
 } from "@certa/platform";
 import { createHealthRedis, createRedis, onShutdown, pingRedis } from "@certa/runtime";
 import { buildApi, trustProxyFrom } from "./app.js";
-import { lockChainFromConfig, quotingFromEnv, sandboxChainFromConfig } from "./v1/wiring.js";
+import {
+  faucetAlertsFromEnv,
+  lockChainFromConfig,
+  quotingFromEnv,
+  sandboxChainFromConfig,
+} from "./v1/wiring.js";
 
 const config = loadConfig();
 const db = createDb(config.databaseUrl);
@@ -34,6 +39,7 @@ const googleIds = googleClientIds(process.env.GOOGLE_CLIENT_IDS);
 // On-demand reconciliation runs go to the risk worker (it forwards to the hedger while venues
 // are mocks).
 const riskQueue = new Queue("risk", { connection: { url: config.redisUrl } });
+const sandbox = sandboxChainFromConfig(config);
 const app = buildApi({
   config,
   adapters,
@@ -57,7 +63,13 @@ const app = buildApi({
     magicLink: process.env.CERTA_MAGIC_LINK === "1",
     quoting,
     chain: lockChainFromConfig(config),
-    sandbox: sandboxChainFromConfig(config),
+    sandbox,
+    // Pages through the risk alerts' channels when the faucet wallet runs low.
+    faucetAlerts: sandbox
+      ? faucetAlertsFromEnv(config, adapters.email, limits, (msg, err) =>
+          app.log.error({ err }, msg),
+        )
+      : null,
     ...(process.env.CERTA_CORS_ORIGINS
       ? { corsOrigins: process.env.CERTA_CORS_ORIGINS.split(",").map((o) => o.trim()) }
       : {}),

@@ -17,7 +17,7 @@ import type { PrismaClient } from "@certa/db";
 import { PAIRS, type Pair } from "@certa/types";
 import { defineChain, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { Alerter } from "./alerts.js";
+import { alerterFromEnv } from "./alerts.js";
 import { PrismaBufferControl } from "./buffers.js";
 import {
   ChainPauser,
@@ -199,14 +199,8 @@ export function wireEngine(
   }
 
   function alerter(log: LoopLog) {
-    return new Alerter({
+    return alerterFromEnv(env, {
       email: adapters.email,
-      emailTo: (env.ALERT_EMAIL_TO ?? "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-      ...(env.SLACK_WEBHOOK_URL ? { slackWebhookUrl: env.SLACK_WEBHOOK_URL } : {}),
-      ...(env.SLACK_ONCALL_GROUP ? { slackOncallGroup: env.SLACK_ONCALL_GROUP } : {}),
       environment: config.env,
       log: (msg, err) => log.error({ err }, msg),
     });

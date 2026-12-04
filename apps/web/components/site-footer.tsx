@@ -114,6 +114,7 @@ export function SiteFooter({ name }: { name: string }) {
                 { href: "/security", label: f.security },
                 { href: "/legal#terms", label: f.terms },
                 { href: "/legal#risk", label: f.risk },
+                { href: "/legal#licence", label: f.licence },
                 { href: "/demo?kind=demo", label: f.contact },
               ]}
             />

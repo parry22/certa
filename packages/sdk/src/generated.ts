@@ -1491,6 +1491,19 @@ export interface operations {
       };
     };
     responses: {
+      /**
+       * @description `execution: managed` retried by the caller that made the quote, after an earlier
+       *     attempt had already created the lock on-chain: that lock, as it stands, with the
+       *     retry's `reference`. Nothing is sent again.
+       */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LockWithTransactions"];
+        };
+      };
       /** @description The lock, pending until the chain confirms it. */
       201: {
         headers: {

@@ -57,7 +57,12 @@ export const en = {
     security: "Security",
     terms: "Terms of Service",
     risk: "Risk Disclosure",
+    licence: "Licence: to be confirmed",
     contact: "Contact",
+  },
+  legal: {
+    licenceTitle: "Licence",
+    licenceBody: "Licence: to be confirmed.",
   },
   form: {
     title: "Request institutional onboarding",
