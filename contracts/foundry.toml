@@ -39,6 +39,7 @@ depth = 128
 [rpc_endpoints]
 local = "http://127.0.0.1:8545"
 arc_testnet = "${ARC_TESTNET_RPC_URL}"
+base_sepolia = "${BASE_SEPOLIA_RPC_URL}"
 
 [lint]
 # Maturity, expiry, staleness and notice periods are time-based by design. They span
@@ -48,3 +49,8 @@ exclude_lints = ["block-timestamp"]
 
 [fmt]
 line_length = 100
+
+# Certa Stock Locks on Base Sepolia (an OP Stack chain): same sources and compiler, OP Stack
+# semantics instead of Arc's. Use with FOUNDRY_PROFILE=base (scripts/deploy-base-sepolia.sh).
+[profile.base]
+network = "optimism"

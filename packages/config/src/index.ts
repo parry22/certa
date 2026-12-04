@@ -301,6 +301,15 @@ export function deploymentKey(chainId: number, deployment: Deployment): string {
   return deployment === "sandbox" ? `${chainId}-sandbox` : String(chainId);
 }
 
+/**
+ * The synced addresses of any deployment in deployments.json, by key (`84532-sandbox` for
+ * the Stock Locks demo on Base Sepolia), or undefined if it has not been deployed. For
+ * products outside the Arc config profiles, which read their chain's contracts directly.
+ */
+export function deploymentAddresses(key: string): Readonly<Record<string, string>> | undefined {
+  return deployments[key];
+}
+
 export interface LoadConfigOptions {
   /** Override the local deployments file (tests). `null` disables reading it. */
   localDeploymentsFile?: string | null;
