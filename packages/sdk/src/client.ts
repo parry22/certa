@@ -37,6 +37,9 @@ export type Limits = S["Limits"];
 export type Webhook = S["Webhook"];
 export type WebhookWithSecret = S["WebhookWithSecret"];
 export type WebhookRequest = S["WebhookRequest"];
+export type WebhookDelivery = S["WebhookDelivery"];
+export type DeliveryAttempt = S["DeliveryAttempt"];
+export type DeliveryStatus = S["DeliveryStatus"];
 export type CertaEvent = S["Event"];
 export type EventType = S["EventType"];
 export type CustomerToken = S["CustomerToken"];
@@ -409,6 +412,9 @@ export class Certa {
     },
     list: () => this.request<{ data: Webhook[] }>("GET", "/v1/webhooks"),
     delete: (id: string) => this.request<void>("DELETE", `/v1/webhooks/${id}`),
+    /** The endpoint's delivery log: each delivery, newest first, with every HTTP attempt. */
+    deliveries: (id: string, q: PageParams & { status?: DeliveryStatus } = {}) =>
+      this.request<Page<WebhookDelivery>>("GET", `/v1/webhooks/${id}/deliveries`, { query: q }),
     rotateSecret: async (id: string, o?: RequestOptions) =>
       requireSecret(
         await this.#send<WebhookWithSecret>("POST", `/v1/webhooks/${id}/rotate-secret`, { ...o }),
@@ -421,6 +427,9 @@ export class Certa {
     list: (q: PageParams & { type?: EventType } = {}) =>
       this.request<Page<CertaEvent>>("GET", "/v1/events", { query: q }),
     get: (id: string) => this.request<CertaEvent>("GET", `/v1/events/${id}`),
+    /** Every delivery of the event to your endpoints, with each HTTP attempt. */
+    deliveries: (id: string) =>
+      this.request<{ data: WebhookDelivery[] }>("GET", `/v1/events/${id}/deliveries`),
     replay: (id: string, o?: RequestOptions) =>
       this.request<unknown>("POST", `/v1/events/${id}/replay`, { ...o }),
     /**

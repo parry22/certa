@@ -6,6 +6,7 @@ packages:
   - "contracts"
   - "docs/samples"
   - "examples/*"
+  - "scripts/metrics"
 
 # Packages allowed to run install scripts (pnpm blocks all others).
 allowBuilds:

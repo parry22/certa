@@ -261,6 +261,7 @@ async function work(d: HedgeRunnerDeps, rule: HedgeRule, run: HedgeRuleRun): Pro
           principal: p,
           body: { quoteId: qid, execution: "managed", reference: referenceFor(rule, run.slotAt) },
           now: d.now(),
+          ...(d.log ? { log: d.log } : {}),
         });
         const { count } = await tx.hedgeRuleRun.updateMany({
           where: { id: run.id, outcome: "running", attempts: run.attempts },

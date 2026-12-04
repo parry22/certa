@@ -68,8 +68,16 @@ export default function Quickstart() {
           made from it holds that amount until maturity.
         </li>
         <li>
-          Creating the lock took a 5% deposit and the fee. Settlement took the 3 USDC, paid the
-          EURC, and returned the deposit.
+          Creating the lock took a 5% deposit and the fee. With managed execution the lock is{" "}
+          <code>active</code> as soon as its transaction is confirmed on Arc (its{" "}
+          <code>confirmedAt</code>, a second or two); time travel and settle may take a few seconds
+          more while the sandbox indexes it.
+        </li>
+        <li>
+          Settlement took the 3 USDC, paid the EURC, and returned the deposit. If the sandbox&apos;s
+          Settlement is ever short of EURC, the lock still settles and the EURC is owed to the
+          wallet: the sandbox claims it for Certa-held wallets within a few minutes, and your own
+          wallet claims it with <code>Settlement.claim(token)</code>.
         </li>
         <li>
           The sample waited for <code>lock.settled</code> by polling <code>GET /v1/events</code>. In

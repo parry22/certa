@@ -4,11 +4,20 @@ import type { Adapters } from "@certa/adapters";
 import type { PrismaClient } from "@certa/db";
 import type { Redis } from "ioredis";
 import { checkFaucetFloors, faucetAmountsFromEnv, faucetFloorsFromEnv } from "./sandbox.js";
-import { faucetAlertsFromEnv, quotingFromEnv, sandboxChainFromConfig } from "./wiring.js";
+import { encodeAbiParameters, encodeEventTopics, type Address, type Hex } from "viem";
+import { privateKeyToAddress } from "viem/accounts";
+import { LOCK_MANAGER_EVENTS } from "@certa/hedging";
+import {
+  faucetAlertsFromEnv,
+  lockCreatedLog,
+  quotingFromEnv,
+  sandboxChainFromConfig,
+} from "./wiring.js";
 
 // Decision 2026-12-03: quotes may be signed on mock prices only in local runs and in the sandbox
 // deployment on Arc testnet. The check runs before the database or Redis is used.
 const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+const KEY_ADDRESS = privateKeyToAddress(KEY);
 const base = loadConfig({
   CERTA_ENV: "local",
   DATABASE_URL: "postgresql://x",
@@ -195,5 +204,54 @@ describe("faucet low-balance alerts", () => {
     ).resolves.toBeUndefined();
     // EURC's floor is 0 (off): only USDC tried, and its failure logged.
     expect(errors).toEqual(["faucet low-balance alert failed"]);
+  });
+});
+
+describe("lockCreatedLog (the managed lock's fast path)", () => {
+  const LM = "0x00000000000000000000000000000000000000AA" as Address;
+  const lock = {
+    customer: KEY_ADDRESS,
+    receiver: KEY_ADDRESS,
+    pairId: `0x${"11".repeat(32)}` as Hex,
+    side: 0,
+    status: 1,
+    createdAt: 1n,
+    maturity: 2n,
+    deliverToken: KEY_ADDRESS,
+    receiveToken: KEY_ADDRESS,
+    deliverAmount: 1n,
+    receiveAmount: 1n,
+    rate: 1n,
+    usdcNotional: 1n,
+    deposit: 1n,
+    reserve: 1n,
+    partnerId: `0x${"00".repeat(32)}` as Hex,
+  };
+  const created = (lockId: bigint, quoteNonce: bigint, address: Address = LM) => ({
+    address,
+    topics: encodeEventTopics({
+      abi: LOCK_MANAGER_EVENTS,
+      eventName: "LockCreated",
+      args: { lockId, customer: KEY_ADDRESS, pairId: lock.pairId },
+    }) as Hex[],
+    data: encodeAbiParameters(
+      [
+        LOCK_MANAGER_EVENTS.find((e) => e.type === "event" && e.name === "LockCreated")!
+          .inputs[3] as never,
+        { type: "uint256" },
+        { type: "uint256" },
+        { type: "uint256" },
+      ],
+      [lock, 0n, 0n, quoteNonce] as never,
+    ),
+  });
+
+  it("finds LockManager's id for the quote's nonce, from LockManager only", () => {
+    const other = { address: LM, topics: [`0x${"ab".repeat(32)}` as Hex], data: "0x" as Hex };
+    expect(lockCreatedLog([other, created(7n, 99n)], LM, 99n)).toBe(7n);
+    expect(lockCreatedLog([created(7n, 99n)], LM, 98n)).toBeNull();
+    const elsewhere = "0x00000000000000000000000000000000000000BB" as Address;
+    expect(lockCreatedLog([created(7n, 99n, elsewhere)], LM, 99n)).toBeNull();
+    expect(lockCreatedLog([], LM, 99n)).toBeNull();
   });
 });

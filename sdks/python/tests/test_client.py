@@ -364,3 +364,13 @@ def test_window_lock_drawdowns_and_time_travel():
     assert certa.locks.drawdowns("l1", limit=5)["data"][0]["seq"] == 1
     assert calls[2].method == "GET"
     assert calls[2].url.params["limit"] == "5"
+
+
+def test_delivery_log_reads():
+    calls = []
+    page = {"data": [], "hasMore": False, "nextCursor": None}
+    certa = make([httpx.Response(200, json=page), httpx.Response(200, json={"data": []})], calls)
+    assert certa.webhooks.deliveries("we_1", status="failed", limit=10) == page
+    assert certa.events.deliveries("ev_1") == {"data": []}
+    assert str(calls[0].url) == "http://api.test/v1/webhooks/we_1/deliveries?status=failed&limit=10"
+    assert str(calls[1].url) == "http://api.test/v1/events/ev_1/deliveries"

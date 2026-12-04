@@ -86,6 +86,12 @@ export interface LockChain {
    * confirmed moments ago (the indexer has not seen it yet), so drawdowns size from this.
    */
   windowRemainder?(onchainId: bigint): Promise<WindowRemainder>;
+  /**
+   * The lock a mined transaction created: LockCreated for `nonce` in its receipt, and its
+   * block's time. Null when the receipt has no such event. Optional: without it, a managed lock
+   * stays `pending` until the indexer sees it.
+   */
+  lockCreatedIn?(tx: Hex, nonce: bigint): Promise<{ onchainId: bigint; confirmedAt: Date } | null>;
 }
 
 export interface LockDeps {
@@ -95,6 +101,8 @@ export interface LockDeps {
   config: CertaConfig;
   /** The quote engine, which also prices cancellations (P6). */
   quoting: QuotingDeps | null;
+  /** How long settle and cancel wait for a just-confirmed lock to be indexed (MIRROR_WAIT_MS). */
+  mirrorWaitMs?: number;
 }
 
 type Execution = "unsigned" | "managed";
@@ -320,6 +328,77 @@ export async function sendManaged(chain: LockChain, key: Hex, calls: TxCall[]): 
   }
 }
 
+/**
+ * The lock in the last submitted transaction's receipt, or null (no reader, no event, or the
+ * read failed: the indexer still links the lock, as before the fast path).
+ */
+async function confirmFromReceipt(
+  chain: LockChain,
+  submitted: Hex[],
+  nonce: bigint,
+  log: { warn(o: object, msg: string): void },
+): Promise<{ onchainId: bigint; confirmedAt: Date } | null> {
+  const last = submitted[submitted.length - 1];
+  if (!chain.lockCreatedIn || !last) return null;
+  try {
+    return await chain.lockCreatedIn(last, nonce);
+  } catch (e) {
+    log.warn(
+      { tx: last, error: e instanceof Error ? e.message : String(e) },
+      "receipt read failed",
+    );
+    return null;
+  }
+}
+
+/**
+ * An active lock the indexer has not mirrored yet (confirmed from a managed receipt) has no
+ * on-chain id here, so the routes that need one ask the caller to retry shortly.
+ */
+export function notMirroredYet(): ApiError {
+  return new ApiError(
+    409,
+    "WRONG_STATE",
+    "This lock is confirmed on-chain and is being indexed; try again in a few seconds.",
+    null,
+    undefined,
+    { "retry-after": "5" },
+  );
+}
+
+const noLog = { warn: () => {} };
+
+/** How long a route waits for the indexer to mirror a lock confirmed from its receipt. */
+export const MIRROR_WAIT_MS = 25_000;
+
+type MirrorRow = NonNullable<Awaited<ReturnType<typeof loadLock>>["m"]>;
+
+/**
+ * The lock's mirror row; for a lock confirmed from its managed receipt but not indexed yet,
+ * waited for up to `waitMs` (the indexer polls every few seconds; 15 in the hosted sandbox), so
+ * a client that acts as soon as the lock is active (settle, cancel, time travel) does not have
+ * to retry. Still missing after that: 409, try again.
+ */
+export async function mirrorFor(
+  db: Db,
+  a: { id: string },
+  m: MirrorRow | null,
+  waitMs = MIRROR_WAIT_MS,
+  pollMs = 500,
+): Promise<MirrorRow> {
+  if (m) return m;
+  const end = Date.now() + waitMs;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(0, end - Date.now()))));
+    const row = await db.apiLock.findUnique({ where: { id: a.id }, select: { lockId: true } });
+    if (row?.lockId) {
+      const found = await db.lock.findUnique({ where: { id: row.lockId } });
+      if (found) return found;
+    }
+  }
+  throw notMirroredYet();
+}
+
 const txView = (chainId: number, calls: TxCall[]) =>
   calls.map((c) => ({ chainId, to: c.to, data: c.data, value: "0", description: c.description }));
 
@@ -383,7 +462,14 @@ async function managedRetry(db: Db, a: ApiLock, reference: string | null): Promi
  */
 export async function acceptQuote(
   d: LockDeps,
-  c: { db: Db; principal: Principal; body: LockBody; now: Date },
+  c: {
+    db: Db;
+    principal: Principal;
+    body: LockBody;
+    now: Date;
+    /** Where a failed receipt read is logged (the request's logger, or the runner's). */
+    log?: { warn(o: object, msg: string): void };
+  },
 ): Promise<{ status: 200 | 201; body: ReturnType<typeof lockView> & Record<string, unknown> }> {
   if (!d.chain) throw chainOff();
   const chain = d.chain;
@@ -472,9 +558,20 @@ export async function acceptQuote(
   });
   const calls = createLockCalls(chain, q);
   let submitted: Hex[] = [];
+  let row: ApiLock = a;
   if (key && !alreadyOnChain) {
     submitted = await sendManaged(chain, key, calls);
-    await c.db.apiLock.update({ where: { id: a.id }, data: { submittedTxs: submitted } });
+    // The fast path: the send waited for the receipts, so the chain has the lock now. Mark
+    // it active from the receipt instead of waiting for the indexer's next poll (15 s in the
+    // hosted sandbox). The indexer links the mirror row later and keeps this confirmedAt.
+    const confirmed = await confirmFromReceipt(chain, submitted, big(q.nonce), c.log ?? noLog);
+    row = await c.db.apiLock.update({
+      where: { id: a.id },
+      data: {
+        submittedTxs: submitted,
+        ...(confirmed ? { status: "active", confirmedAt: confirmed.confirmedAt } : {}),
+      },
+    });
   }
   await audit(c.db, p, "lock.requested", `api_lock:${a.id}`, {
     after: {
@@ -489,7 +586,7 @@ export async function acceptQuote(
   return {
     status: 201,
     body: {
-      ...lockView(a, q, null, chain.chainId),
+      ...lockView(row, q, null, chain.chainId),
       transactions: key ? [] : txView(chain.chainId, calls),
       submitted,
     },
@@ -498,7 +595,7 @@ export async function acceptQuote(
 
 export function registerLocks(r: V1Router, d: LockDeps): void {
   r.op<LockBody>("createLock", { kind: "principal", scope: "lock", customerToken: true }, (c) =>
-    acceptQuote(d, c),
+    acceptQuote(d, { ...c, log: c.req.log }),
   );
 
   r.op<
@@ -586,10 +683,11 @@ export function registerLocks(r: V1Router, d: LockDeps): void {
       if (!d.chain) throw chainOff();
       const chain = d.chain;
       const p = c.principal;
-      const { a, q, m } = await loadLock(c.db, p, c.params.id);
-      if (a.status !== "active" || !m) {
+      const { a, q, m: mirror } = await loadLock(c.db, p, c.params.id);
+      if (a.status !== "active") {
         throw wrongState(`Only an active lock can be settled; this one is ${a.status}.`);
       }
+      const m = await mirrorFor(c.db, a, mirror, d.mirrorWaitMs);
       // The lock's maturity, not the quote's: the sandbox can move it (time travel).
       if (c.now < a.maturity) {
         throw wrongState(`This lock matures at ${a.maturity.toISOString()}; settle from then.`);
@@ -628,10 +726,11 @@ export function registerCancel(r: V1Router, d: LockDeps): void {
       if (!d.chain || !d.quoting) throw chainOff();
       const chain = d.chain;
       const p = c.principal;
-      const { a, q, m } = await loadLock(c.db, p, c.params.id);
-      if (a.status !== "active" || !m) {
+      const { a, q, m: mirror } = await loadLock(c.db, p, c.params.id);
+      if (a.status !== "active") {
         throw wrongState(`Only an active lock can be cancelled; this one is ${a.status}.`);
       }
+      const m = await mirrorFor(c.db, a, mirror, d.mirrorWaitMs);
       // A sandbox rate move (decision X8) moves the market this organisation is marked at.
       const moveBps = sandboxToolsAllowed(d.env)
         ? await rateMoveBps(c.db, p.organisationId, c.now)

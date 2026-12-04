@@ -19,6 +19,7 @@ import {
   WINDOW_LOCK_ABI,
   loadLock,
   managedKey,
+  mirrorFor,
   sendManaged,
   type LockDeps,
   type TxCall,
@@ -104,10 +105,12 @@ export function registerDrawdowns(r: V1Router, d: LockDeps): void {
         );
       }
       const p = c.principal;
-      const { a, q, m } = await loadLock(c.db, p, c.params.id);
-      if (a.status !== "active" || !m) {
+      const { a, q, m: indexed } = await loadLock(c.db, p, c.params.id);
+      if (a.status !== "active") {
         throw wrongState(`Only an active lock can be drawn down; this one is ${a.status}.`);
       }
+      // Confirmed from its managed receipt but not indexed yet: wait for the mirror row.
+      const m = await mirrorFor(c.db, a, indexed, d.mirrorWaitMs);
       if (m.kind !== "window" || !m.windowStart) {
         throw wrongState(
           "Only a window lock can be drawn down. Quote with windowStart to get one; this lock settles at maturity.",

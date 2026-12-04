@@ -8,7 +8,8 @@
  * - settlement at maturity, defaults after grace outside production (decision P8);
  * - expired idempotency keys;
  * - sandbox only: the mock price pushed to the on-chain stand-in feeds (decision 2026-12-03);
- * - hedge rules: each due payment quoted and locked once (2026-12-04).
+ * - hedge rules: each due payment quoted and locked once (2026-12-04);
+ * - sandbox and local only: payouts owed to Certa-held wallets, claimed once the float has them.
  */
 import type { Hex } from "viem";
 import { createAdapters, systemClock } from "@certa/adapters";
@@ -25,7 +26,8 @@ import {
 import { PrismaParamsStore, defaultParams, readSpot } from "@certa/quoting";
 import { createRedis, startWorker } from "@certa/runtime";
 import { hedgeRunnerFromEnv, runDueRules } from "@certa/api/hedge-rules";
-import { feedChain, keeperChain, kybApprover } from "./chain.js";
+import { feedChain, keeperChain, kybApprover, payoutChain } from "./chain.js";
+import { claimOwedPayouts } from "./payouts.js";
 import {
   expireQuotes,
   markDeposits,
@@ -147,6 +149,15 @@ if (!hedgeRules.quoting || !hedgeRules.locks.chain) {
 }
 every("hedge-rules", seconds("KEEPER_HEDGE_RULES_INTERVAL_S", 15), () => runDueRules(hedgeRules));
 onClose(() => hedgeRedis.disconnect());
+
+// Payouts owed to Certa-held sandbox wallets (Settlement's float was short at settlement):
+// claimed into the wallet once the float covers them. Managed wallets exist only here.
+const payouts = config.env === "local" || config.env === "sandbox" ? payoutChain(config) : null;
+if (payouts) {
+  every("payouts", seconds("KEEPER_CLAIM_INTERVAL_S", 120), () =>
+    claimOwedPayouts(db, payouts, (cipher) => secretBox.open(cipher) as Hex, log),
+  );
+}
 
 // Mock prices on chain: only where the API may quote on them (local runs and the sandbox
 // deployment on Arc testnet). Elsewhere the stand-in feeds are someone else's to feed.

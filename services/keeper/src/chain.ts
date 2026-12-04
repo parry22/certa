@@ -14,6 +14,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { isWindowLockId, publicClient, sendTx, type TxSigner } from "@certa/hedging";
 import type { CertaConfig } from "@certa/config";
 import type { FeedChain, KeeperChain } from "./jobs.js";
+import type { PayoutChain } from "./payouts.js";
 
 const LOCK_MANAGER_ABI = [
   {
@@ -206,6 +207,67 @@ export function feedChain(config: CertaConfig, feederKey: Hex): FeedChain | null
     async chainTime() {
       return Number((await s.client.getBlock()).timestamp);
     },
+  };
+}
+
+const PULL_PAYER_ABI = [
+  {
+    type: "function",
+    name: "claimable",
+    stateMutability: "view",
+    inputs: [
+      { name: "token", type: "address" },
+      { name: "account", type: "address" },
+    ],
+    outputs: [{ type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "claim",
+    stateMutability: "nonpayable",
+    inputs: [{ name: "token", type: "address" }],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "balanceOf",
+    stateMutability: "view",
+    inputs: [{ name: "account", type: "address" }],
+    outputs: [{ type: "uint256" }],
+  },
+] as const;
+
+/**
+ * Settlement's owed payouts, claimed from the receiver's own (managed) wallet. Null until
+ * Settlement is deployed.
+ */
+export function payoutChain(config: CertaConfig): PayoutChain | null {
+  const settlement = config.contracts.Settlement as Address | undefined;
+  if (!settlement) return null;
+  const client = publicClient(config.chain.rpcUrl);
+  return {
+    chainId: config.chain.id,
+    claimable: (token, account) =>
+      client.readContract({
+        address: settlement,
+        abi: PULL_PAYER_ABI,
+        functionName: "claimable",
+        args: [token, account],
+      }),
+    held: (token) =>
+      client.readContract({
+        address: token,
+        abi: PULL_PAYER_ABI,
+        functionName: "balanceOf",
+        args: [settlement],
+      }),
+    claim: (key, token) =>
+      sendTx(signerFor(config, key), {
+        address: settlement,
+        abi: PULL_PAYER_ABI,
+        functionName: "claim",
+        args: [token],
+      }),
   };
 }
 

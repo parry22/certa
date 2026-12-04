@@ -154,6 +154,17 @@ describe.skipIf(!url)("webhook delivery worker", { timeout: 30_000 }, () => {
     expect(verify(ep.secret, last.body, last.sig, clock)).toBe(true);
     expect(verify(ep.secret, last.body + " ", last.sig, clock)).toBe(false);
     expect(verify(ep.secret, last.body, last.sig, new Date(clock.getTime() + 301_000))).toBe(false);
+    // The delivery log: one row per attempt, in order, with what the receiver answered.
+    const log = await db.webhookDeliveryAttempt.findMany({
+      where: { deliveryId: d!.id },
+      orderBy: { attempt: "asc" },
+    });
+    expect(log.map((a) => [a.attempt, a.outcome, a.httpStatus, a.error])).toEqual([
+      [1, "failed", 500, "HTTP 500"],
+      [2, "failed", 503, "HTTP 503"],
+      [3, "delivered", 200, null],
+    ]);
+    expect(log.every((a) => a.finishedAt >= a.startedAt && a.durationMs >= 0)).toBe(true);
     // Delivered once: a later run sends nothing.
     advance(RETRY_WINDOW_MS);
     expect((await deliverDue(db, opts())).claimed).toBe(0);

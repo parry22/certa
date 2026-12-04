@@ -817,6 +817,31 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
 
+  scripts/metrics:
+    dependencies:
+      '@certa-fx/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@certa/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(typescript@6.0.3)(zod@4.6.7)
+    devDependencies:
+      '@certa/eslint-config':
+        specifier: workspace:*
+        version: link:../../packages/eslint-config
+      '@certa/tsconfig':
+        specifier: workspace:*
+        version: link:../../packages/tsconfig
+      '@types/node':
+        specifier: ^22.20.7
+        version: 22.20.7
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
+
   services/api:
     dependencies:
       '@certa/adapters':
