@@ -27,7 +27,12 @@ services:
     mem_limit: 128m
     cpus: 0.25
   migrate: *medium
-  indexer: *medium
+  indexer:
+    <<: *medium
+    environment:
+      # Arc's public RPC rate-limits per IP: polling every 2 s starved the keeper's price
+      # pushes (2026-12-04), so the indexer polls every 15 s here.
+      INDEXER_POLL_MS: ${INDEXER_POLL_MS:-15000}
   keeper: *medium
   risk: *small
   hedger:
