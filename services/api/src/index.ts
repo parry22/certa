@@ -31,7 +31,8 @@ const mockKybDelay =
   process.env.CERTA_MOCK_KYB_DELAY_SECONDS || (config.env === "sandbox" ? "5" : undefined);
 // The simulated hedging market (sim adapters, sandbox only) is shared through Redis with the
 // keeper and the hedger, so quotes, on-chain pushes and hedge fills see one market.
-const sim = config.adapters.priceFeed === "sim" ? simOptionsFromEnv(process.env) : null;
+const sim =
+  config.adapters.priceFeed === "sim" ? simOptionsFromEnv(process.env, config.pricing.model) : null;
 const adapters = createAdapters(config, {
   ...(mockKybDelay ? { mockKybApproveAfterMs: Number(mockKybDelay) * 1000 } : {}),
   ...(sim ? { sim: { ...sim, state: new RedisMarketState(limits, systemClock) } } : {}),

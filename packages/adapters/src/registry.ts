@@ -22,6 +22,7 @@ import {
   SimMarket,
   SimPriceFeed,
   SimVenue,
+  simVenueFundingBps,
   type MarketState,
   type ReferenceConfig,
 } from "./sim.js";
@@ -134,7 +135,7 @@ export function createAdapters(
       () =>
         new SimVenue(scenario, primaryFeed, {
           ...(venueOpts.feeBps !== undefined ? { feeBps: venueOpts.feeBps } : {}),
-          ...(venueOpts.fundingBps !== undefined ? { fundingBps: venueOpts.fundingBps } : {}),
+          fundingBps: venueOpts.fundingBps ?? simVenueFundingBps(config.pricing.model),
         }),
     ),
     kyb: pick("kyb", () => new MockKyb(clock, opts.mockKybApproveAfterMs)),

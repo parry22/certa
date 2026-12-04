@@ -13,6 +13,7 @@ import {
   fetchEurUsd,
   rateFrom,
   simOptionsFromEnv,
+  simVenueFundingBps,
   type Fetcher,
   type MarketRedis,
 } from "./sim.js";
@@ -277,20 +278,26 @@ describe("sim adapters from config", () => {
   });
 
   it("reads its settings from the environment", () => {
-    expect(simOptionsFromEnv({})).toEqual({
+    const rates = { rateBase: "0.0403", rateQuote: "0.02445" };
+    // Funding defaults to the rate gap: shorts pay longs SOFR − €STR, 158.5 bps a year.
+    expect(simOptionsFromEnv({}, rates)).toEqual({
       reference: { kind: "live", pollMs: 60_000 },
-      venue: { feeBps: 2n, fundingBps: 0 },
+      venue: { feeBps: 2n, fundingBps: -158.5 },
     });
+    expect(simVenueFundingBps({ rateBase: "0.05", rateQuote: "0.05" })).toBe(0);
     expect(
-      simOptionsFromEnv({
-        CERTA_SIM_FIXED_EURUSD: "1.1",
-        CERTA_SIM_VENUE_FEE_BPS: "1",
-        CERTA_SIM_VENUE_FUNDING_BPS: "-150",
-      }),
+      simOptionsFromEnv(
+        {
+          CERTA_SIM_FIXED_EURUSD: "1.1",
+          CERTA_SIM_VENUE_FEE_BPS: "1",
+          CERTA_SIM_VENUE_FUNDING_BPS: "-150",
+        },
+        rates,
+      ),
     ).toEqual({
       reference: { kind: "fixed", eurUsd: decimalToWad("1.1") },
       venue: { feeBps: 1n, fundingBps: -150 },
     });
-    expect(() => simOptionsFromEnv({ CERTA_SIM_POLL_SECONDS: "5" })).toThrow(/30/);
+    expect(() => simOptionsFromEnv({ CERTA_SIM_POLL_SECONDS: "5" }, rates)).toThrow(/30/);
   });
 });

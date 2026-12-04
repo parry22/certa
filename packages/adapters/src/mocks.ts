@@ -66,7 +66,7 @@ export interface MockVenueOptions {
   name?: string;
   /** Taker fee, basis points of the filled size. */
   feeBps?: bigint;
-  /** Annualised funding, basis points: positive means longs pay shorts. */
+  /** Annualised funding, basis points (to 0.001 bp): positive means longs pay shorts. */
   fundingBps?: number;
   /** Size per side the book holds; the price walks linearly to the slippage cap across it. */
   depth?: Money;
@@ -85,6 +85,8 @@ export interface MockVenueOptions {
 }
 
 const YEAR_MS_BIG = 365n * 24n * 3_600_000n;
+/** Funding accrues in milli-bps × ms; this converts it to minor units. */
+const FUNDING_DEN = 10_000_000n * YEAR_MS_BIG;
 const HOUR_MS = 3_600_000;
 
 /** Floor division for signed bigints (bigint `/` truncates toward zero). */
@@ -125,6 +127,8 @@ export class MockVenue implements FxVenue {
   #seq = 0;
   readonly #feeBps: bigint;
   readonly #fundingBps: number;
+  /** The funding rate in thousandths of a basis point, for exact integer accrual. */
+  readonly #fundingMilliBps: bigint;
   readonly #depth: bigint;
   readonly #slipBps: bigint;
   readonly #midOffsetBps: bigint;
@@ -139,6 +143,7 @@ export class MockVenue implements FxVenue {
     this.name = opts.name ?? "mock-venue";
     this.#feeBps = opts.feeBps ?? 2n;
     this.#fundingBps = opts.fundingBps ?? -150;
+    this.#fundingMilliBps = BigInt(Math.round(this.#fundingBps * 1000));
     this.#depth = (opts.depth ?? parseMoney("2000000", "USDC")).minor;
     this.#slipBps = opts.slippageAtDepthBps ?? 10n;
     this.#midOffsetBps = opts.midOffsetBps ?? 0n;
@@ -169,7 +174,7 @@ export class MockVenue implements FxVenue {
         const to = Math.min(nextHour, now);
         for (const [pair, pos] of this.#positions) {
           // Positive funding: longs pay. Received amount is −size × rate × time.
-          const accrued = -pos.size * BigInt(this.#fundingBps) * BigInt(to - from);
+          const accrued = -pos.size * this.#fundingMilliBps * BigInt(to - from);
           this.#fundingPending.set(pair, (this.#fundingPending.get(pair) ?? 0n) + accrued);
         }
         if (to === nextHour) this.#payFunding(new Date(to));
@@ -182,9 +187,9 @@ export class MockVenue implements FxVenue {
 
   #payFunding(at: Date): void {
     for (const [pair, pending] of this.#fundingPending) {
-      const amount = floorDiv(pending, 10_000n * YEAR_MS_BIG);
+      const amount = floorDiv(pending, FUNDING_DEN);
       if (amount === 0n) continue;
-      this.#fundingPending.set(pair, pending - amount * 10_000n * YEAR_MS_BIG);
+      this.#fundingPending.set(pair, pending - amount * FUNDING_DEN);
       this.#margin += amount;
       this.#funding += amount;
       this.fundingPayments.push({ pair, amountMinor: amount, at });

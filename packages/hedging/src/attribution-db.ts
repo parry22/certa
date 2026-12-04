@@ -140,7 +140,9 @@ export async function lockHedgeReport(
   const sign = side === "sell_base" ? 1n : -1n;
   // Funding accrues on the slice, sized on the lock's EURC leg at the entry fill.
   const slice = entry ? sliceSize(lock, entry.rate) : 0n;
-  const funding = (sign * slice * BigInt(d.fundingBps) * heldMs) / (10_000n * YEAR_MS);
+  // Funding to 0.001 bp (the sim venue defaults to a fractional rate gap).
+  const milliBps = BigInt(Math.round(d.fundingBps * 1000));
+  const funding = (sign * slice * milliBps * heldMs) / (10_000_000n * YEAR_MS);
   const att = attribute({ lock, entry, exit, markMid, funding });
   return {
     ...att,

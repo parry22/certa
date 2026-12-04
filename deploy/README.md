@@ -63,7 +63,7 @@ database that already mirrors another LockManager's locks.
    | `CERTA_ADAPTER_PRICE_FEED`, `CERTA_ADAPTER_FX_VENUE` (optional)     | `mock` (default) or `sim`, both together: the hedge demo's simulated market following the live EUR/USD price           |
    | `CERTA_SIM_POLL_SECONDS` (optional)                                 | sim: how often the live EUR/USD price is fetched, 30–3600 s; default 60                                                |
    | `CERTA_SIM_FIXED_EURUSD` (optional)                                 | sim: a fixed EUR/USD instead of the live price, e.g. `1.08`                                                            |
-   | `CERTA_SIM_VENUE_FEE_BPS`, `CERTA_SIM_VENUE_FUNDING_BPS` (optional) | sim: the venue's fee per fill and annual funding, bps; defaults 2 and 0                                                |
+   | `CERTA_SIM_VENUE_FEE_BPS`, `CERTA_SIM_VENUE_FUNDING_BPS` (optional) | sim: the venue's fee per fill and annual funding, bps; defaults 2 and the SOFR − €STR gap (−158.5)                     |
    | `HEDGE_MIN_NOTIONAL_MINOR` (optional)                               | hedge exposure gaps above this, USDC minor units; default the approved $5K. `100000` for the hedge demo's 1 USDC locks |
    | `GOOGLE_CLIENT_IDS` (optional)                                      | Google OAuth client id(s) of Runway and Partners                                                                       |
    | `SLACK_WEBHOOK_URL` (optional)                                      | Slack incoming webhook for risk pages (hedger) and faucet low-balance alerts (api, once per asset every 6 hours)       |

@@ -1393,7 +1393,7 @@ export interface components {
         name: string;
         /** @description Fee per fill, basis points of its size. */
         feeBps: number;
-        /** @description Annual funding, basis points (positive means longs pay). */
+        /** @description Annual funding, basis points to 0.01 (positive means longs pay). */
         fundingBps: number;
       };
       /** @description The newest changes first (at most 10). */

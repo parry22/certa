@@ -11,7 +11,7 @@
  *   on a simulated clock. No chain, no database, no network unless --live.
  *
  *     pnpm --filter @certa/hedging hedge:scenarios [--live | --eurusd 1.08]
- *       [--notional 3] [--tenor 86400] [--fee-bps 2] [--funding-bps 0] [--out FILE]
+ *       [--notional 3] [--tenor 86400] [--fee-bps 2] [--funding-bps <the SOFR − €STR gap>] [--out FILE]
  *
  *   api: a stack running the simulated market (CERTA_ADAPTER_PRICE_FEED=sim and
  *   CERTA_ADAPTER_FX_VENUE=sim, HEDGE_MIN_NOTIONAL_MINOR at most the notional): a local one, or
@@ -59,7 +59,7 @@ const { values: args } = parseArgs({
     notional: { type: "string" },
     tenor: { type: "string" },
     "fee-bps": { type: "string", default: "2" },
-    "funding-bps": { type: "string", default: "0" },
+    "funding-bps": { type: "string" },
     ramp: { type: "string", default: "45" },
     out: { type: "string", default: DEFAULT_OUT },
     only: { type: "string" },
@@ -87,7 +87,11 @@ async function memory(): Promise<DemoReport> {
     source,
     usdcNotional: usdc(args.notional ?? "3"),
     tenorSeconds: Number(args.tenor ?? 86_400),
-    venue: { feeBps: BigInt(args["fee-bps"]!), fundingBps: Number(args["funding-bps"]) },
+    venue: {
+      feeBps: BigInt(args["fee-bps"]!),
+      // Default: the sim venue's own, the configured rate gap.
+      ...(args["funding-bps"] !== undefined ? { fundingBps: Number(args["funding-bps"]) } : {}),
+    },
     scenarios,
   });
 }
