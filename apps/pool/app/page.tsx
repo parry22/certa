@@ -15,6 +15,7 @@ import {
 } from "../lib/pool-math";
 import { readPool, type PoolSnapshot } from "../lib/read-pool";
 import { loadPoolNetwork, serverRpcUrl } from "../lib/server-network";
+import { siteUrl } from "../lib/urls";
 import { WaitlistForm } from "./waitlist-form";
 import { PoolWallet } from "./wallet";
 
@@ -25,7 +26,8 @@ const usdc = (minor: bigint) => money(minor, "USDC");
 
 export default async function Home() {
   const name = productName();
-  const webUrl = process.env.NEXT_PUBLIC_CERTA_WEB_URL ?? "http://localhost:3000";
+  // Null on a hosted build without NEXT_PUBLIC_CERTA_WEB_URL: website links are left out.
+  const webUrl = siteUrl();
   const loaded = loadPoolNetwork();
   const read = loaded.ok
     ? await readPool(loaded.network, serverRpcUrl(loaded.network))
@@ -40,7 +42,7 @@ export default async function Home() {
       <AppHeader
         name={name}
         app="Pool"
-        homeHref={webUrl}
+        {...(webUrl ? { homeHref: webUrl } : {})}
         actions={
           <a href="#waitlist" className="fyn-pill-light h-9 px-4 text-[13px]">
             <span>Mainnet waitlist</span>
@@ -72,9 +74,11 @@ export default async function Home() {
                 ›
               </span>
             </a>
-            <a href={`${webUrl}/legal#risk`} className="fyn-pill-dark">
-              Read the risks
-            </a>
+            {webUrl ? (
+              <a href={`${webUrl}/legal#risk`} className="fyn-pill-dark">
+                Read the risks
+              </a>
+            ) : null}
           </div>
         </section>
 
@@ -185,11 +189,15 @@ export default async function Home() {
       <AppFooter
         name={name}
         note="Arc testnet only. Not an offer to invest."
-        links={[
-          { label: "Website", href: webUrl },
-          { label: "Risks", href: `${webUrl}/legal#risk` },
-          { label: "Legal", href: `${webUrl}/legal` },
-        ]}
+        links={
+          webUrl
+            ? [
+                { label: "Website", href: webUrl },
+                { label: "Risks", href: `${webUrl}/legal#risk` },
+                { label: "Legal", href: `${webUrl}/legal` },
+              ]
+            : []
+        }
       />
     </>
   );

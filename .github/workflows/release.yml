@@ -71,8 +71,11 @@ jobs:
             npm publish "$t" --access public --provenance
           done
 
+  # Off until the PyPI trusted publisher exists: set the repository variable PUBLISH_PYPI to
+  # "true" (Settings → Secrets and variables → Actions → Variables), then re-run or re-tag.
   pypi:
     needs: versions
+    if: vars.PUBLISH_PYPI == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi

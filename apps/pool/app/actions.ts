@@ -1,14 +1,9 @@
 "use server";
 
 import { headers } from "next/headers";
+import { apiBaseUrl } from "../lib/urls";
 import { visitorIp } from "../lib/visitor-ip";
-
-export interface WaitlistState {
-  status: "idle" | "ok" | "error";
-  message?: string;
-  /** Which field the error is about, so the form can mark it. */
-  field?: "email" | "company" | "volume";
-}
+import { waitlistResult, type WaitlistState } from "../lib/waitlist";
 
 // The API's limits (packages/api-spec/openapi.yaml, SiteInterestRequest).
 const EMAIL_MAX = 254;
@@ -19,10 +14,6 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Idempotency-Key header: 8–255 printable ASCII characters (required by the API). */
 function isIdempotencyKey(v: unknown): v is string {
   return typeof v === "string" && /^[\x21-\x7e]{8,255}$/.test(v);
-}
-
-function apiUrl(): string {
-  return (process.env.CERTA_API_URL || "http://localhost:4000").replace(/\/+$/, "");
 }
 
 /** Join the mainnet waitlist: POST /v1/site/interest on the Certa API, server to server. */
@@ -51,6 +42,16 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
     return { status: "error", field: "volume", message: "Choose one of the listed amounts." };
   }
 
+  const api = apiBaseUrl();
+  if (!api) {
+    // A hosted build without CERTA_API_URL: say so rather than post to localhost.
+    console.error("[pool] CERTA_API_URL is not set; the waitlist cannot be saved.");
+    return {
+      status: "error",
+      message: "The waitlist is not available right now. Nothing was saved; try again later.",
+    };
+  }
+
   const body: Record<string, string> = { kind: "pool", email, source: "/pool" };
   if (company) body.company = company;
   if (volume) body.volume = volume;
@@ -62,7 +63,7 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
 
   let res: Response;
   try {
-    res = await fetch(`${apiUrl()}/v1/site/interest`, {
+    res = await fetch(`${api}/v1/site/interest`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -83,38 +84,13 @@ export async function joinWaitlist(_prev: WaitlistState, form: FormData): Promis
     };
   }
 
-  if (res.status === 202 || res.ok) {
-    return {
-      status: "ok",
-      message: "Your request is saved for when the pool opens on mainnet.",
-    };
-  }
-  if (res.status === 429) {
-    const retry = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
-    const wait =
-      Number.isFinite(retry) && retry > 0
-        ? ` Try again in about ${Math.max(1, Math.ceil(retry / 60))} minute${retry > 60 ? "s" : ""}.`
-        : " Try again later.";
-    return {
-      status: "error",
-      message: `Too many sign-ups from this network in the last hour.${wait}`,
-    };
-  }
-  if (res.status === 400) {
-    let field: string | undefined;
+  let json: unknown = null;
+  if (!res.ok) {
     try {
-      const b = (await res.json()) as { field?: string | null; error?: { field?: string | null } };
-      field = b.field ?? b.error?.field ?? undefined;
+      json = await res.json();
     } catch {
-      field = undefined;
+      json = null;
     }
-    if (field === "email") {
-      return { status: "error", field: "email", message: "Enter a valid email address." };
-    }
-    return { status: "error", message: "The sign-up was refused. Check the fields and try again." };
   }
-  return {
-    status: "error",
-    message: "The sign-up service had a problem. Nothing was saved; try again later.",
-  };
+  return waitlistResult(res.status, res.headers.get("retry-after"), json);
 }

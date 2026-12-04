@@ -15,6 +15,18 @@ FROM base AS build
 RUN apk add --no-cache git
 COPY . .
 RUN pnpm install --frozen-lockfile
+ENV NEXT_TELEMETRY_DISABLED=1
+# @certa/contracts is only a test dependency (of @certa/hedging) and its build needs Foundry,
+# which this image does not have: turbo still schedules it, so it does nothing here.
+RUN node -e "const f='contracts/package.json',p=require('./'+f);p.scripts.build='echo no Foundry in this image';require('fs').writeFileSync(f,JSON.stringify(p,null,2))" \
+ && pnpm turbo run build \
+      --filter=@certa/api... --filter=@certa/indexer... --filter=@certa/keeper... \
+      --filter=@certa/hedger... --filter=@certa/risk...
+
+# The docs site, built on its own after the services: its build arguments then never rebuild
+# the services, and its Next build does not run beside their compiles (on the 8 GB VPS the two
+# together ran out of a 2.5 GB build cap).
+FROM build AS build-docs
 ARG NEXT_PUBLIC_CERTA_SANDBOX_API_URL
 ARG CERTA_PRODUCT_NAME
 # Umami analytics for the docs (W10, deploy/compose.analytics.yml). Empty: no script.
@@ -25,11 +37,10 @@ ENV NEXT_PUBLIC_CERTA_SANDBOX_API_URL=${NEXT_PUBLIC_CERTA_SANDBOX_API_URL} \
     CERTA_PRODUCT_NAME=${CERTA_PRODUCT_NAME} \
     NEXT_PUBLIC_UMAMI_SRC=${NEXT_PUBLIC_UMAMI_SRC} \
     NEXT_PUBLIC_UMAMI_WEBSITE_ID=${NEXT_PUBLIC_UMAMI_WEBSITE_ID} \
-    NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID=${NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID} \
-    NEXT_TELEMETRY_DISABLED=1
-RUN pnpm turbo run build \
-      --filter=@certa/api... --filter=@certa/indexer... --filter=@certa/keeper... \
-      --filter=@certa/hedger... --filter=@certa/risk... --filter=@certa/docs-site...
+    NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID=${NEXT_PUBLIC_UMAMI_DOCS_WEBSITE_ID}
+# One Next build worker and a bounded heap, so the build fits a 2.5 GB cap.
+RUN NEXT_BUILD_CPUS=1 NODE_OPTIONS=--max-old-space-size=1536 \
+    pnpm turbo run build --filter=@certa/docs-site...
 
 # The services run from the built workspace. A larger image, but one build serves them all.
 FROM base AS runtime
@@ -72,8 +83,8 @@ CMD ["node_modules/.bin/prisma", "migrate", "deploy"]
 FROM node:22-alpine AS docs
 WORKDIR /app
 ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3010 NEXT_TELEMETRY_DISABLED=1
-COPY --from=build --chown=node /repo/sites/docs/.next/standalone ./
-COPY --from=build --chown=node /repo/sites/docs/.next/static ./sites/docs/.next/static
+COPY --from=build-docs --chown=node /repo/sites/docs/.next/standalone ./
+COPY --from=build-docs --chown=node /repo/sites/docs/.next/static ./sites/docs/.next/static
 USER node
 EXPOSE 3010
 HEALTHCHECK CMD wget -qO- http://127.0.0.1:3010/ >/dev/null || exit 1

@@ -3,8 +3,10 @@
  * Every API call the browser triggers goes through here. Inputs are checked again on the
  * server; results are plain data with errors in plain words.
  */
+import { randomUUID } from "node:crypto";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { CertaError, Certa } from "@certa-fx/sdk";
+import { CertaError, type Certa } from "@certa-fx/sdk";
 import { productName } from "@certa/config";
 import { parseMoney } from "@certa/money";
 import {
@@ -18,9 +20,12 @@ import {
 } from "../lib/certa";
 import { findCompany, setUpCompany, COUNTRIES } from "../lib/company";
 import { appLimits, counterpartyLabel } from "../lib/config";
+import { visitorIp } from "../lib/google";
 import { safeNext } from "../lib/next-path";
+import { sandboxSignup } from "../lib/signup";
 import { appError, attempt, fail, toUserError } from "../lib/errors";
 import { isAmount, movedCost } from "../lib/exit";
+import { faucetBody } from "../lib/faucet";
 import { checkReference } from "../lib/reference";
 import type {
   ActionResult,
@@ -122,7 +127,12 @@ export async function signUpSandbox(_prev: SignUpState, form: FormData): Promise
   }
   let secret: string;
   try {
-    const account = await Certa.signup(apiUrl(), { email, organisationName: name });
+    // The visitor's address (the API's 5 sign-ups an hour are per address) and a timeout.
+    const account = await sandboxSignup(
+      apiUrl(),
+      { email, organisationName: name },
+      { idempotencyKey: randomUUID(), forwardedFor: visitorIp(await headers()) },
+    );
     if (!account.apiKey.secret) throw new Error("no secret in the sign-up answer");
     secret = account.apiKey.secret;
   } catch (e) {
@@ -179,16 +189,14 @@ export async function setUpCompanyAction(
   return r.ok ? { done: true } : { error: r.error };
 }
 
-export async function requestFaucet(): Promise<ActionResult<FaucetView>> {
+/** Test USDC for the company's wallet, and test EURC when `input.eurc` is true. */
+export async function requestFaucet(input?: { eurc?: boolean }): Promise<ActionResult<FaucetView>> {
   return attempt(async () => {
     const certa = await signedIn();
     const company = await findCompany(certa, { remember: true });
     if (!company)
       fail("NO_COMPANY", "Set up your company first", "The faucet sends to its wallet.");
-    const g = await certa.sandbox.faucet({
-      customerId: company.id,
-      ...(company.managedWallet ? { wallet: company.managedWallet } : {}),
-    });
+    const g = await certa.sandbox.faucet(faucetBody(company, input));
     return {
       wallet: g.wallet,
       usdc: g.usdc,

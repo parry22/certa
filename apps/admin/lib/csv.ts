@@ -3,9 +3,16 @@ import type { SiteInterest } from "./types";
 /**
  * A cell a spreadsheet could run as a formula starts with one of these (OWASP "CSV
  * injection"): = + - @, and tab or carriage return, which some apps strip before parsing.
+ * Excel also reads the full-width forms (＝ ＋ － ＠, typed by East Asian input methods) as
+ * formula starts.
  */
-const FORMULA_START = /^[=+\-@\t\r]/;
-const NEEDS_QUOTES = /[",\r\n]/;
+const FORMULA_START = /^[=+\-@\t\r\uff1d\uff0b\uff0d\uff20]/;
+/**
+ * Quote anything with a comma, quote or line break (RFC 4180), and a semicolon too: Excel in
+ * locales whose list separator is ";" (German, French and others) splits an unquoted field
+ * there, so `a;=1+1` would put a live formula in the next cell.
+ */
+const NEEDS_QUOTES = /[",;\r\n]/;
 
 /**
  * One CSV field (RFC 4180). A value that a spreadsheet would read as a formula gets a leading

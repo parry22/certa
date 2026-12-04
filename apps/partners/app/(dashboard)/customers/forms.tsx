@@ -128,9 +128,13 @@ export function FundForm({ customerId }: { customerId: string }) {
     <form action={action} className="flex flex-col gap-3">
       <input type="hidden" name="customerId" value={customerId} />
       <Feedback state={state} />
+      <label className="flex items-start gap-3 text-[14px] text-ink-muted">
+        <input type="checkbox" name="eurc" className="mt-1 accent-white" />
+        <span>Also send test EURC (only locks where the customer delivers EURC need it).</span>
+      </label>
       <div>
         <SubmitButton variant="secondary" size="sm" pending="Sending…">
-          Send test USDC and EURC
+          Send test funds
         </SubmitButton>
       </div>
     </form>

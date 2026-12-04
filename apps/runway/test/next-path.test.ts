@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { safeNext } from "../lib/next-path";
+import { nextFromQuery, safeNext } from "../lib/next-path";
 
 describe("safeNext", () => {
   it("keeps paths on this app with their query", () => {
@@ -29,5 +29,16 @@ describe("safeNext", () => {
     expect(safeNext(null)).toBe("/locks");
     expect(safeNext(undefined)).toBe("/locks");
     expect(safeNext("/%E0%A4%A")).toBe("/locks");
+  });
+});
+
+describe("nextFromQuery", () => {
+  it("gives the sign-in page a checked path for every use, never the raw value", () => {
+    // The sign-up answer's link once took the raw value after a "one leading slash" test.
+    expect(nextFromQuery("/\\evil.com")).toBe("/locks");
+    expect(nextFromQuery("/%5C%5Cevil.com")).toBe("/locks");
+    expect(nextFromQuery("/new?amount=100")).toBe("/new?amount=100");
+    expect(nextFromQuery(["/a", "/b"])).toBe("/locks");
+    expect(nextFromQuery(undefined)).toBe("/locks");
   });
 });

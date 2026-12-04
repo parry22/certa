@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { PublicShell } from "../../components/app-shell";
 import { COUNTRIES } from "../../lib/company";
 import { SIGN_IN_REASONS, googleClient } from "../../lib/google";
-import { safeNext } from "../../lib/next-path";
+import { nextFromQuery } from "../../lib/next-path";
 import { SignInForms } from "./sign-in-forms";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -13,7 +13,7 @@ export default async function SignInPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  const next = typeof sp.next === "string" ? sp.next : "/locks";
+  const next = nextFromQuery(sp.next);
   const notice = typeof sp.reason === "string" ? SIGN_IN_REASONS[sp.reason] : undefined;
   // The button shows only when this server has a Google OAuth client to run the flow with.
   const google = googleClient() !== null;
@@ -46,10 +46,7 @@ export default async function SignInPage({
             </div>
             {/* A plain link: the flow starts on this server, which redirects to Google. */}
             <div>
-              <a
-                href={`/auth/google?next=${encodeURIComponent(safeNext(next))}`}
-                className="fyn-pill-light"
-              >
+              <a href={`/auth/google?next=${encodeURIComponent(next)}`} className="fyn-pill-light">
                 <span>Continue with Google</span>
                 <span className="fyn-chevron" aria-hidden="true">
                   ›

@@ -7,32 +7,20 @@ import { PageHead } from "../../../components/app-shell";
 import { ErrorNote } from "../../../components/error-note";
 import { LocalTime } from "../../../components/local-time";
 import { LockStatus } from "../../../components/status";
+import { walletBalances } from "../../../lib/chain";
 import { requireCerta } from "../../../lib/certa";
 import { findCompany } from "../../../lib/company";
 import { toUserError } from "../../../lib/errors";
+import { exposure, nonZero, OPEN_STATUSES, type TokenAmounts } from "../../../lib/exposure";
 import { deliverMoney, eurc, receiveMoney, sideText, usdc } from "../../../lib/format";
-import { monthLabel } from "../../../lib/schedule";
 
 export const metadata: Metadata = { title: "Exposure" };
 
-/** Locks still open: their amounts are what the exposure map adds up. */
-const OPEN = new Set(["pending", "active"]);
 const MAX_LOCKS = 1000;
-
-/** The EURC leg of a lock: received for sell_base, delivered for buy_base. */
-const eurcLeg = (l: Lock) => BigInt(l.side === "sell_base" ? l.receiveAmount : l.deliverAmount);
-
-interface Month {
-  key: string;
-  label: string;
-  locks: Lock[];
-  usdc: bigint;
-  eurc: bigint;
-}
 
 export default async function ExposurePage() {
   const certa = await requireCerta("/locks");
-  let locks: Lock[] = [];
+  const locks: Lock[] = [];
   let company = null;
   let error = null;
   try {
@@ -49,43 +37,18 @@ export default async function ExposurePage() {
   } catch (e) {
     error = toUserError(e);
   }
-  locks = locks.sort((a, b) => Date.parse(a.maturity) - Date.parse(b.maturity));
-
   const now = Date.now();
-  const open = locks.filter((l) => OPEN.has(l.status));
-  const openUsdc = open.reduce((t, l) => t + BigInt(l.usdcNotional), 0n);
-  const openEurc = open.reduce((t, l) => t + eurcLeg(l), 0n);
-  const deposits = open.reduce((t, l) => t + BigInt(l.deposit), 0n);
-  const next = open.find((l) => Date.parse(l.maturity) > now);
-
-  const months: Month[] = [];
-  for (const l of locks) {
-    const d = new Date(l.maturity);
-    const key = `${d.getUTCFullYear()}-${d.getUTCMonth()}`;
-    let m = months.find((x) => x.key === key);
-    if (!m) {
-      m = {
-        key,
-        label: monthLabel(d.getUTCFullYear(), d.getUTCMonth() + 1),
-        locks: [],
-        usdc: 0n,
-        eurc: 0n,
-      };
-      months.push(m);
-    }
-    m.locks.push(l);
-    if (OPEN.has(l.status)) {
-      m.usdc += BigInt(l.usdcNotional);
-      m.eurc += eurcLeg(l);
-    }
-  }
+  const map = exposure(locks, now);
+  const { months, next } = map;
+  // What you hold: the company wallet the locks deliver from and pay out to.
+  const held = company ? await walletBalances(company.managedWallet) : null;
 
   return (
     <>
       <PageHead
         eyebrow="Exposure map"
         title={company ? company.name : "Your locks"}
-        lead="Every lock by the month it matures (UTC). Totals count open locks only: pending or active."
+        lead="What you hold, what you owe and when: every lock by the month it matures (UTC). What you deliver and what you receive are summed apart, per token, over open locks only: pending or active."
         aside={
           <div className="flex flex-wrap gap-3">
             <Link href="/new" className="fyn-pill-light">
@@ -112,10 +75,20 @@ export default async function ExposurePage() {
       ) : null}
 
       {company ? (
-        <section className="mt-10 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label="Open notional" value={<Money value={usdc(openUsdc)} display="code" />} />
-          <Stat label="EURC locked" value={<Money value={eurc(openEurc)} display="code" />} />
-          <Stat label="Deposits held" value={<Money value={usdc(deposits)} display="code" />} />
+        <section className="mt-10 grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <Stat
+            label="Wallet holds"
+            value={
+              held ? (
+                <Amounts t={{ USDC: BigInt(held.usdc), EURC: BigInt(held.eurc) }} />
+              ) : (
+                "Unavailable"
+              )
+            }
+          />
+          <Stat label="You deliver" value={<Amounts t={map.deliver} />} />
+          <Stat label="You receive" value={<Amounts t={map.receive} />} />
+          <Stat label="Deposits held" value={<Money value={usdc(map.deposits)} display="code" />} />
           <Stat
             label="Next maturity"
             value={
@@ -145,8 +118,10 @@ export default async function ExposurePage() {
                 {m.label}
               </h2>
               <p className="text-[13px] text-ink-muted">
-                Locked <Money value={usdc(m.usdc)} display="code" className="text-ink" /> ·{" "}
-                <Money value={eurc(m.eurc)} display="code" className="text-ink" />
+                Deliver <Amounts t={m.deliver} className="text-ink" />
+                <span aria-hidden="true"> → </span>
+                <span className="sr-only"> and </span>
+                receive <Amounts t={m.receive} className="text-ink" />
               </p>
             </div>
             <ul className="divide-y divide-line">
@@ -155,7 +130,7 @@ export default async function ExposurePage() {
                   <Link
                     href={`/locks/${l.id}`}
                     className={`flex flex-wrap items-center justify-between gap-x-6 gap-y-2 py-4 transition-colors hover:bg-white/[0.02] ${
-                      OPEN.has(l.status) ? "" : "opacity-60"
+                      OPEN_STATUSES.has(l.status) ? "" : "opacity-60"
                     }`}
                   >
                     <div className="min-w-0">
@@ -191,8 +166,28 @@ export default async function ExposurePage() {
         ))}
       </div>
       {locks.length >= MAX_LOCKS ? (
-        <p className="mt-6 text-[13px] text-ink-dim">Showing the first {MAX_LOCKS} locks.</p>
+        <p className="mt-6 text-[13px] text-ink-dim">
+          Showing the first {MAX_LOCKS} locks; the totals cover these only.
+        </p>
       ) : null}
+    </>
+  );
+}
+
+/** Token amounts, USDC first, zero tokens left out. */
+function Amounts({ t, className }: { t: TokenAmounts; className?: string }) {
+  return (
+    <>
+      {nonZero(t).map((a, i) => (
+        <span key={a.token}>
+          {i > 0 ? " · " : ""}
+          <Money
+            value={a.token === "USDC" ? usdc(a.minor) : eurc(a.minor)}
+            display="code"
+            {...(className ? { className } : {})}
+          />
+        </span>
+      ))}
     </>
   );
 }
@@ -201,7 +196,7 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="fyn-card min-w-0 rounded-card p-4 sm:p-5">
       <p className="eyebrow">{label}</p>
-      <p className="mt-2 truncate text-[15px] text-ink sm:text-lg">{value}</p>
+      <p className="mt-2 text-[15px] break-words text-ink sm:text-lg">{value}</p>
     </div>
   );
 }

@@ -18,15 +18,18 @@ import { erc20Abi, poolAbi } from "../lib/abi";
 import { explainError } from "../lib/errors";
 import { addressUrl, toChain, txUrl, type PoolNetwork } from "../lib/network";
 import {
+  GAS_RESERVE_USDC_MINOR,
   SHARE_DECIMALS,
   assetsToShares,
+  cancelReturnShares,
+  claimPayout,
   claimState,
   claimableAtFor,
+  depositableBalance,
   feesWithFloor,
   formatDuration,
   formatFixed,
   maxClaimableShares,
-  requestPayout,
   sharesForWithdrawal,
   sharesToAssets,
   type PoolTotals,
@@ -143,8 +146,11 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
     if (!account) return;
     try {
       const p = { address: pool, abi: poolAbi } as const;
+      // Every read at one block, so payouts are computed from totals that match the requests.
+      const blockNumber = await reader.getBlockNumber();
       const [usdcBal, shares, allowance, totalAssets, totalSupply, capped, liquid, notice, next] =
         await reader.multicall({
+          blockNumber,
           allowFailure: false,
           contracts: [
             { address: network.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account] },
@@ -169,6 +175,7 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
       for (let id = next - 1n; id >= 1n && id >= next - REQUEST_SCAN; id--) ids.push(id);
       const rows = ids.length
         ? await reader.multicall({
+            blockNumber,
             allowFailure: false,
             contracts: ids.map((id) => ({
               ...p,
@@ -180,38 +187,32 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
       const mine = rows
         .map((r, i) => ({ id: ids[i]!, r }))
         .filter(({ r }) => r[5] && r[0].toLowerCase() === account.toLowerCase());
-      const previews = mine.length
-        ? await reader.multicall({
-            allowFailure: false,
-            contracts: mine.map(({ r }) => ({
-              ...p,
-              functionName: "previewRedeem" as const,
-              args: [r[2]] as const,
-            })),
-          })
-        : [];
+      const totals = { totalAssets, totalSupply };
 
       setState({
         usdc: usdcBal,
         shares,
         allowance,
-        totals: { totalAssets, totalSupply },
+        totals,
         available: capped < liquid ? capped : liquid,
         notice: BigInt(notice),
         requests: mine
-          .map(({ id, r }, i) => ({
+          .map(({ id, r }) => ({
             id,
             shares: r[2],
             assetsAtRequest: r[3],
             claimableAt: BigInt(r[4]),
-            payout: requestPayout(previews[i]!, r[3]),
+            // Exactly what claim() pays for every share, at the block read above.
+            payout: claimPayout(r[2], { shares: r[2], assetsAtRequest: r[3] }, totals),
           }))
           .sort((a, b) => (a.claimableAt < b.claimableAt ? -1 : 1)),
       });
       setLoadError(null);
       setNow(nowSeconds());
     } catch (err) {
-      setLoadError(`Could not read your position from the chain. ${explainError(err)}`);
+      setLoadError(
+        `Could not read your position from the chain. ${explainError(err, network.chainName)}`,
+      );
     }
   }, [account, network.usdc, pool, reader]);
 
@@ -227,7 +228,7 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
       setAccount(addr ?? null);
       setChainId(await wallet().getChainId());
     } catch (err) {
-      setError(explainError(err));
+      setError(explainError(err, network.chainName));
     }
   }
 
@@ -254,7 +255,7 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
     try {
       await ensureChain();
     } catch (err) {
-      setError(explainError(err));
+      setError(explainError(err, network.chainName));
     }
   }
 
@@ -286,7 +287,7 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
       await ensureChain();
       await fn(account);
     } catch (err) {
-      setError(explainError(err));
+      setError(explainError(err, network.chainName));
     } finally {
       setBusy(null);
       void load();
@@ -304,6 +305,12 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
     if ("error" in parsed) return setDepositError(parsed.error);
     if (state && parsed.minor > state.usdc) {
       return setDepositError("That is more USDC than this wallet holds.");
+    }
+    if (state && parsed.minor > depositableBalance(state.usdc)) {
+      // Arc takes gas in USDC from this same balance: approve and deposit would fail.
+      return setDepositError(
+        `Keep ${formatFixed(GAS_RESERVE_USDC_MINOR, 6, 6, 2)} USDC for gas: Arc charges gas in USDC.`,
+      );
     }
     setDepositError(null);
     const amount = parsed.minor;
@@ -528,11 +535,15 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
                     ? "Depositing…"
                     : "Approve and deposit"}
               </Button>
-              {state && state.usdc > 0n ? (
+              {state && depositableBalance(state.usdc) > 0n ? (
                 <Button
                   variant="ghost"
                   size="md"
-                  onClick={() => setDepositInput(formatFixed(state.usdc, 6, 6).replaceAll(",", ""))}
+                  onClick={() =>
+                    setDepositInput(
+                      formatFixed(depositableBalance(state.usdc), 6, 6).replaceAll(",", ""),
+                    )
+                  }
                 >
                   Max
                 </Button>
@@ -595,7 +606,8 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
               const when = claimState(r.claimableAt, now);
               const partShares = maxClaimableShares(r.shares, r.payout, state.available);
               const full = partShares === r.shares;
-              const partPay = full ? r.payout : (r.payout * partShares) / r.shares;
+              const partPay = full ? r.payout : claimPayout(partShares, r, state.totals);
+              const cancelBack = cancelReturnShares(r, state.totals);
               return (
                 <li
                   key={r.id.toString()}
@@ -617,6 +629,13 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
                       {formatFixed(r.shares, SHARE_DECIMALS, 6)} shares · claimable from{" "}
                       {dateTime(r.claimableAt)}
                     </p>
+                    {cancelBack < r.shares ? (
+                      <p className="mt-1 text-[13px] text-ink-muted">
+                        The pool&apos;s share price rose while this request queued: cancelling
+                        returns {formatFixed(cancelBack, SHARE_DECIMALS, 6)} shares, worth what the
+                        request was worth, and the rest go to the depositors who stayed.
+                      </p>
+                    ) : null}
                     {when.ready && !full ? (
                       <p className="mt-1 text-[13px] text-caution">
                         {partShares > 0n ? (

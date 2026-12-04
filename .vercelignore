@@ -1,0 +1,14 @@
+# Never upload local secrets or build state with `vercel deploy`.
+.env
+.env.*
+!.env.example
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+contracts/out
+contracts/cache
+contracts/broadcast
+contracts/lib
+sdks/python/.venv
+.claude
