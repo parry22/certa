@@ -591,7 +591,7 @@ export function LiveHedge() {
               <span className="h-2.5 w-2.5 rounded-sm bg-negative/40" aria-hidden="true" />
               Given up for certainty
             </span>
-            <span className="font-mono-ui text-[11px] text-[#707070] lg:ml-auto">
+            <span className="font-mono-ui text-[11px] text-[#8c8c8c] lg:ml-auto">
               {series ? (
                 <>
                   <a
@@ -608,7 +608,7 @@ export function LiveHedge() {
             </span>
           </div>
           <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-            <p className="max-w-xl text-[12px] leading-relaxed text-[#707070]">
+            <p className="max-w-xl text-[12px] leading-relaxed text-[#8c8c8c]">
               Market prices, for illustration. A real lock is priced with forward points and an
               upfront fee, shown before you commit.
             </p>
@@ -679,7 +679,7 @@ function Figure({
     <div className="flex min-w-0 flex-col-reverse">
       <dt className="mt-1 text-[12px] text-[#808080]">
         {label}
-        <span className="block text-[11px] text-[#5c5c5c]">{sub}</span>
+        <span className="block text-[11px] text-[#808080]">{sub}</span>
       </dt>
       <dd
         className={
