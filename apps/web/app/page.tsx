@@ -1,6 +1,7 @@
 import { productName } from "@certa/config";
 import { formatMoney } from "@certa/money";
 import { HeroSection } from "../components/hero-section";
+import { LiveHedge } from "../components/live-hedge";
 import { ModuleStrip } from "../components/module-strip";
 import { ProductSections } from "../components/product-sections";
 import { RevealObserver } from "../components/reveal-observer";
@@ -23,6 +24,7 @@ export default function Home() {
       <SiteHeader name={name} />
       <main id="top">
         <HeroSection />
+        <LiveHedge />
         <ModuleStrip />
         <ProductSections
           rateScaled={rate.scaled.toString()}

@@ -169,7 +169,7 @@ test("the hero offers two paths; Book a demo stays in the header", async ({ page
   await expect(hero.locator("h1")).toContainText("settled on-chain");
   const hrefs: Record<string, RegExp> = {
     "Lock a rate": /\/new$/,
-    "Get API keys": /\/signup$/,
+    "Get API keys": /\/sign-in\?next=%2Fkeys$/,
   };
   for (const [name, href] of Object.entries(hrefs)) {
     await expect(hero.getByRole("link", { name })).toHaveAttribute("href", href);

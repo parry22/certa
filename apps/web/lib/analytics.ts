@@ -10,6 +10,7 @@ export type Cta =
   | "hero_lock_runway"
   | "hero_sandbox_key"
   | "calculator_lock"
+  | "live_hedge_lock"
   | "faq_book_demo"
   | "footer_book_demo";
 
