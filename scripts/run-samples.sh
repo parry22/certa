@@ -70,7 +70,7 @@ key() {
 failed=0
 for sample in curl ts py; do
   start=$(date +%s)
-  if CERTA_API_URL="$API" CERTA_API_KEY="$(key "$sample")" \
+  if WEAVEOS_API_URL="$API" WEAVEOS_API_KEY="$(key "$sample")" \
     pnpm -s --filter @certa/samples "quickstart:$sample" >"$LOGS/sample-$sample.log" 2>&1; then
     echo "ok    quickstart:$sample ($(( $(date +%s) - start )) s)"
   else

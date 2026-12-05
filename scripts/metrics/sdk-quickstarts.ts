@@ -76,7 +76,7 @@ function run(
     const t0 = performance.now();
     const child = spawn("pnpm", ["--silent", "run", script], {
       cwd: SAMPLES,
-      env: { ...process.env, CERTA_API_URL: target, CERTA_API_KEY: key },
+      env: { ...process.env, WEAVEOS_API_URL: target, WEAVEOS_API_KEY: key },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
