@@ -1,0 +1,44 @@
+{
+  "id": "kill-switch",
+  "name": "Kill switch (pause)",
+  "status": "PASS",
+  "summary": "refused LIMIT_EXCEEDED/PAUSED while paused; the earlier lock settled; unpaused after 48 s",
+  "runId": "hosted-2",
+  "target": "paused: new locks refused PAUSED; a lock opened before the pause settles; unpaused afterwards",
+  "startedAt": "2026-12-04T19:40:52.877Z",
+  "durationMs": 57462,
+  "figures": {
+    "quote refused": "LIMIT_EXCEEDED/PAUSED",
+    "refused after pause (s)": "2.4",
+    "lock": "89708089-92e1-476b-a889-73db30f870b6",
+    "settled while paused": true,
+    "EURC paid": "0.923056",
+    "rate": "0.923056465271113181",
+    "paused for (s)": "48",
+    "quotes after unpause": "accepted"
+  },
+  "failures": [],
+  "notes": [],
+  "txs": [
+    {
+      "label": "createLock (before the pause)",
+      "hash": "0x6a3ec6b308f9a99bfa415e380d78a0d09d2f65ca0c7a7523b62a1e045e0c5cd2",
+      "url": "https://explorer.testnet.arc.io/tx/0x6a3ec6b308f9a99bfa415e380d78a0d09d2f65ca0c7a7523b62a1e045e0c5cd2"
+    },
+    {
+      "label": "RiskManager.pause",
+      "hash": "0x0fc26361f97b6e5111473c4db4e958261316a13ad4afd01ba29d4f39964e1d65",
+      "url": "https://explorer.testnet.arc.io/tx/0x0fc26361f97b6e5111473c4db4e958261316a13ad4afd01ba29d4f39964e1d65"
+    },
+    {
+      "label": "settle while paused (keeper)",
+      "hash": "0x7e74ee2af9ba7559d0d4df0e4539f4f731d35fd56889b4084646170ffd1fde9a",
+      "url": "https://explorer.testnet.arc.io/tx/0x7e74ee2af9ba7559d0d4df0e4539f4f731d35fd56889b4084646170ffd1fde9a"
+    },
+    {
+      "label": "RiskManager.unpause",
+      "hash": "0xfbf663be1796ff9cd8056e2f6d17a89efc98930857c8b7c9d6e8ae73a4ea34af",
+      "url": "https://explorer.testnet.arc.io/tx/0xfbf663be1796ff9cd8056e2f6d17a89efc98930857c8b7c9d6e8ae73a4ea34af"
+    }
+  ]
+}

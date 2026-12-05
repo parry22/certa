@@ -1,0 +1,32 @@
+{
+  "id": "default",
+  "name": "Walk away (default)",
+  "status": "PASS",
+  "summary": "defaulted by the keeper; the 0.05 USDC deposit went to the pool",
+  "runId": "hosted-2",
+  "target": "after maturity + grace the keeper defaults the lock and the whole deposit goes to the pool",
+  "startedAt": "2026-12-04T19:38:49.806Z",
+  "durationMs": 120014,
+  "figures": {
+    "defaultable at": "2026-12-04T19:39:33.000Z",
+    "hedge closed": "not listed",
+    "lock": "8acb2f01-2e5a-410a-b035-df40cc738850",
+    "deposit": "0.05",
+    "deposit → pool": "0.05",
+    "deposit → customer": "0"
+  },
+  "failures": [],
+  "notes": ["GET /v1/sandbox/hedge does not list this lock (pair-level book?)"],
+  "txs": [
+    {
+      "label": "createLock",
+      "hash": "0xb429122e12e7f0f5def43ffee9bc0d2a3c92b9fcb2f81b21769352a88b804811",
+      "url": "https://explorer.testnet.arc.io/tx/0xb429122e12e7f0f5def43ffee9bc0d2a3c92b9fcb2f81b21769352a88b804811"
+    },
+    {
+      "label": "settleDefault (keeper)",
+      "hash": "0xf3f5834cda00b48e229368e5fa6c6953a05f6aa156e6975c9c2d2aacab690891",
+      "url": "https://explorer.testnet.arc.io/tx/0xf3f5834cda00b48e229368e5fa6c6953a05f6aa156e6975c9c2d2aacab690891"
+    }
+  ]
+}

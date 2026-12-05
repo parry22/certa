@@ -1,0 +1,23 @@
+{
+  "id": "pool-live",
+  "name": "Sandbox pool (read-only)",
+  "status": "PASS",
+  "summary": "notice 7 days; conversions match at block 75552707",
+  "runId": "hosted-1",
+  "target": "7-day notice on the deployed pool; conversions match ERC-4626 at one block",
+  "startedAt": "2026-12-04T10:11:26.230Z",
+  "durationMs": 929432,
+  "figures": {
+    "pool": "0x11A5A112EBFfa7B5A64DeF3D854eB2E71BdbbBfA",
+    "block": "75552707",
+    "withdrawal notice (days)": 7,
+    "total assets (USDC)": "40.009",
+    "total shares": "40000000000000",
+    "reserved (USDC)": "0",
+    "utilisation (bps)": "0",
+    "value of 1 USDC of shares (USDC)": "0.999999"
+  },
+  "failures": [],
+  "notes": [],
+  "txs": []
+}

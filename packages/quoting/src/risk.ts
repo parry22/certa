@@ -2,12 +2,28 @@ import {
   BaseError,
   ContractFunctionRevertedError,
   createPublicClient,
+  fallback,
   hexToString,
   http,
   type Address,
   type Hex,
+  type Transport,
 } from "viem";
 import type { CertaConfig } from "@certa/config";
+
+/**
+ * The transport for reads on the quote path: the configured RPC first, then each fallback in
+ * order when it fails or rate-limits ("Request exceeds defined limit" on Arc's public RPC). A
+ * quote then answers from another RPC instead of a 500 after the retries. Writes keep rpcUrl.
+ */
+export function readTransport(chain: CertaConfig["chain"]): Transport {
+  const urls = [chain.rpcUrl, ...(chain.rpcFallbackUrls ?? [])];
+  if (urls.length === 1) return http(chain.rpcUrl);
+  return fallback(
+    urls.map((u) => http(u, { retryCount: 0, timeout: 4_000 })),
+    { retryCount: 1 },
+  );
+}
 
 /** Which limit a lock would break, with the reason in plain words for the response. */
 export interface LimitBreach {

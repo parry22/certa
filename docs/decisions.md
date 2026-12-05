@@ -1502,3 +1502,36 @@ Amounts in USDC; the net is after the hedge's two venue fees (0.0006 a fill).
 | Hosted run                     | Set `CERTA_ADAPTER_PRICE_FEED=sim`, `CERTA_ADAPTER_FX_VENUE=sim`, `HEDGE_MIN_NOTIONAL_MINOR=100000` and `SANDBOX_OPS_TOKEN` on the sandbox, then run api mode |
 | Hedger restart                 | The simulated venue's book lives in the hedger process; a restart starts it flat, and the next sweep re-hedges the open book at the market then               |
 | Shared hedge in a busy sandbox | Attribution by time is exact only while the demo's locks are the only flow in their window                                                                    |
+
+## Product name: WeaveOS (2026-12-05)
+
+Owner decision: the product is called **WeaveOS**, on the domain `weaveos.xyz`. Only what a
+person sees changes; code identifiers keep the old name so nothing published or deployed breaks.
+
+### What changed
+
+- The default product name (`productName` in `@certa/config`, `CERTA_PRODUCT_NAME` in
+  `.env.example` and the deploy compose files) is now `WeaveOS`. Every app, the docs site, the
+  API health report and the counterparty label ("WeaveOS (testnet)") read it from there.
+- Hard-coded brand text: the API's error messages and sign-in email, OpenAPI prose (and the
+  generated SDK types), SDK and widget READMEs, package descriptions and doc comments, the SDK
+  webhook error, the widget's default counterparty, docs-site guides and samples, the examples,
+  the website's second blog post (now `/blog/how-weaveos-hedges-your-lock`) and the README.
+- Default public URLs: SDK base URL `https://api.weaveos.xyz` (TypeScript and Python, not live
+  yet), API docs links `https://docs.weaveos.xyz`, metrics harness and deploy guide
+  `https://sandbox-api.weaveos.xyz` and `https://docs.weaveos.xyz`, Google OAuth redirects in
+  the owner hand-off `https://app.weaveos.xyz` and `https://partners.weaveos.xyz`. The other
+  hosts are `https://weaveos.xyz` (website) and `https://pool.weaveos.xyz` (Pool); they are set
+  per deployment through the `NEXT_PUBLIC_CERTA_*_URL` variables. DNS is still to be set up.
+
+### What deliberately stays `Certa`
+
+| Kept                                                                                                          | Why                                                            |
+| ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Package names `@certa/*`, `@certa-fx/sdk`, `@certa-fx/widget`, Python `certa`                                 | Published or pending on npm and PyPI; renaming breaks installs |
+| SDK class `Certa`, `CertaError`, `CertaLockButton`, `<certa-lock-button>`, `certa-*` events and CSS variables | Public API of the SDKs and widget                              |
+| `CERTA_*` environment variables                                                                               | Every deployment sets them                                     |
+| Contract names and EIP-712 domains (`Certa LockManager`, `Certa WindowLockManager`)                           | Part of signatures checked by deployed contracts               |
+| Headers `Certa-Signature`, `Certa-On-Behalf-Of`, `Certa-Organisation`                                         | API contract with partners' webhook receivers and clients      |
+| Database names and roles, Redis keys, the `certa_session` cookie, Docker image names                          | Running infrastructure                                         |
+| Code comments, internal plans and the history above                                                           | Not user-facing; history stays as written                      |

@@ -5,7 +5,7 @@
 import type { Hex } from "viem";
 
 /** The hosted sandbox, the default target. */
-export const HOSTED_SANDBOX = "https://sandbox-api.13-140-25-211.sslip.io";
+export const HOSTED_SANDBOX = "https://sandbox-api.weaveos.xyz";
 
 export class SetupError extends Error {}
 

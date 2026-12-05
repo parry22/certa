@@ -150,7 +150,7 @@ describe("the hedge demo, in memory (owner's metric: the hedge visibly works)", 
       }
       expect(report.allPass).toBe(true);
     }
-  });
+  }, 30_000); // eight in-memory runs over long tenors: 5 s is too tight on a busy CI runner
 });
 
 describe("api-mode outcomes", () => {

@@ -1,0 +1,24 @@
+{
+  "id": "limit-utilisation",
+  "name": "Pool use cap (60%)",
+  "status": "PASS",
+  "summary": "bound 240.054009 USDC: inside quoted, one minor unit more refused POOL_UTILISATION",
+  "runId": "hosted-1",
+  "target": "refused POOL_UTILISATION exactly past the 60% bound computed from on-chain reserves",
+  "startedAt": "2026-12-04T09:55:25.225Z",
+  "durationMs": 960102,
+  "figures": {
+    "pool total assets (USDC)": "40.009",
+    "pool reserved (USDC)": "0",
+    "cap (bps)": "6000",
+    "reserve per lock (bps)": "1000",
+    "largest allowed reserve (USDC)": "24.0054",
+    "largest allowed notional (USDC)": "240.054009",
+    "240.054009 USDC": "quoted",
+    "240.05401 USDC": "LIMIT_EXCEEDED/POOL_UTILISATION",
+    "utilisation at the bound (%)": "60.0000"
+  },
+  "failures": [],
+  "notes": [],
+  "txs": []
+}

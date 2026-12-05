@@ -32,6 +32,17 @@ describe("loadConfig", () => {
     }
   });
 
+  it("reads RPC fallbacks for reads from CERTA_RPC_FALLBACK_URLS, none by default", () => {
+    expect(loadConfig({ ...base, CERTA_ENV: "sandbox" }).chain.rpcFallbackUrls).toBeUndefined();
+    const c = loadConfig({
+      ...base,
+      CERTA_ENV: "sandbox",
+      CERTA_RPC_FALLBACK_URLS: " https://a.example/rpc, https://b.example/rpc ,",
+    });
+    expect(c.chain.rpcUrl).toBe("https://rpc.testnet.arc.io");
+    expect(c.chain.rpcFallbackUrls).toEqual(["https://a.example/rpc", "https://b.example/rpc"]);
+  });
+
   it("carries the brief's v1 risk defaults as exact minor units", () => {
     const { risk, fees } = loadConfig(base);
     expect(BigInt(risk.maxPerLockUsdcMinor)).toBe(100_000_000_000n);

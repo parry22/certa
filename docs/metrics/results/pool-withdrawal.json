@@ -1,0 +1,56 @@
+{
+  "id": "pool-withdrawal",
+  "name": "Pool deposit and withdrawal",
+  "status": "PASS",
+  "summary": "notice enforced (refused at 0 s and 7 d − 60 s, allowed at 7 d); 9997750506192 shares, paid 10.099982 USDC, all exact",
+  "runId": "hosted-1",
+  "target": "claim refused before the 7-day notice and allowed after; shares and payouts match ERC-4626 exactly",
+  "startedAt": "2026-12-04T10:11:26.230Z",
+  "durationMs": 1623698,
+  "figures": {
+    "fork of": "https://rpc.testnet.arc.io",
+    "pool": "0x11A5A112EBFfa7B5A64DeF3D854eB2E71BdbbBfA",
+    "deposit (USDC)": "10",
+    "shares minted": "9997750506192",
+    "value at request (USDC)": "10.099982",
+    "value at claim (USDC)": "10.159971",
+    "paid (USDC)": "10.099982",
+    "claim at once": "NoticeNotElapsed",
+    "claim 1 minute before 7 days": "NoticeNotElapsed",
+    "claim after 7 days": "allowed"
+  },
+  "failures": [],
+  "notes": [],
+  "txs": [
+    {
+      "label": "approve",
+      "hash": "0x04a8432729a1ea8f6b1bb0e468a20170e45e3f613f8053348d09a3c4de4927b7",
+      "url": "(anvil fork) 0x04a8432729a1ea8f6b1bb0e468a20170e45e3f613f8053348d09a3c4de4927b7"
+    },
+    {
+      "label": "deposit",
+      "hash": "0x7306aa81afafce254fe2ac62a7ef159cc9a3cfa0191b8819e7ac419fbc194437",
+      "url": "(anvil fork) 0x7306aa81afafce254fe2ac62a7ef159cc9a3cfa0191b8819e7ac419fbc194437"
+    },
+    {
+      "label": "transfer",
+      "hash": "0xbd4d40a4436b814f73c15f108116b7cbe303e7bc78ef787eb159f0343c109f6f",
+      "url": "(anvil fork) 0xbd4d40a4436b814f73c15f108116b7cbe303e7bc78ef787eb159f0343c109f6f"
+    },
+    {
+      "label": "requestRedeem",
+      "hash": "0x78c91fbb3ae188135da4947b5445f7b513e221e938a73fd4b3413073e67e29ef",
+      "url": "(anvil fork) 0x78c91fbb3ae188135da4947b5445f7b513e221e938a73fd4b3413073e67e29ef"
+    },
+    {
+      "label": "transfer",
+      "hash": "0x5512d7be3adee95dd8fb2787f655faa22d9aadc19ef54d0098fac416635f8c40",
+      "url": "(anvil fork) 0x5512d7be3adee95dd8fb2787f655faa22d9aadc19ef54d0098fac416635f8c40"
+    },
+    {
+      "label": "claim",
+      "hash": "0xa98c3257cf37b32c1594a823cf5b2faf0cbaef892163a71e26bb626e84327ac7",
+      "url": "(anvil fork) 0xa98c3257cf37b32c1594a823cf5b2faf0cbaef892163a71e26bb626e84327ac7"
+    }
+  ]
+}

@@ -51,6 +51,8 @@ const configSchema = z.object({
     id: z.number().int().positive(),
     name: z.string(),
     rpcUrl: z.url(),
+    /** Other RPCs for reads, tried in order when rpcUrl fails or rate-limits (CERTA_RPC_FALLBACK_URLS). */
+    rpcFallbackUrls: z.array(z.url()).optional(),
     wsUrl: z.url().optional(),
     explorerUrl: z.url().optional(),
     /** Arc's mempool silently drops txs with maxFeePerGas below 20 gwei. */
@@ -372,7 +374,17 @@ export function loadConfig(env: Env = process.env, opts: LoadConfigOptions = {})
     env: name,
     deployment,
     productName: env.CERTA_PRODUCT_NAME ?? profile.productName,
-    chain: { ...profile.chain, rpcUrl: env.CERTA_RPC_URL ?? profile.chain.rpcUrl },
+    chain: {
+      ...profile.chain,
+      rpcUrl: env.CERTA_RPC_URL ?? profile.chain.rpcUrl,
+      ...(env.CERTA_RPC_FALLBACK_URLS
+        ? {
+            rpcFallbackUrls: env.CERTA_RPC_FALLBACK_URLS.split(",")
+              .map((u) => u.trim())
+              .filter(Boolean),
+          }
+        : {}),
+    },
     tokens: {
       USDC: profile.tokens.USDC,
       EURC: eurcAddress ? { address: eurcAddress, decimals: 6 } : undefined,

@@ -1,0 +1,27 @@
+{
+  "id": "quote-latency",
+  "name": "Quote latency",
+  "status": "FAIL",
+  "summary": "p50 239 ms, p95 1109 ms over 40 quotes (round trip p50 498 ms)",
+  "runId": "hosted-1",
+  "target": "POST /v1/quotes p95 under 500 ms (client-side, network included)",
+  "startedAt": "2026-12-04T10:38:30.798Z",
+  "durationMs": 3650157,
+  "figures": {
+    "quotes": 40,
+    "refused": 0,
+    "p50 (ms)": 239,
+    "p95 (ms)": 1109,
+    "max (ms)": 1727,
+    "round trip, GET /v1/limits p50 (ms)": 498,
+    "round trip p95 (ms)": 637,
+    "p50 less the round trip (ms)": -259,
+    "rate limited (429s waited)": 0,
+    "gap between quotes (ms)": 2500
+  },
+  "failures": ["p95 1109 ms is not under 500 ms"],
+  "notes": [
+    "Client-side from a laptop far from the API: a bare GET /v1/limits round trip alone is p50 498 ms there, so this figure is mostly the network. quote-latency-host measures the API itself."
+  ],
+  "txs": []
+}
