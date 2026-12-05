@@ -234,7 +234,7 @@ describe.skipIf(!url)("/v1 quotes and rates", { timeout: 30_000 }, () => {
     const k = await h.post(
       "/v1/api-keys",
       { name: "ro", scopes: ["read"] },
-      { cookie: p.cookie, "certa-organisation": p.orgId },
+      { cookie: p.cookie, "weaveos-organisation": p.orgId },
     );
     const res = await h.post("/v1/quotes", quoteBody(), {
       authorization: `Bearer ${k.json().secret}`,

@@ -21,7 +21,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
         actions={
           <>
             <span className="hidden items-center gap-2 sm:flex">
-              <Badge tone="caution">{sessionMode(s) === "test" ? "Sandbox" : "Live"}</Badge>
+              <Badge tone="caution">{sessionMode(s) === "test" ? "Test" : "Live"}</Badge>
               <code className="font-mono-ui text-[12px] text-ink-muted">{signedInAs(s)}</code>
             </span>
             <form action={signOut}>
@@ -40,7 +40,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
       <main className="fyn-wrap flex flex-col gap-8 py-10 sm:py-12">{children}</main>
       <AppFooter
         name={name}
-        note="Sandbox on Arc testnet. Test USDC and EURC; no real funds."
+        note="FX locks in USDC and EURC, settled on Arc."
         links={[
           { label: "Quickstart", href: docs("/quickstart") },
           { label: "API reference", href: docs("/reference") },

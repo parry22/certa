@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 
 const bundle = readFileSync(
-  fileURLToPath(new URL("../dist/certa-widget.js", import.meta.url)),
+  fileURLToPath(new URL("../dist/weaveos-widget.js", import.meta.url)),
   "utf8",
 );
 const axeSource = readFileSync(fileURLToPath(import.meta.resolve("axe-core/axe.min.js")), "utf8");
@@ -37,11 +37,11 @@ for (const theme of ["light", "dark"] as const) {
       await page.setContent(`<!doctype html><html lang="en"><head><title>Checkout</title></head>
         <body style="background:${theme === "dark" ? "#15181f" : "#ffffff"}; color:${theme === "dark" ? "#f5f6f8" : "#15181f"}">
         <main><h1>Checkout</h1>
-        <certa-lock-button api-url="https://api.test" token="ct_test_abc" customer-id="c1"
-          amount="10000000" theme="${theme}" terms-url="https://example.com/terms"></certa-lock-button>
+        <weaveos-lock-button api-url="https://api.test" token="ct_test_abc" customer-id="c1"
+          amount="10000000" theme="${theme}" terms-url="https://example.com/terms"></weaveos-lock-button>
         </main></body></html>`);
       await page.addScriptTag({ content: bundle });
-      await expect(page.locator("certa-lock-button button")).toBeVisible();
+      await expect(page.locator("weaveos-lock-button button")).toBeVisible();
       await page.addScriptTag({ content: axeSource });
       const violations = await page.evaluate(async () => {
         const axe = (
@@ -79,13 +79,13 @@ test("keyboard: Tab reaches the button and Enter locks", async ({ page }) => {
       },
     });
   });
-  await page.setContent(`<!doctype html><html lang="en"><body><certa-lock-button api-url="https://api.test"
-    token="ct_test_abc" customer-id="c1" amount="10000000"></certa-lock-button></body></html>`);
+  await page.setContent(`<!doctype html><html lang="en"><body><weaveos-lock-button api-url="https://api.test"
+    token="ct_test_abc" customer-id="c1" amount="10000000"></weaveos-lock-button></body></html>`);
   await page.addScriptTag({ content: bundle });
-  await expect(page.locator("certa-lock-button button")).toHaveText("Lock rate");
+  await expect(page.locator("weaveos-lock-button button")).toHaveText("Lock rate");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
-  await expect(page.locator("certa-lock-button")).toContainText("Rate locked");
+  await expect(page.locator("weaveos-lock-button")).toContainText("Rate locked");
   expect(locked).toBe(true);
 });
 
@@ -106,15 +106,15 @@ test("keyboard: focus stays on Lock rate through a re-quote", async ({ page }) =
       },
     });
   });
-  await page.setContent(`<!doctype html><html lang="en"><body><certa-lock-button api-url="https://api.test"
-    token="ct_test_abc" customer-id="c1" amount="10000000"></certa-lock-button></body></html>`);
+  await page.setContent(`<!doctype html><html lang="en"><body><weaveos-lock-button api-url="https://api.test"
+    token="ct_test_abc" customer-id="c1" amount="10000000"></weaveos-lock-button></body></html>`);
   await page.addScriptTag({ content: bundle });
-  const host = page.locator("certa-lock-button");
+  const host = page.locator("weaveos-lock-button");
   await expect(host.locator("button")).toHaveText("Lock rate");
   await page.keyboard.press("Tab");
   const focusedPart = () =>
     page.evaluate(() => {
-      const el = document.querySelector("certa-lock-button")!;
+      const el = document.querySelector("weaveos-lock-button")!;
       const inner = el.shadowRoot!.activeElement;
       const w = window as unknown as { __lockButton?: Element };
       return {
@@ -126,7 +126,7 @@ test("keyboard: focus stays on Lock rate through a re-quote", async ({ page }) =
   expect(await focusedPart()).toEqual({ host: true, text: "Lock rate", same: true });
   await page.evaluate(() => {
     const w = window as unknown as { __lockButton?: Element | null };
-    w.__lockButton = document.querySelector("certa-lock-button")!.shadowRoot!.activeElement;
+    w.__lockButton = document.querySelector("weaveos-lock-button")!.shadowRoot!.activeElement;
   });
 
   await page.clock.fastForward(29_000);

@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState } from "react";
-import { Input } from "@certa/ui";
+import { Input, Select } from "@certa/ui";
 import { ErrorNote } from "../../../components/error-note";
 import { SubmitButton } from "../../../components/submit-button";
 import {
@@ -18,10 +18,10 @@ import {
 import type { AppLimits } from "../../../lib/types";
 import { createRule, type CreateRuleState } from "./actions";
 
-const selectClass =
-  "h-11 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
-
-const HOURS = Array.from({ length: 24 }, (_, h) => h);
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => ({
+  value: String(h),
+  label: `${String(h).padStart(2, "0")}:00`,
+}));
 
 /** "Hedge 70% of my €X monthly payroll, on day N": one form, read back as a sentence. */
 export function RuleForm({ limits, formKey }: { limits: AppLimits; formKey: string }) {
@@ -86,38 +86,26 @@ export function RuleForm({ limits, formKey }: { limits: AppLimits; formKey: stri
           <label htmlFor="rule-hour" className="eyebrow">
             Payday hour (UTC)
           </label>
-          <select
+          <Select
             id="rule-hour"
             name="hour"
             value={input.hour}
-            onChange={set("hour")}
-            className={selectClass}
-          >
-            {HOURS.map((h) => (
-              <option key={h} value={h}>
-                {String(h).padStart(2, "0")}:00
-              </option>
-            ))}
-          </select>
+            onChange={(value) => set("hour")({ target: { value } })}
+            options={HOUR_OPTIONS}
+          />
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="rule-lead" className="eyebrow">
             Lock ahead of payday
           </label>
-          <select
+          <Select
             id="rule-lead"
             name="leadDays"
             value={input.leadDays}
-            onChange={set("leadDays")}
+            onChange={(value) => set("leadDays")({ target: { value } })}
             aria-invalid={state.field === "leadDays" ? true : undefined}
-            className={selectClass}
-          >
-            {LEAD_DAYS.map((d) => (
-              <option key={d} value={d}>
-                {d} days before
-              </option>
-            ))}
-          </select>
+            options={LEAD_DAYS.map((d) => ({ value: String(d), label: `${d} days before` }))}
+          />
         </div>
         <Input
           label="Name"
@@ -138,7 +126,7 @@ export function RuleForm({ limits, formKey }: { limits: AppLimits; formKey: stri
             <span className="text-ink">
               {moneyText(hedgedMinor(check.draft.amount, check.draft.hedgeBps), "EURC")}
             </span>{" "}
-            ({percentText(check.draft.hedgeBps)} of the payroll) from your sandbox wallet, maturing
+            ({percentText(check.draft.hedgeBps)} of the payroll) from your managed wallet, maturing
             on payday.
           </>
         ) : input.payroll ? (
@@ -157,7 +145,7 @@ export function RuleForm({ limits, formKey }: { limits: AppLimits; formKey: stri
       </div>
       <p className="text-[12px] text-ink-dim">
         Each lock takes a deposit and fee in USDC from the company wallet, like a lock you make by
-        hand. In the sandbox the faucet covers locks of a couple of hundred USDC, so start small.
+        hand, so keep enough USDC there for each run.
       </p>
     </form>
   );

@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 
 
-class CertaError(Exception):
+class WeaveOSError(Exception):
     """status is 0 when the API was not reached or a wait timed out.
 
     code is the API's error code (QUOTE_EXPIRED, KYB_REQUIRED...) or NETWORK_ERROR / TIMEOUT.
@@ -35,10 +35,10 @@ class CertaError(Exception):
         self.detail = detail
 
     def __repr__(self) -> str:
-        return f"CertaError(status={self.status}, code={self.code!r}, message={self.message!r})"
+        return f"WeaveOSError(status={self.status}, code={self.code!r}, message={self.message!r})"
 
     @classmethod
-    def from_response(cls, res: httpx.Response) -> CertaError:
+    def from_response(cls, res: httpx.Response) -> WeaveOSError:
         try:
             b = res.json()
             if isinstance(b, dict) and isinstance(b.get("code"), str):

@@ -1,5 +1,5 @@
 [project]
-name = "certa"
+name = "weaveos"
 version = "0.2.0"
 description = "Python client for the WeaveOS API: guaranteed-rate USDC/EURC locks on Arc."
 readme = "README.md"
@@ -21,12 +21,12 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["certa"]
+packages = ["weaveos"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py39"
-extend-exclude = ["certa/models.py"]
+extend-exclude = ["weaveos/models.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

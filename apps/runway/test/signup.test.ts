@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CertaError } from "@certa-fx/sdk";
+import { WeaveOSError } from "@weaveos/sdk";
 import { sandboxSignup } from "../lib/signup";
 
 const ACCOUNT = {
@@ -45,7 +45,7 @@ describe("sandboxSignup", () => {
     expect(calls[0]!.init.headers).not.toHaveProperty("x-forwarded-for");
   });
 
-  it("turns the API's refusal into a CertaError with its code", async () => {
+  it("turns the API's refusal into a WeaveOSError with its code", async () => {
     const { f } = recorder(() =>
       Response.json({ code: "RATE_LIMITED", message: "Too many sign-ups." }, { status: 429 }),
     );
@@ -53,9 +53,9 @@ describe("sandboxSignup", () => {
       idempotencyKey: "k",
       fetch: f,
     }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(CertaError);
-    expect((err as CertaError).code).toBe("RATE_LIMITED");
-    expect((err as CertaError).status).toBe(429);
+    expect(err).toBeInstanceOf(WeaveOSError);
+    expect((err as WeaveOSError).code).toBe("RATE_LIMITED");
+    expect((err as WeaveOSError).status).toBe(429);
   });
 
   it("reports a timeout and an unreachable API with the SDK's codes", async () => {
@@ -71,7 +71,7 @@ describe("sandboxSignup", () => {
     const b = await sandboxSignup("https://x", BODY, { idempotencyKey: "k", fetch: down }).catch(
       (e: unknown) => e,
     );
-    expect((a as CertaError).code).toBe("TIMEOUT");
-    expect((b as CertaError).code).toBe("NETWORK_ERROR");
+    expect((a as WeaveOSError).code).toBe("TIMEOUT");
+    expect((b as WeaveOSError).code).toBe("NETWORK_ERROR");
   });
 });

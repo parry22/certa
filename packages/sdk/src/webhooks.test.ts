@@ -6,7 +6,7 @@ const body = JSON.stringify({ id: "e1", type: "lock.settled", data: { id: "l1" }
 const at = new Date("2026-12-03T10:00:00Z");
 
 describe("webhook signatures", () => {
-  it("accepts what Certa signs, within 5 minutes, with either secret during a rotation", async () => {
+  it("accepts what WeaveOS signs, within 5 minutes, with either secret during a rotation", async () => {
     const header = sign(["whsec_old", "whsec_new"], body, at);
     expect(await verifyWebhook(body, header, "whsec_new", { now: at })).toBe(true);
     expect(await verifyWebhook(body, header, "whsec_old", { now: at })).toBe(true);

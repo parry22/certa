@@ -1,15 +1,11 @@
 import type { Metadata } from "next";
 import { productName } from "@certa/config";
-import { ContractList } from "../../components/contract-list";
-import { DraftMarker } from "../../components/draft-marker";
-import { messages } from "../../lib/i18n";
 import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
 
 export const metadata: Metadata = {
   title: "Legal & Compliance",
-  description:
-    "Terms of service, risk disclosures, segregated escrow custody architecture, and verified contracts.",
+  description: "Terms of service, risk disclosures, privacy, and segregated escrow custody.",
 };
 
 const sections = (name: string) => [
@@ -26,18 +22,12 @@ const sections = (name: string) => [
   {
     id: "counterparty",
     title: "Segregated Escrow vs. Title-Transfer Custody",
-    body: `Unlike off-chain desks that take collateral on a title-transfer basis, ${name} isolates customer deposits and matching pool reserves per lock inside non-custodial CollateralEscrow smart contracts on Arc. No operator role can withdraw customer collateral outside settlement rules.`,
+    body: `Unlike off-chain desks that take collateral on a title-transfer basis, ${name} isolates customer deposits and matching pool reserves per lock inside non-custodial CollateralEscrow smart contracts. No operator role can withdraw customer collateral outside settlement rules.`,
   },
   {
     id: "privacy",
     title: "Privacy Policy",
     body: "We collect only the entity verification and operational telemetry required to satisfy KYB/AML obligations, maintain API uptime, and deliver lifecycle webhooks. Business records are encrypted at rest and never sold to third parties.",
-  },
-  {
-    // A placeholder until counsel settles the licence (W11); the footer links here.
-    id: "licence",
-    title: messages().legal.licenceTitle,
-    body: messages().legal.licenceBody,
   },
 ];
 
@@ -56,24 +46,15 @@ export default function LegalPage() {
             Legal &amp; compliance
             <span className="block text-[#8c8c8c]">Transparent on-chain safeguards</span>
           </h1>
-          <div className="mt-6">
-            <DraftMarker />
-          </div>
 
           <div className="mt-12 space-y-5">
             {sections(name).map((s) => (
               <section key={s.id} id={s.id} className="fyn-card rounded-2xl p-7 sm:p-8">
-                <DraftMarker />
-                <h2 className="mt-4 text-xl font-medium text-white">{s.title}</h2>
+                <h2 className="text-xl font-medium text-white">{s.title}</h2>
                 <p className="mt-3 text-[15px] leading-relaxed text-[#8c8c8c]">{s.body}</p>
               </section>
             ))}
           </div>
-
-          <section className="mt-12">
-            <h2 className="text-xl font-medium text-white">Verified Contracts on Arc</h2>
-            <ContractList />
-          </section>
         </div>
       </main>
       <SiteFooter name={name} />

@@ -29,7 +29,7 @@ const PLAIN: Record<string, { title: string; hint: string | null }> = {
   },
   NOT_FOUND: {
     title: "Not found",
-    hint: "Nothing with that id in this organisation. Sandbox and live objects are separate.",
+    hint: "Nothing with that id in this organisation. Test and live objects are separate.",
   },
   CONFLICT: {
     title: "Already exists",
@@ -83,11 +83,11 @@ const PLAIN: Record<string, { title: string; hint: string | null }> = {
   },
   NOT_AVAILABLE_IN_MODE: {
     title: "Not available in this mode",
-    hint: "This works only in the sandbox (or only live).",
+    hint: "This works only in test mode (or only live).",
   },
   PARTNER_NOT_ACTIVE: {
     title: "Markup not activated yet",
-    hint: "A markup above 0 needs your organisation's payout address activated on FeeRouter first, in any mode. In the sandbox, POST /v1/sandbox/partner/activate does it (free); otherwise quote with a 0 bps markup.",
+    hint: "A markup above 0 needs your organisation's payout address activated on FeeRouter first, in any mode. Until then, quote with a 0 bps markup.",
   },
   WALLET_SCREENING_FAILED: {
     title: "Wallet refused",
@@ -98,8 +98,8 @@ const PLAIN: Record<string, { title: string; hint: string | null }> = {
     hint: "An on-chain transaction sent for you failed; the lock is unchanged. Fund the customer's wallet and try again.",
   },
   FAUCET_EMPTY: {
-    title: "Faucet empty",
-    hint: "The sandbox faucet is out of test funds. Try again later.",
+    title: "Funding unavailable",
+    hint: "Wallet funding is unavailable right now. Try again later.",
   },
   UNAVAILABLE: { title: "Service unavailable", hint: "A dependency is down. Try again shortly." },
   INTERNAL: {
@@ -121,7 +121,7 @@ const PLAIN: Record<string, { title: string; hint: string | null }> = {
 /** SDK-only codes have no entry on the docs' errors page. */
 const SDK_CODES = new Set(["NETWORK_ERROR", "TIMEOUT", "SECRET_NOT_REPLAYED", "HTTP_ERROR"]);
 
-/** Any thrown value as a UiError. A CertaError (or anything shaped like one) keeps its code. */
+/** Any thrown value as a UiError. A WeaveOSError (or anything shaped like one) keeps its code. */
 export function explainError(e: unknown): UiError {
   if (e && typeof e === "object" && "code" in e && "message" in e) {
     const x = e as {

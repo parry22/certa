@@ -1,24 +1,24 @@
 // An invoicing app in one file: an invoice page where the customer locks the EUR amount they
 // will receive for a USDC payment, and a webhook that marks the invoice paid on lock.settled.
 //
-//   CERTA_API_URL=… CERTA_API_KEY=sk_test_… CERTA_WEBHOOK_SECRET=whsec_… npm start
+//   WEAVEOS_API_URL=… WEAVEOS_API_KEY=sk_test_… WEAVEOS_WEBHOOK_SECRET=whsec_… npm start
 //   open http://localhost:5050
 //
 // MIT licence. Uses Node's http module only, so every WeaveOS call is easy to see.
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
-import { Certa, CertaError, constructEvent } from "@certa-fx/sdk";
+import { WeaveOS, WeaveOSError, constructEvent } from "@weaveos/sdk";
 
 const PORT = Number(process.env.PORT ?? 5050);
 const ORIGIN = process.env.APP_ORIGIN ?? `http://localhost:${PORT}`;
 const DOCS = process.env.CERTA_DOCS_URL;
-const certa = new Certa({
-  apiKey: process.env.CERTA_API_KEY!,
-  baseUrl: process.env.CERTA_API_URL!,
+const weaveos = new WeaveOS({
+  apiKey: process.env.WEAVEOS_API_KEY!,
+  baseUrl: process.env.WEAVEOS_API_URL!,
 });
 const widgetJs = readFileSync(
-  createRequire(import.meta.url).resolve("@certa-fx/widget/script"),
+  createRequire(import.meta.url).resolve("@weaveos/widget/script"),
   "utf8",
 );
 
@@ -34,17 +34,17 @@ interface Invoice {
 const invoices = new Map<string, Invoice>();
 
 async function setup() {
-  const customer = await certa.customers.create({
+  const customer = await weaveos.customers.create({
     name: "Acme GmbH",
     country: "DE",
-    managedWallet: true, // sandbox only: Certa signs for this test customer
+    managedWallet: true, // sandbox only: WeaveOS signs for this test customer
   });
-  await certa.customers.startKyb(customer.id, { company: "Acme GmbH", country: "DE" });
-  await certa.customers.waitForKyb(customer.id);
-  await certa.sandbox.faucet({ customerId: customer.id }).catch((e: unknown) => {
+  await weaveos.customers.startKyb(customer.id, { company: "Acme GmbH", country: "DE" });
+  await weaveos.customers.waitForKyb(customer.id);
+  await weaveos.sandbox.faucet({ customerId: customer.id }).catch((e: unknown) => {
     // Once per organisation a day. This new customer's wallet stays empty, so locking will
     // fail: use a fresh sandbox key, or come back tomorrow.
-    if (!(e instanceof CertaError && e.code === "RATE_LIMITED")) throw e;
+    if (!(e instanceof WeaveOSError && e.code === "RATE_LIMITED")) throw e;
     console.warn(`Faucet: ${e.message} Locks from this run will fail for lack of test USDC.`);
   });
   invoices.set("INV-1001", {
@@ -60,15 +60,15 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 async function invoicePage(inv: Invoice): Promise<string> {
   // The browser gets a 15-minute customer token, never the API key.
-  const { token } = await certa.customerTokens.create({
+  const { token } = await weaveos.customerTokens.create({
     customerId: inv.customerId,
     origin: ORIGIN,
   });
   const button =
     inv.status === "open"
-      ? `<certa-lock-button api-url="${esc(certa.baseUrl)}" token="${esc(token)}"
+      ? `<weaveos-lock-button api-url="${esc(weaveos.baseUrl)}" token="${esc(token)}"
            customer-id="${esc(inv.customerId)}" amount="${inv.usdc}" tenor="${inv.dueInSeconds}"
-           theme="light" counterparty="WeaveOS (testnet)"${DOCS ? ` terms-url="${esc(DOCS)}/sandbox-terms"` : ""}></certa-lock-button>`
+           theme="light" counterparty="WeaveOS"${DOCS ? ` terms-url="${esc(DOCS)}/sandbox-terms"` : ""}></weaveos-lock-button>`
       : `<p>Rate locked (lock ${esc(inv.lockId ?? "")}). Status: <strong>${inv.status}</strong>.</p>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Invoice ${inv.id}</title>
@@ -78,9 +78,9 @@ async function invoicePage(inv: Invoice): Promise<string> {
 <p>Amount due: ${(Number(inv.usdc) / 1e6).toFixed(2)} USDC, payable in EUR in ${inv.dueInSeconds / 86_400} days.</p>
 ${button}
 </main>
-<script src="/certa-widget.js"></script>
+<script src="/weaveos-widget.js"></script>
 <script>
-  document.querySelector("certa-lock-button")?.addEventListener("certa-locked", async (e) => {
+  document.querySelector("weaveos-lock-button")?.addEventListener("weaveos-locked", async (e) => {
     await fetch("/invoices/${inv.id}/lock", { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ lockId: e.detail.lockId }) });
     location.reload();
@@ -99,7 +99,7 @@ function body(req: IncomingMessage): Promise<string> {
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", ORIGIN);
-  if (req.method === "GET" && url.pathname === "/certa-widget.js") {
+  if (req.method === "GET" && url.pathname === "/weaveos-widget.js") {
     res.writeHead(200, { "content-type": "text/javascript" }).end(widgetJs);
     return;
   }
@@ -113,7 +113,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const inv = invoices.get(lockRoute[1]!);
     const { lockId } = JSON.parse(await body(req)) as { lockId: string };
     // Trust the API, not the browser: the lock must exist and belong to this customer.
-    const lock = await certa.locks.get(lockId);
+    const lock = await weaveos.locks.get(lockId);
     if (!inv || lock.customerId !== inv.customerId) {
       res.writeHead(400).end();
       return;
@@ -122,14 +122,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(204).end();
     return;
   }
-  if (req.method === "POST" && url.pathname === "/webhooks/certa") {
+  if (req.method === "POST" && url.pathname === "/webhooks/weaveos") {
     const raw = await body(req);
     let event;
     try {
       event = await constructEvent(
         raw,
-        req.headers["certa-signature"] as string,
-        process.env.CERTA_WEBHOOK_SECRET!,
+        req.headers["weaveos-signature"] as string,
+        process.env.WEAVEOS_WEBHOOK_SECRET!,
       );
     } catch {
       res.writeHead(400).end();

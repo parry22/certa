@@ -1,9 +1,9 @@
 #!/bin/sh
 # Quickstart: from a sandbox key to a settled lock, with curl and jq.
-# Run: CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… sh quickstart.sh
+# Run: WEAVEOS_API_URL=https://… WEAVEOS_API_KEY=sk_test_… sh quickstart.sh
 set -eu
-API="$CERTA_API_URL"
-KEY="$CERTA_API_KEY"
+API="$WEAVEOS_API_URL"
+KEY="$WEAVEOS_API_KEY"
 
 post() { # post PATH JSON
   curl -sS --fail-with-body -X POST "$API$1" \

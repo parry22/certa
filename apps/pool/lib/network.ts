@@ -38,6 +38,11 @@ export function toChain(n: PoolNetwork, rpcUrl: string = n.rpcUrl): Chain {
   });
 }
 
+/** A chain's name as the page shows it ("Arc Testnet" shows as "Arc"). */
+export function chainLabel(name: string): string {
+  return name.replace(/\s*\btestnet\b/i, "").trim() || name;
+}
+
 export function txUrl(n: Pick<PoolNetwork, "explorerUrl">, hash: string): string | null {
   return n.explorerUrl ? `${n.explorerUrl}/tx/${hash}` : null;
 }

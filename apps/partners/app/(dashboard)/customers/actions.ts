@@ -34,7 +34,7 @@ export async function createCustomer(_prev: FormState, form: FormData): Promise<
   if (!wallet && !managed) {
     return {
       error: formError(
-        "Give the customer a wallet, or let the sandbox create one for managed locks.",
+        "Give the customer a wallet, or create a managed wallet for managed locks.",
         "wallet",
       ),
     };

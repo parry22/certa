@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState, useTransition, type ReactNode } from "react";
-import { Button, Input, Money } from "@certa/ui";
+import { Button, Input, Money, Select } from "@certa/ui";
 import { lockQuote, requestQuote } from "../../actions";
 import { ErrorNote } from "../../../components/error-note";
 import { LocalTime } from "../../../components/local-time";
@@ -33,8 +33,11 @@ interface Run {
 
 type Phase = "edit" | "quoting" | "review" | "locking" | "done";
 
-const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const pad = (n: number) => String(n).padStart(2, "0");
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => ({
+  value: String(h),
+  label: `${pad(h)}:00`,
+}));
 const idle = (): Run => ({ quote: null, skew: 0, generation: 0, state: { kind: "idle" } });
 const fieldClass =
   "h-11 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
@@ -285,18 +288,12 @@ export function ScheduleBuilder({
               <label htmlFor="g-hour" className="eyebrow">
                 Hour
               </label>
-              <select
+              <Select
                 id="g-hour"
-                value={gHour}
-                onChange={(e) => setGHour(Number(e.target.value))}
-                className={fieldClass}
-              >
-                {HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {pad(h)}:00
-                  </option>
-                ))}
-              </select>
+                value={String(gHour)}
+                onChange={(v) => setGHour(Number(v))}
+                options={HOUR_OPTIONS}
+              />
             </div>
             <Input
               label="Amount"
@@ -371,18 +368,12 @@ export function ScheduleBuilder({
                   <label htmlFor={`h-${r.key}`} className="eyebrow">
                     Hour
                   </label>
-                  <select
+                  <Select
                     id={`h-${r.key}`}
-                    value={r.hour}
-                    onChange={(e) => setRow(i, { hour: Number(e.target.value) })}
-                    className={fieldClass}
-                  >
-                    {HOURS.map((h) => (
-                      <option key={h} value={h}>
-                        {pad(h)}:00
-                      </option>
-                    ))}
-                  </select>
+                    value={String(r.hour)}
+                    onChange={(v) => setRow(i, { hour: Number(v) })}
+                    options={HOUR_OPTIONS}
+                  />
                 </div>
                 <Input
                   label="Amount"
@@ -502,9 +493,9 @@ export function ScheduleBuilder({
           </p>
           {short ? (
             <p className="mt-3 text-[13px] text-caution">
-              Your wallet holds less test USDC than these locks need upfront.{" "}
+              Your wallet holds less USDC than these locks need upfront.{" "}
               <Link href="/account" className="underline underline-offset-4">
-                Use the faucet
+                Fund your wallet
               </Link>{" "}
               or lock smaller amounts.
             </p>

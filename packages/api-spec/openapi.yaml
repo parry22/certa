@@ -16,9 +16,13 @@ info:
       the first response; with a different body it fails with `IDEMPOTENCY_KEY_REUSED`.
     - Errors have one shape: `code`, `message`, `field` (or null), `docsUrl`, `requestId`.
 
-    Keys are prefixed by mode: `sk_test_` on Arc testnet (local, sandbox, staging) and `sk_live_`
-    on mainnet (production). A key only works in its own environment.
+    Keys are prefixed by mode: `sk_test_` for the sandbox and `sk_live_` for live use. A key
+    only works in its own environment.
 servers:
+  - url: https://api.weaveos.xyz
+    description: Live
+  - url: https://sandbox-api.weaveos.xyz
+    description: Sandbox
   - url: http://localhost:4000
     description: Local
 security:
@@ -34,7 +38,7 @@ tags:
   - name: Hedge rules
     description: Standing instructions to hedge part of a recurring payment, run on schedule.
   - name: Sandbox
-    description: Tools for testing on Arc testnet. Anywhere else every route answers `422 NOT_AVAILABLE_IN_MODE` (never 404).
+    description: Tools for testing with `sk_test_` keys. Anywhere else every route answers `422 NOT_AVAILABLE_IN_MODE` (never 404).
   - name: Site
     description: Requests from WeaveOS's website and apps. No credentials needed.
 paths:
@@ -95,7 +99,7 @@ paths:
       description: |
         `execution: unsigned` returns the transactions the customer's wallet signs (approve the
         deposit and fee, then `createLock`); the lock becomes `active` when the chain confirms it.
-        `execution: managed` signs with a WeaveOS-held testnet wallet (sandbox only). Needs the
+        `execution: managed` signs with a WeaveOS-held sandbox wallet (sandbox only). Needs the
         `lock` scope.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -748,7 +752,7 @@ paths:
       description: |
         Always answers 202, whether or not the address has an account. Google sign-in
         (`POST /v1/auth/google`) replaced it: this route and `POST /v1/auth/session` answer
-        `503 UNAVAILABLE` unless the API runs with `CERTA_MAGIC_LINK=1`.
+        `503 UNAVAILABLE` unless the API runs with `WEAVEOS_MAGIC_LINK=1`.
       security: []
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -783,7 +787,7 @@ paths:
       operationId: createSession
       summary: Exchange a sign-in link token for a session cookie
       description: |
-        `503 UNAVAILABLE` unless magic-link sign-in is switched on (`CERTA_MAGIC_LINK=1`); use
+        `503 UNAVAILABLE` unless magic-link sign-in is switched on (`WEAVEOS_MAGIC_LINK=1`); use
         `POST /v1/auth/google`.
       security: []
       parameters:
@@ -800,7 +804,7 @@ paths:
                 token: { type: string, minLength: 20, maxLength: 200 }
       responses:
         "201":
-          description: Signed in. The session is in the `certa_session` cookie.
+          description: Signed in. The session is in the `weaveos_session` cookie.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
@@ -862,7 +866,7 @@ paths:
                   pattern: "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*$"
       responses:
         "201":
-          description: Signed in. The session is in the `certa_session` cookie.
+          description: Signed in. The session is in the `weaveos_session` cookie.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
@@ -1042,8 +1046,8 @@ paths:
       summary: Get a sandbox API key, no sign-in
       description: |
         Sandbox only. Makes an organisation in test mode and an `sk_test_` key with every scope,
-        and returns the key once. No business checks: the sandbox runs on Arc testnet with test
-        tokens. At most 5 sign-ups an hour from one address.
+        and returns the key once. No business checks: sandbox keys never move real money. At
+        most 5 sign-ups an hour from one address.
       security: []
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1074,7 +1078,7 @@ paths:
       operationId: sandboxFaucet
       summary: Send test USDC (and EURC if asked) to a wallet
       description: |
-        Sandbox only. Sends test USDC on Arc testnet to one of your customers' wallets (their
+        Sandbox only. Sends test USDC to one of your customers' wallets (their
         WeaveOS-held sandbox wallet by default), and test EURC too when `eurc` is true (only
         `buy_base` locks need EURC). The grant depends on the deployment: 5 USDC and 5 EURC in
         the hosted sandbox (15 of each by default); the answer says what was sent. Once per
@@ -1160,8 +1164,8 @@ paths:
       description: |
         Sandbox only. Moves the lock's maturity to now (`to: maturity`), so it can be settled
         at once, or to before its default grace (`to: grace_end`), so WeaveOS defaults it within
-        a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
-        own contracts move the lock's maturity instead.
+        a minute unless it is settled first. Nobody can move the chain's clock: the sandbox's own
+        contracts move the lock's maturity instead.
 
         A window lock moves its window with its maturity (the window keeps its length), and has
         two more targets: `window_start` opens the window now, `mid_window` puts now halfway
@@ -1463,9 +1467,9 @@ paths:
       operationId: getSandboxMarket
       summary: The simulated hedging market
       description: |
-        Sandbox only. edgeX and Hibachi are not on Arc testnet yet, so the sandbox hedges at a
-        simulated venue whose price follows the live EUR/USD price (Coinbase's spot price, the
-        ECB reference rate when Coinbase is down), polled at most once a minute. An operator can
+        Sandbox only. The sandbox hedges at a simulated venue whose price follows the live
+        EUR/USD price (Coinbase's spot price, the ECB reference rate when Coinbase is down),
+        polled at most once a minute. An operator can
         move EUR on top of it, shock it, or freeze it as stale (`POST /v1/sandbox/market`):
         quotes, the on-chain stand-in feeds and the hedge fills all follow. Public: no key.
         `422 NOT_AVAILABLE_IN_MODE` when the sandbox runs on the scripted mock prices instead.
@@ -1620,9 +1624,9 @@ webhooks:
       summary: A quote expired unused
       description: |
         An accepted quote (a `pending` lock) ran out before the chain saw the lock; the lock is now `expired`. `data` is the Quote, with status `expired`.
-        Delivered to each enabled endpoint subscribed to `quote.expired`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `quote.expired`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1643,9 +1647,9 @@ webhooks:
       summary: A lock is active on-chain
       description: |
         The chain confirmed the lock: it is `active`, with its on-chain id and creation transaction in `chain`. `data` is the Lock.
-        Delivered to each enabled endpoint subscribed to `lock.created`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `lock.created`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1666,9 +1670,9 @@ webhooks:
       summary: A lock matures soon
       description: |
         Sent 3 days and 1 day before the lock's maturity (once only when a lock starts inside both windows), as a reminder to have the delivery amount ready and approved for Settlement. `data` is the Lock.
-        Delivered to each enabled endpoint subscribed to `lock.maturing`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `lock.maturing`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1689,9 +1693,9 @@ webhooks:
       summary: A lock settled
       description: |
         The customer delivered and received the locked amount; the deposit went back. `data` is the Lock, `settled`.
-        Delivered to each enabled endpoint subscribed to `lock.settled`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `lock.settled`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1712,9 +1716,9 @@ webhooks:
       summary: A lock was cancelled early
       description: |
         The early exit went through on-chain. `data` is the Lock, `cancelled`.
-        Delivered to each enabled endpoint subscribed to `lock.cancelled`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `lock.cancelled`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1735,9 +1739,9 @@ webhooks:
       summary: A lock defaulted
       description: |
         The customer did not deliver by the end of the grace period after maturity, so the lock closed against its deposit. `data` is the Lock, `defaulted`.
-        Delivered to each enabled endpoint subscribed to `lock.defaulted`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `lock.defaulted`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1758,9 +1762,9 @@ webhooks:
       summary: Part of a window lock settled early
       description: |
         The chain confirmed a drawdown of a window lock. `data` is the Lock, with `window` holding what is left, and `drawdown` the amounts that moved. Drawing everything that is left is followed by `lock.settled`.
-        Delivered to each enabled endpoint subscribed to `lock.drawdown`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `lock.drawdown`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1781,9 +1785,9 @@ webhooks:
       summary: A lock's deposit no longer covers its mark
       description: |
         The lock's mark-to-market loss against the customer has reached 80% of its deposit. A warning only (deposits are fixed): sent once, and again only after the loss has fallen below 60% and risen back. `data` is the Lock.
-        Delivered to each enabled endpoint subscribed to `deposit.low`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `deposit.low`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1804,9 +1808,9 @@ webhooks:
       summary: A customer's business checks were decided
       description: |
         KYB was approved (and the customer's wallets approved on-chain) or rejected. `data` is the Customer, with the new `kybStatus`.
-        Delivered to each enabled endpoint subscribed to `customer.kyb_updated`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `customer.kyb_updated`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1827,9 +1831,9 @@ webhooks:
       summary: A hedge rule locked a payment
       description: |
         A run of a `managed` rule quoted and locked its payment: `outcome` is `ok` and `lockId` is the lock (then `lock.created` follows once the chain confirms it). `data` is the HedgeRuleRun.
-        Delivered to each enabled endpoint subscribed to `hedge_rule.fired`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `hedge_rule.fired`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1850,9 +1854,9 @@ webhooks:
       summary: A hedge rule's run did not lock
       description: |
         A run ended without a lock: `outcome` is `refused` (a limit, the pause, a stale price, KYB, a payment missed while the scheduler was down…) or `failed` (the chain refused, or tries ran out), with `errorCode` and `reason`. It is not retried; the rule carries on with the next payment. `data` is the HedgeRuleRun.
-        Delivered to each enabled endpoint subscribed to `hedge_rule.failed`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `hedge_rule.failed`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1873,9 +1877,9 @@ webhooks:
       summary: A notify rule's payment is due to be hedged
       description: |
         A run of a `notify` rule: nothing was quoted or locked. `targetAmount` (in `amountCurrency`) is the share to hedge and `paymentAt` the date the lock should mature; quote and lock as usual. `data` is the HedgeRuleRun.
-        Delivered to each enabled endpoint subscribed to `hedge_rule.due`, signed with `Certa-Signature`.
+        Delivered to each enabled endpoint subscribed to `hedge_rule.due`, signed with `WeaveOS-Signature`.
       parameters:
-        - $ref: "#/components/parameters/CertaSignature"
+        - $ref: "#/components/parameters/WeaveOSSignature"
       requestBody:
         required: true
         content:
@@ -1898,7 +1902,7 @@ components:
     session:
       type: apiKey
       in: cookie
-      name: certa_session
+      name: weaveos_session
       description: WeaveOS's own apps, after signing in with a magic link.
     sandboxOps:
       type: http
@@ -1917,19 +1921,19 @@ components:
       description: A unique value per intended operation (for example a UUID), kept 24 hours.
       schema: { type: string, minLength: 8, maxLength: 255, pattern: "^[\\x21-\\x7E]+$" }
     OnBehalfOf:
-      name: Certa-On-Behalf-Of
+      name: WeaveOS-On-Behalf-Of
       in: header
       required: false
       description: Platform admins only. The organisation to act for; every such call is audited.
       schema: { $ref: "#/components/schemas/Uuid" }
     Organisation:
-      name: Certa-Organisation
+      name: WeaveOS-Organisation
       in: header
       required: true
       description: Session calls only. Which of the user's organisations to act in.
       schema: { $ref: "#/components/schemas/Uuid" }
-    CertaSignature:
-      name: Certa-Signature
+    WeaveOSSignature:
+      name: WeaveOS-Signature
       in: header
       required: true
       description: |
@@ -2093,7 +2097,7 @@ components:
             PARTNER_NOT_ACTIVE: "A markup above 0 needs your organisation's payout address activated on-chain (FeeRouter) first, in any mode. In the sandbox (hosted or local), `POST /v1/sandbox/partner/activate` does it, free; otherwise quote with `markupBps: 0`."
             WALLET_SCREENING_FAILED: "Wallet screening refused one of the customer's wallets. Contact support with the `requestId`."
             TRANSACTION_FAILED: "An on-chain transaction WeaveOS sent for you (managed execution, or a sandbox tool) was refused by the chain. The message gives the chain's reason; nothing was recorded, and the lock is unchanged. Check the wallet holds enough USDC for gas and the amounts, then retry with a new `Idempotency-Key`."
-            FAUCET_EMPTY: "The sandbox faucet is out of test funds. Try again later; we top it up by hand."
+            FAUCET_EMPTY: "The sandbox faucet is out of test funds. Try again later."
             UNAVAILABLE: "A dependency is down or not configured. Retry with backoff."
             INTERNAL: "Something went wrong on WeaveOS's side. It has been logged; contact support with the `requestId`."
           x-http-status:
@@ -2513,7 +2517,7 @@ components:
           default: []
           items: { $ref: "#/components/schemas/Address" }
         managedWallet:
-          description: "Sandbox only. WeaveOS creates a testnet wallet for the customer, for `execution: managed`."
+          description: "Sandbox only. WeaveOS creates a sandbox wallet for the customer, for `execution: managed`."
           type: boolean
           default: false
     Customer:

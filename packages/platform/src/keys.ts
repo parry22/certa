@@ -33,7 +33,7 @@ export function newApiKey(mode: Mode): NewKey {
   return { secret, prefix: secret.slice(0, 12), hash: sha256(secret) };
 }
 
-/** The mode a key claims by its prefix, or null if it is not shaped like a Certa key. */
+/** The mode a key claims by its prefix, or null if it is not shaped like a WeaveOS key. */
 export function keyMode(secret: string): Mode | null {
   const m = /^sk_(test|live)_[A-Za-z0-9]{32,}$/.exec(secret);
   return m ? (m[1] as Mode) : null;

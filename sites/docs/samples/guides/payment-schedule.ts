@@ -1,14 +1,14 @@
 // Lock a payment schedule: one lock per payment date, safe to retry and to run again.
 // The guide shows the regions of this file; `pnpm --filter @certa/docs-site typecheck` checks
-// it against @certa-fx/sdk. Save as schedule.mts (it uses top-level await), then run:
-// CERTA_API_URL=https://… CERTA_API_KEY=sk_test_… CERTA_CUSTOMER_ID=… npx tsx schedule.mts
-import { Certa, CertaError, type Lock, type Quote } from "@certa-fx/sdk";
+// it against @weaveos/sdk. Save as schedule.mts (it uses top-level await), then run:
+// WEAVEOS_API_URL=https://… WEAVEOS_API_KEY=sk_test_… WEAVEOS_CUSTOMER_ID=… npx tsx schedule.mts
+import { WeaveOS, WeaveOSError, type Lock, type Quote } from "@weaveos/sdk";
 
-const certa = new Certa({
-  apiKey: process.env.CERTA_API_KEY!,
-  baseUrl: process.env.CERTA_API_URL!,
+const weaveos = new WeaveOS({
+  apiKey: process.env.WEAVEOS_API_KEY!,
+  baseUrl: process.env.WEAVEOS_API_URL!,
 });
-const customerId = process.env.CERTA_CUSTOMER_ID!;
+const customerId = process.env.WEAVEOS_CUSTOMER_ID!;
 
 // #region schedule
 // Your own id for this schedule. Save it with the rows before the first call: every
@@ -27,7 +27,7 @@ const key = (row: number, step: "quote" | "lock", round: number) =>
 // #endregion
 
 // #region limits
-const limits = await certa.limits.get({ customerId });
+const limits = await weaveos.limits.get({ customerId });
 for (const r of rows) {
   if (BigInt(r.usdcNotional) > BigInt(limits.remaining)) {
     throw new Error(`${r.maturity}: ${r.usdcNotional} is over the ${limits.remaining} left.`);
@@ -38,7 +38,7 @@ for (const r of rows) {
 // #region terms
 const terms = (q: Quote) =>
   `${q.maturity}: ${q.usdcNotional} USDC for ${q.receiveAmount} EURC at ${q.rate}, ` +
-  `fee ${q.fee}, deposit ${q.deposit} (minor units), counterparty WeaveOS (testnet)`;
+  `fee ${q.fee}, deposit ${q.deposit} (minor units), counterparty WeaveOS`;
 // #endregion
 
 // #region existing
@@ -46,13 +46,14 @@ const terms = (q: Quote) =>
 // that also checks the API for a lock already made for the row's date.
 const locked = new Map<number, Lock>();
 for (const [i, r] of rows.entries()) {
-  const { data } = await certa.locks.list({
+  const { data } = await weaveos.locks.list({
     customerId,
     maturityFrom: r.maturity,
     maturityTo: r.maturity,
   });
   let lock = data.find((l) => ["pending", "active", "settled"].includes(l.status));
-  if (lock?.status === "pending") lock = await certa.locks.waitFor(lock.id, ["active", "expired"]);
+  if (lock?.status === "pending")
+    lock = await weaveos.locks.waitFor(lock.id, ["active", "expired"]);
   if (lock && lock.status !== "expired") locked.set(i, lock);
 }
 // #endregion
@@ -65,7 +66,7 @@ for (let round = 0; round < 3 && todo.length > 0; round++) {
   // 1. Quote every row still to do, all at once.
   const quoted = await Promise.allSettled(
     todo.map((i) =>
-      certa.quotes.create(
+      weaveos.quotes.create(
         {
           pair: "USDC/EURC",
           side: "sell_base",
@@ -84,11 +85,11 @@ for (let round = 0; round < 3 && todo.length > 0; round++) {
       const q = quoted[n]!;
       if (q.status === "rejected") throw q.reason;
       console.log(terms(q.value));
-      const lock = await certa.locks.create(
+      const lock = await weaveos.locks.create(
         { quoteId: q.value.id, execution: "managed" },
         { idempotencyKey: key(i, "lock", round) },
       );
-      return certa.locks.waitFor(lock.id, ["active", "expired"]);
+      return weaveos.locks.waitFor(lock.id, ["active", "expired"]);
     }),
   );
 
@@ -99,8 +100,8 @@ for (let round = 0; round < 3 && todo.length > 0; round++) {
     if (a.status === "fulfilled" && a.value.status === "active") locked.set(i, a.value);
     else if (a.status === "fulfilled")
       next.push(i); // the lock expired: nothing was taken
-    else if (a.reason instanceof CertaError && a.reason.code === "QUOTE_EXPIRED") next.push(i);
-    else failed.set(i, a.reason instanceof CertaError ? a.reason.code : String(a.reason));
+    else if (a.reason instanceof WeaveOSError && a.reason.code === "QUOTE_EXPIRED") next.push(i);
+    else failed.set(i, a.reason instanceof WeaveOSError ? a.reason.code : String(a.reason));
   });
   todo = next;
 }

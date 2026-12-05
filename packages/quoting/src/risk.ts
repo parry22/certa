@@ -49,7 +49,31 @@ export interface RiskReader {
 
 const usd = (minor: bigint) => `$${(minor / 1_000_000n).toLocaleString("en-US")}`;
 
-export function breach(limit: string, attempted = 0n, max = 0n): LimitBreach {
+/**
+ * The largest USDC notional the pool can back now: the reserve still free under the
+ * utilisation cap, divided by the share of each lock the pool reserves. USDC minor units.
+ */
+export function poolCapacity(
+  totalAssets: bigint,
+  reservedAssets: bigint,
+  maxUtilisationBps: bigint,
+  reserveBps: bigint,
+): bigint {
+  const room = (totalAssets * maxUtilisationBps) / 10_000n - reservedAssets;
+  if (room <= 0n || reserveBps <= 0n) return 0n;
+  return (room * 10_000n) / reserveBps;
+}
+
+/** At least $1 of room: a figure worth showing. Below it the pool takes nothing for now. */
+const MIN_USEFUL_CAPACITY = 1_000_000n;
+
+export function breach(
+  limit: string,
+  attempted = 0n,
+  max = 0n,
+  /** POOL_UTILISATION only: the largest notional that still fits, when it could be read. */
+  capacity?: bigint,
+): LimitBreach {
   switch (limit) {
     case "PER_LOCK":
       return { limit, message: `This lock is above the ${usd(max)} per-lock limit.` };
@@ -64,9 +88,18 @@ export function breach(limit: string, attempted = 0n, max = 0n): LimitBreach {
         message: `This lock would take net exposure on the pair above the ${usd(max)} limit. A lock in the opposite direction is still possible.`,
       };
     case "POOL_UTILISATION":
+      if (capacity === undefined) {
+        return {
+          limit,
+          message: "The pool backing locks is at its utilisation limit. Try a smaller amount.",
+        };
+      }
       return {
         limit,
-        message: "The pool backing locks is at its utilisation limit. Try a smaller amount.",
+        message:
+          capacity >= MIN_USEFUL_CAPACITY
+            ? `The pool can back up to ${usd(capacity)} right now. Lock that amount or less.`
+            : "The pool backing locks is full right now. Try again once open locks settle.",
       };
     case "PAIR_PAUSED":
       return { limit, message: "New locks on this pair are paused. Existing locks still settle." };
@@ -88,6 +121,20 @@ const RISK_ABI = [
       { name: "reserve", type: "uint256" },
     ],
     outputs: [],
+  },
+  {
+    type: "function",
+    name: "totalAssets",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "reservedAssets",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ type: "uint256" }],
   },
   {
     type: "function",
@@ -113,7 +160,21 @@ const RISK_ABI = [
 export function chainRiskReader(config: CertaConfig): RiskReader {
   const address = config.contracts.RiskManager as Address | undefined;
   if (!address) throw new Error("RiskManager address missing from config");
-  const client = createPublicClient({ transport: readTransport(config.chain) });
+  const pool = config.contracts.CertaPool as Address | undefined;
+  const client = createPublicClient({ transport: http(config.chain.rpcUrl) });
+  /** How much the pool can still back; undefined when it cannot be read (then no figure). */
+  async function capacity(maxUtilisationBps: bigint): Promise<bigint | undefined> {
+    if (!pool) return undefined;
+    try {
+      const [total, reserved] = await Promise.all([
+        client.readContract({ address: pool, abi: RISK_ABI, functionName: "totalAssets" }),
+        client.readContract({ address: pool, abi: RISK_ABI, functionName: "reservedAssets" }),
+      ]);
+      return poolCapacity(total, reserved, maxUtilisationBps, BigInt(config.risk.poolReserveBps));
+    } catch {
+      return undefined;
+    }
+  }
   return {
     async check(i) {
       try {
@@ -133,7 +194,13 @@ export function chainRiskReader(config: CertaConfig): RiskReader {
           if (errorName === "PairIsPaused") return breach("PAIR_PAUSED");
           if (errorName === "LimitExceeded" && args) {
             const [limit, attempted, max] = args as readonly [Hex, bigint, bigint];
-            return breach(hexToString(limit, { size: 32 }).replace(/\0+$/, ""), attempted, max);
+            const name = hexToString(limit, { size: 32 }).replace(/\0+$/, "");
+            return breach(
+              name,
+              attempted,
+              max,
+              name === "POOL_UTILISATION" ? await capacity(max) : undefined,
+            );
           }
         }
         throw e;

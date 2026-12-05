@@ -4,18 +4,18 @@
  * Stacks are logged on the server, never shown.
  */
 import { MoneyError } from "@certa/money";
-import { CertaError } from "@certa-fx/sdk";
+import { WeaveOSError } from "@weaveos/sdk";
 import type { ActionResult, UserError } from "./types";
 
 const WORDS: Record<string, { title: string; hint?: string }> = {
   INVALID_REQUEST: { title: "Something in the request is not right" },
   UNAUTHORIZED: {
     title: "You are signed out",
-    hint: "Sign in again: with Google, with a valid sk_test_ key, or with a new sandbox account.",
+    hint: "Sign in again: with Google, with a valid sk_test_ key, or with a new account.",
   },
   FORBIDDEN: {
     title: "Not allowed",
-    hint: "Use a key with every scope, like the one sandbox sign-up gives you, or an organisation where you are owner or admin.",
+    hint: "Use a key with every scope, like the one sign-up gives you, or an organisation where you are owner or admin.",
   },
   NOT_FOUND: { title: "Not found", hint: "It may belong to another organisation or mode." },
   CONFLICT: { title: "That already exists" },
@@ -34,17 +34,14 @@ const WORDS: Record<string, { title: string; hint?: string }> = {
     hint: "Try again in a few seconds.",
   },
   FEEDS_DISAGREE: { title: "Price sources disagree right now", hint: "Try again shortly." },
-  LIMIT_EXCEEDED: {
-    title: "Over a limit",
-    hint: "Lock a smaller amount, or wait for a lock to settle.",
-  },
+  LIMIT_EXCEEDED: { title: "Over a limit" },
   INSUFFICIENT_LIQUIDITY: {
     title: "The pool cannot take this lock right now",
     hint: "Try a smaller amount or a shorter maturity, or retry later.",
   },
   KYB_REQUIRED: {
     title: "Your company's checks are not approved yet",
-    hint: "See Account. In the sandbox they pass on their own within a minute.",
+    hint: "See Account. They usually finish within a minute.",
   },
   QUOTE_EXPIRED: {
     title: "The quote expired",
@@ -67,9 +64,9 @@ const WORDS: Record<string, { title: string; hint?: string }> = {
   },
   TRANSACTION_FAILED: {
     title: "The transaction did not go through",
-    hint: "Most often the wallet lacks test USDC for the deposit, fee or gas, or the token it delivers. Use the faucet on Account; tick EURC for locks that deliver EURC.",
+    hint: "Most often the wallet lacks USDC for the deposit, fee or gas, or the token it delivers. Fund the wallet on Account; tick EURC for locks that deliver EURC.",
   },
-  FAUCET_EMPTY: { title: "The sandbox faucet is empty", hint: "Try again later." },
+  FAUCET_EMPTY: { title: "Wallet funding is unavailable right now", hint: "Try again later." },
   UNAVAILABLE: { title: "A service is unavailable", hint: "Retry in a little while." },
   INTERNAL: {
     title: "Something went wrong on the API's side",
@@ -77,7 +74,7 @@ const WORDS: Record<string, { title: string; hint?: string }> = {
   },
   NETWORK_ERROR: {
     title: "Could not reach the API",
-    hint: "Check that the sandbox API is running and CERTA_API_URL points at it.",
+    hint: "Check that the API is running and CERTA_API_URL points at it.",
   },
   TIMEOUT: { title: "Still waiting", hint: "Refresh in a moment." },
   SECRET_NOT_REPLAYED: { title: "The one-time secret was lost on the way" },
@@ -90,7 +87,7 @@ export function appError(code: string, title: string, message: string, hint?: st
 }
 
 export function toUserError(e: unknown): UserError {
-  if (e instanceof CertaError) {
+  if (e instanceof WeaveOSError) {
     const w = WORDS[e.code] ?? { title: "The request was refused" };
     return {
       code: e.code,

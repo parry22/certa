@@ -3,7 +3,7 @@
  * The keeper fires each payment's run (services/api/src/hedge-rules/runner.ts); these routes
  * create, change, pause and archive rules and read their run history.
  *
- * Execution `managed` locks from the customer's Certa-held wallet, as POST /v1/locks does with
+ * Execution `managed` locks from the customer's WeaveOS-held wallet, as POST /v1/locks does with
  * `execution: managed`: sandbox only. `notify` makes no quote or lock (a quote lives 30
  * seconds, too short for someone to sign later): each payment's run sends `hedge_rule.due` with
  * the amount and payment date, and the partner locks as usual.
@@ -99,7 +99,7 @@ export function registerHedgeRules(r: V1Router, d: HedgeRuleDeps): void {
         throw new ApiError(
           422,
           "NOT_AVAILABLE_IN_MODE",
-          "Managed execution is a sandbox feature (testnet only). Use execution: notify.",
+          "Managed execution is a sandbox feature (sk_test_ keys only). Use execution: notify.",
           "execution",
         );
       }

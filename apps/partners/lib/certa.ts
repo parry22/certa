@@ -7,7 +7,7 @@ import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { Certa, CertaError, type Me, type Page, type PageParams } from "@certa-fx/sdk";
+import { WeaveOS, WeaveOSError, type Me, type Page, type PageParams } from "@weaveos/sdk";
 import { explainError, type Result } from "./errors";
 import { keyInfo, type Mode } from "./format";
 import { configuredUrl } from "./hosting";
@@ -29,13 +29,13 @@ export function appOrigin(): string {
 
 const OPTS = { maxRetries: 1, timeoutMs: 20_000 };
 
-export function clientFor(apiKey: string): Certa {
-  return new Certa({ apiKey, baseUrl: apiUrl(), ...OPTS });
+export function clientFor(apiKey: string): WeaveOS {
+  return new WeaveOS({ apiKey, baseUrl: apiUrl(), ...OPTS });
 }
 
 /** A client for a Google session, acting in `organisation` (none: account routes only). */
-export function sessionClient(token: string, organisation?: string): Certa {
-  return new Certa({
+export function sessionClient(token: string, organisation?: string): WeaveOS {
+  return new WeaveOS({
     session: { token, ...(organisation ? { organisation } : {}) },
     baseUrl: apiUrl(),
     ...OPTS,
@@ -74,13 +74,13 @@ export type Role = Me["organisations"][number]["role"];
 export type Session =
   | {
       kind: "key";
-      certa: Certa;
+      certa: WeaveOS;
       /** What the browser may see of the key: its prefix and mode. */
       key: { prefix: string; mode: Mode };
     }
   | {
       kind: "user";
-      certa: Certa;
+      certa: WeaveOS;
       email: string;
       organisation: { id: string; name: string; mode: Mode; role: Role };
     };
@@ -100,7 +100,7 @@ export const googleSession = cache(
       me = await sessionClient(token).account.me();
     } catch (e) {
       // Expired or revoked: signed out. Anything else is an error worth showing.
-      if (e instanceof CertaError && e.status === 401) return null;
+      if (e instanceof WeaveOSError && e.status === 401) return null;
       throw e;
     }
     const chosen = jar.get(ORG_COOKIE)?.value;

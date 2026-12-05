@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { CONTRACTS, addressUrl } from "../lib/contracts";
 import { DEFAULT_LOCALE, messages } from "../lib/i18n";
 import { LINKS, SIGNUP_URL } from "../lib/links";
 import { LocaleSwitcher } from "./locale-switcher";
@@ -69,9 +68,6 @@ export function SiteFooter({ name }: { name: string }) {
             <p className="mt-10 max-w-md text-[12px] leading-relaxed text-[#808080]">
               © {new Date().getFullYear()} {name}. {f.notice}
             </p>
-            <p className="font-mono-ui mt-3 text-[11px] tracking-[0.12em] text-[#808080] uppercase">
-              {f.testnet}
-            </p>
             <div className="mt-6">
               <LocaleSwitcher current={DEFAULT_LOCALE} />
             </div>
@@ -104,7 +100,6 @@ export function SiteFooter({ name }: { name: string }) {
                 { href: SIGNUP_URL, label: t.cta.sandboxKey },
                 { href: LINKS.partners, label: f.partnerPortal },
                 { href: LINKS.pool, label: f.liquidityPool },
-                { href: addressUrl(CONTRACTS.LockManager), label: f.contracts, newTab: true },
               ]}
             />
             <FooterColumn
@@ -114,7 +109,6 @@ export function SiteFooter({ name }: { name: string }) {
                 { href: "/security", label: f.security },
                 { href: "/legal#terms", label: f.terms },
                 { href: "/legal#risk", label: f.risk },
-                { href: "/legal#licence", label: f.licence },
                 { href: "/demo?kind=demo", label: f.contact },
               ]}
             />

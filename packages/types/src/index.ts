@@ -1,5 +1,5 @@
 /**
- * Shared domain types for Certa, as Zod schemas.
+ * Shared domain types for WeaveOS, as Zod schemas.
  *
  * Wire format (API, DB JSON, queues): amounts are integer strings in minor units,
  * rates are decimal strings, record timestamps are ISO 8601 UTC. Values that mirror the

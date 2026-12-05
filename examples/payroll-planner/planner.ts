@@ -2,15 +2,15 @@
 // a guaranteed rate and show the EURC it buys, the fee and the deposit. With --lock, lock them
 // all (in the sandbox, with WeaveOS signing for a test wallet).
 //
-//   CERTA_API_URL=… CERTA_API_KEY=sk_test_… npm start [-- --lock]
+//   WEAVEOS_API_URL=… WEAVEOS_API_KEY=sk_test_… npm start [-- --lock]
 //
 // MIT licence. Amounts are exact: integer minor units (6 decimals) as bigint, never floats.
 import { readFileSync } from "node:fs";
-import { Certa, CertaError } from "@certa-fx/sdk";
+import { WeaveOS, WeaveOSError } from "@weaveos/sdk";
 
-const certa = new Certa({
-  apiKey: process.env.CERTA_API_KEY!,
-  baseUrl: process.env.CERTA_API_URL!,
+const weaveos = new WeaveOS({
+  apiKey: process.env.WEAVEOS_API_KEY!,
+  baseUrl: process.env.WEAVEOS_API_URL!,
 });
 const lockThem = process.argv.includes("--lock");
 
@@ -40,18 +40,18 @@ const rows: Row[] = readFileSync(new URL("./payroll.csv", import.meta.url), "utf
   });
 
 // The paying company, as a WeaveOS customer with a sandbox wallet and test funds.
-const company = await certa.customers.create({
+const company = await weaveos.customers.create({
   name: "Example Payroll Ltd",
   country: "IE",
   managedWallet: true,
 });
-await certa.customers.startKyb(company.id, { company: "Example Payroll Ltd", country: "IE" });
-await certa.customers.waitForKyb(company.id);
+await weaveos.customers.startKyb(company.id, { company: "Example Payroll Ltd", country: "IE" });
+await weaveos.customers.waitForKyb(company.id);
 if (lockThem) {
-  await certa.sandbox.faucet({ customerId: company.id }).catch((e: unknown) => {
+  await weaveos.sandbox.faucet({ customerId: company.id }).catch((e: unknown) => {
     // Once per organisation per 24 hours. Each run makes a new company and wallet, so on a
     // second run this wallet stays empty and the locks below are refused: use a new key.
-    if (!(e instanceof CertaError && e.code === "RATE_LIMITED")) throw e;
+    if (!(e instanceof WeaveOSError && e.code === "RATE_LIMITED")) throw e;
     console.warn("Faucet already used by this organisation today: locks will lack funds.\n");
   });
 }
@@ -72,7 +72,7 @@ console.log(
 );
 for (const r of rows) {
   try {
-    const quote = await certa.quotes.create({
+    const quote = await weaveos.quotes.create({
       pair: "USDC/EURC",
       side: "sell_base",
       usdcNotional: r.usdc.toString(),
@@ -81,8 +81,8 @@ for (const r of rows) {
     });
     let lockNote = "-";
     if (lockThem) {
-      const lock = await certa.locks.create({ quoteId: quote.id, execution: "managed" });
-      const done = await certa.locks.waitFor(lock.id, ["active", "expired"]);
+      const lock = await weaveos.locks.create({ quoteId: quote.id, execution: "managed" });
+      const done = await weaveos.locks.waitFor(lock.id, ["active", "expired"]);
       lockNote = `${done.status} ${done.id.slice(0, 8)}`;
     }
     // WeaveOS's fee plus your partner markup: what the company pays on top of the deposit.
@@ -103,7 +103,7 @@ for (const r of rows) {
     );
   } catch (e) {
     // A refusal is a plan result too: say why and keep going.
-    const why = e instanceof CertaError ? `${e.code}: ${e.message}` : String(e);
+    const why = e instanceof WeaveOSError ? `${e.code}: ${e.message}` : String(e);
     console.log(`${r.month.padEnd(11)}  ${r.payDate.padEnd(12)}  refused (${why})`);
   }
 }

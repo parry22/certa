@@ -194,7 +194,7 @@ describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
     expect(conforms("createLock", res).code).toBe("QUOTE_EXPIRED");
   });
 
-  it("executes with the customer's Certa-held wallet, and records nothing if the chain refuses", async () => {
+  it("executes with the customer's WeaveOS-held wallet, and records nothing if the chain refuses", async () => {
     const q = await quote({ customerId: managed.id, wallet: managed.wallet });
     h.chain.failSends = true;
     const failed = await h.post("/v1/locks", { quoteId: q.id, execution: "managed" }, p.auth);
@@ -388,7 +388,7 @@ describe.skipIf(!url)("/v1 locks", { timeout: 60_000 }, () => {
     const other = await h.post(
       "/v1/api-keys",
       { name: "other", scopes: ["read", "quote", "lock"] },
-      { cookie: p.cookie, "certa-organisation": p.orgId },
+      { cookie: p.cookie, "weaveos-organisation": p.orgId },
     );
     const otherAuth = { authorization: `Bearer ${other.json().secret as string}` };
     const refused = await h.post("/v1/locks", body, otherAuth);

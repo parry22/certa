@@ -26,17 +26,14 @@ export default async function SignIn({
     <>
       <PublicHeader name={name} signedIn={s !== null} />
       <main className="fyn-wrap py-12 sm:py-16">
-        <span className="eyebrow">Partner dashboard · sandbox</span>
+        <span className="eyebrow">Partner dashboard</span>
         <h1 className="fyn-h2 mt-3 text-ink">
-          {google ? "Sign in to the dashboard" : "Sign in with a sandbox key"}
+          {google ? "Sign in to the dashboard" : "Sign in with an API key"}
         </h1>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-ink-muted">
-          The dashboard works on the {name} sandbox API.{" "}
           {google
-            ? "Sign in with Google to manage your organisation and its API keys, or use an "
-            : "Use your organisation's "}
-          <code className="font-mono-ui text-ink">sk_test_</code> key. Either stays on this server
-          and is never sent back to your browser.
+            ? "One click. The first time, your organisation is created for you and you land on API keys, ready to make your first call."
+            : `Use your organisation's ${name} API key. It stays on this server and is never sent back to your browser.`}
         </p>
         {notice ? (
           <p
@@ -56,47 +53,68 @@ export default async function SignIn({
           </p>
         ) : null}
         {google ? (
-          <section className="fyn-card mt-10 max-w-2xl rounded-card p-5 sm:p-6">
-            <h2 className="text-[17px] font-medium text-ink">Your account</h2>
-            <p className="mt-1 mb-5 text-[14px] text-ink-muted">
-              Sign in with your work Google account. The first time, you name your organisation;
-              then you can create and revoke its API keys here.
-            </p>
+          <section className="fyn-card mt-10 flex max-w-md flex-col gap-5 rounded-card p-6 sm:p-8">
             {/* A plain link: the flow starts on this server, which redirects to Google. */}
             <a
-              href={`/auth/google?next=${encodeURIComponent(safeNext(next))}`}
-              className="fyn-pill-light"
+              href={`/auth/google?next=${encodeURIComponent(next ? safeNext(next) : "/keys")}`}
+              className="fyn-pill-light w-full justify-center"
             >
               <span>Continue with Google</span>
               <span className="fyn-chevron" aria-hidden="true">
                 ›
               </span>
             </a>
+            <p className="text-[13px] leading-relaxed text-ink-muted">
+              No forms. Rename your organisation and invite your team later.
+            </p>
           </section>
         ) : null}
-        <div className="mt-10 grid gap-6 lg:grid-cols-2">
-          <section className="fyn-card rounded-card p-5 sm:p-6">
-            <h2 className="text-[17px] font-medium text-ink">I have a key</h2>
-            <p className="mt-1 mb-5 text-[14px] text-ink-muted">Paste your sk_test_ key.</p>
-            <KeyForm next={safeNext(next)} />
-          </section>
-          <section id="signup" className="fyn-card rounded-card p-5 sm:p-6">
-            <h2 className="text-[17px] font-medium text-ink">Create a sandbox account</h2>
-            <p className="mt-1 mb-5 text-[14px] text-ink-muted">
-              A new sandbox organisation and its first key, on screen once.
-            </p>
-            <SignUpForm />
-          </section>
-        </div>
+        {google ? (
+          <details className="group mt-8 max-w-4xl">
+            <summary className="cursor-pointer list-none text-[14px] text-ink-muted transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+              <span className="inline-flex items-center gap-2">
+                <span
+                  className="inline-block transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                >
+                  ›
+                </span>
+                Already have a key? Sign in with it
+              </span>
+            </summary>
+            <KeyAndSignUp next={safeNext(next)} />
+          </details>
+        ) : (
+          <KeyAndSignUp next={safeNext(next)} />
+        )}
       </main>
       <AppFooter
         name={name}
-        note="Sandbox: Arc testnet, test tokens only."
+        note="FX locks in USDC and EURC, settled on Arc."
         links={[
           { label: "Docs", href: docs() },
-          { label: "Sandbox terms", href: docs("/sandbox-terms") },
+          { label: "Terms", href: docs("/sandbox-terms") },
         ]}
       />
     </>
+  );
+}
+
+function KeyAndSignUp({ next }: { next: string }) {
+  return (
+    <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <section className="fyn-card rounded-card p-5 sm:p-6">
+        <h2 className="text-[17px] font-medium text-ink">I have a key</h2>
+        <p className="mt-1 mb-5 text-[14px] text-ink-muted">Paste your API key.</p>
+        <KeyForm next={next} />
+      </section>
+      <section id="signup" className="fyn-card rounded-card p-5 sm:p-6">
+        <h2 className="text-[17px] font-medium text-ink">Create an account with email</h2>
+        <p className="mt-1 mb-5 text-[14px] text-ink-muted">
+          A new organisation and its first key, on screen once.
+        </p>
+        <SignUpForm />
+      </section>
+    </div>
   );
 }

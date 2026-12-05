@@ -113,9 +113,9 @@ export function describeMismatch(m: Mismatch): MismatchView {
         ? {
             check: "Pool reserves",
             explain:
-              "CertaPool's reserved assets vs the sum of active locks' reserves, both on-chain.",
+              "The pool contract's reserved assets vs the sum of active locks' reserves, both on-chain.",
             expectedFrom: "Chain (active locks)",
-            actualFrom: "Chain (CertaPool)",
+            actualFrom: "Chain (pool contract)",
             unit,
           }
         : {

@@ -1,5 +1,5 @@
 /**
- * Decision P4: a platform admin acting for another organisation (Certa-On-Behalf-Of) is
+ * Decision P4: a platform admin acting for another organisation (WeaveOS-On-Behalf-Of) is
  * audited on reads as well as writes, and KYB records who started it.
  */
 import { randomUUID } from "node:crypto";
@@ -22,7 +22,7 @@ describe.skipIf(!url)("/v1 audit of on-behalf-of access", { timeout: 60_000 }, (
     const email = `admin+${randomUUID()}@example.com`;
     const cookie = await h.signIn(email);
     await h.db.appUser.update({ where: { email }, data: { platformAdmin: true } });
-    admin = { email, headers: { cookie, "certa-on-behalf-of": p.orgId } };
+    admin = { email, headers: { cookie, "weaveos-on-behalf-of": p.orgId } };
   });
   afterAll(() => h.close());
 
@@ -62,7 +62,7 @@ describe.skipIf(!url)("/v1 audit of on-behalf-of access", { timeout: 60_000 }, (
     expect((await h.get(`/v1/customers/${c.id}`, p.auth)).statusCode).toBe(200);
     const member = await h.get(`/v1/customers/${c.id}`, {
       cookie: p.cookie,
-      "certa-organisation": p.orgId,
+      "weaveos-organisation": p.orgId,
     });
     expect(member.statusCode).toBe(200);
     expect(await reads(`organisation:${p.orgId}/v1/customers/${c.id}`)).toHaveLength(0);

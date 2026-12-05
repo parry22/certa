@@ -1,16 +1,13 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useState, useTransition } from "react";
-import { Button, Input, Money } from "@certa/ui";
+import { Button, Input, Money, Select } from "@certa/ui";
 import { requestFaucet, setUpCompanyAction, type CompanyState } from "../../actions";
 import { ErrorNote } from "../../../components/error-note";
 import { LocalTime } from "../../../components/local-time";
 import { SubmitButton } from "../../../components/submit-button";
 import { eurc, shortHash, usdc } from "../../../lib/format";
 import type { FaucetView, UserError } from "../../../lib/types";
-
-const selectClass =
-  "h-11 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
 
 export function CompanySetup({ countries }: { countries: Array<[string, string]> }) {
   const router = useRouter();
@@ -31,13 +28,12 @@ export function CompanySetup({ countries }: { countries: Array<[string, string]>
         <label htmlFor="company-country" className="eyebrow">
           Country
         </label>
-        <select id="company-country" name="country" defaultValue="DE" className={selectClass}>
-          {countries.map(([code, label]) => (
-            <option key={code} value={code}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <Select
+          id="company-country"
+          name="country"
+          defaultValue="DE"
+          options={countries.map(([value, label]) => ({ value, label }))}
+        />
       </div>
       {state.error ? <ErrorNote error={state.error} /> : null}
       <div>
@@ -84,7 +80,7 @@ export function FaucetButton() {
           onChange={(e) => setWithEurc(e.target.checked)}
           className="h-4 w-4 accent-white"
         />
-        Also send test EURC, to settle locks that deliver EURC
+        Also send EURC, to settle locks that deliver EURC
       </label>
       <Button
         variant="secondary"
@@ -100,12 +96,12 @@ export function FaucetButton() {
           })
         }
       >
-        {pending ? "Sending test tokens…" : withEurc ? "Get test USDC and EURC" : "Get test USDC"}
+        {pending ? "Funding…" : withEurc ? "Fund wallet with USDC and EURC" : "Fund wallet"}
       </Button>
       <p className="mt-2 text-[12px] text-ink-dim">
-        The sandbox faucet sends 15 test USDC, once per organisation every 24 hours: enough for
-        deposits and fees on locks of a couple of hundred USDC. EURC is sent only when asked, and
-        only while the faucet holds some. Please take only what you need.
+        Sends 15 USDC, once per organisation every 24 hours: enough for deposits and fees on locks
+        of a couple of hundred USDC. EURC is sent only when asked, and only while some is available.
+        Please take only what you need.
       </p>
       {grant ? (
         <div className="mt-4 rounded-control border border-positive/30 bg-positive/10 px-4 py-3 text-[14px]">

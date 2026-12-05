@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Select } from "@certa/ui";
 import { ErrorNote } from "../../../components/error-note";
 import { PageHead } from "../../../components/page-head";
 import { call, requireSession } from "../../../lib/certa";
@@ -9,9 +10,6 @@ import { isUuid } from "../../../lib/validate";
 import { ReplayButton } from "./replay-button";
 
 export const metadata: Metadata = { title: "Events" };
-
-const selectCls =
-  "h-10 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
 
 /** What an event is about, from its payload, as a link where the dashboard has a page for it. */
 function Subject({ data }: { data: Record<string, unknown> }) {
@@ -89,14 +87,16 @@ export default async function Events({
           <label htmlFor="f-type" className="eyebrow">
             Type
           </label>
-          <select id="f-type" name="type" defaultValue={type ?? ""} className={selectCls}>
-            <option value="">All types</option>
-            {EVENT_TYPES.map((e) => (
-              <option key={e.type} value={e.type}>
-                {e.type}
-              </option>
-            ))}
-          </select>
+          <Select
+            id="f-type"
+            name="type"
+            defaultValue={type ?? ""}
+            className="h-10"
+            options={[
+              { value: "", label: "All types" },
+              ...EVENT_TYPES.map((e) => ({ value: e.type, label: e.type })),
+            ]}
+          />
         </div>
         <div>
           <button type="submit" className="fyn-pill-dark h-10">

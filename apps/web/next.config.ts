@@ -32,6 +32,11 @@ const nextConfig: NextConfig = {
     return [
       { source: "/hedging", destination: "/crypto-companies", permanent: true },
       { source: "/treasury", destination: "/platforms", permanent: true },
+      {
+        source: "/blog/how-certa-hedges-your-lock",
+        destination: "/blog/how-weaveos-hedges-your-lock",
+        permanent: true,
+      },
     ];
   },
 };

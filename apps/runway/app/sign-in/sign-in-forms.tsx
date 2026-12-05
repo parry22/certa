@@ -1,16 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useActionState } from "react";
-import { Input } from "@certa/ui";
+import { Input, Select } from "@certa/ui";
 import { signInWithKey, signUpSandbox, type SignInState, type SignUpState } from "../actions";
 import { CopyButton } from "../../components/copy-button";
 import { ErrorNote } from "../../components/error-note";
 import { SubmitButton } from "../../components/submit-button";
 import { KybBadge } from "../../components/status";
 import { safeNext } from "../../lib/next-path";
-
-const selectClass =
-  "h-11 w-full rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40";
 
 export function SignInForms({
   next,
@@ -25,7 +22,7 @@ export function SignInForms({
   if (signUp.apiKey) {
     return (
       <section className="fyn-card mt-10 max-w-2xl rounded-card p-6 sm:p-8">
-        <span className="eyebrow">Your sandbox key</span>
+        <span className="eyebrow">Your API key</span>
         <p className="mt-4 text-[15px] text-ink">
           You are signed in. Copy the key now and keep it somewhere safe:{" "}
           <strong className="font-medium">it is shown once</strong> and cannot be shown again.
@@ -37,8 +34,8 @@ export function SignInForms({
           <CopyButton value={signUp.apiKey} label="Copy key" />
         </div>
         <p className="mt-3 text-[13px] text-caution">
-          Anyone with this key can quote and lock for your sandbox organisation. The app keeps it in
-          a secure cookie for 7 days; use it to sign in again after that.
+          Anyone with this key can quote and lock for your organisation. The app keeps it in a
+          secure cookie for 7 days; use it to sign in again after that.
         </p>
         {signUp.company ? (
           <p className="mt-5 flex flex-wrap items-center gap-2 text-[14px] text-ink-muted">
@@ -70,7 +67,7 @@ export function SignInForms({
       <form action={signInAction} className="fyn-card flex flex-col gap-5 rounded-card p-6 sm:p-8">
         <div>
           <span className="eyebrow">I have a key</span>
-          <h2 className="mt-3 text-xl font-normal text-ink">Paste a sandbox key</h2>
+          <h2 className="mt-3 text-xl font-normal text-ink">Paste an API key</h2>
           <p className="mt-2 text-[14px] text-ink-muted">
             We check it with the API, then keep it in a secure cookie. It is never shown again.
           </p>
@@ -94,10 +91,10 @@ export function SignInForms({
       <form action={signUpAction} className="fyn-card flex flex-col gap-5 rounded-card p-6 sm:p-8">
         <div>
           <span className="eyebrow">New here</span>
-          <h2 className="mt-3 text-xl font-normal text-ink">Create a sandbox account</h2>
+          <h2 className="mt-3 text-xl font-normal text-ink">Create an account</h2>
           <p className="mt-2 text-[14px] text-ink-muted">
-            No business checks for you; your company&apos;s sandbox checks pass on their own in
-            seconds. Test tokens only.
+            No business checks for you; your company&apos;s checks start at once and usually finish
+            in seconds.
           </p>
         </div>
         <Input label="Work email" name="email" type="email" autoComplete="email" required />
@@ -112,13 +109,12 @@ export function SignInForms({
           <label htmlFor="signup-country" className="eyebrow">
             Country
           </label>
-          <select id="signup-country" name="country" defaultValue="DE" className={selectClass}>
-            {countries.map(([code, label]) => (
-              <option key={code} value={code}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <Select
+            id="signup-country"
+            name="country"
+            defaultValue="DE"
+            options={countries.map(([value, label]) => ({ value, label }))}
+          />
         </div>
         {signUp.error ? <ErrorNote error={signUp.error} /> : null}
         <div>

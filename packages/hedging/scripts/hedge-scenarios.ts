@@ -182,7 +182,7 @@ async function apiRun(base: string): Promise<DemoReport> {
   const start = await market();
   console.log(`market: EUR/USD ${start.liveEurUsd} (${start.source})`);
 
-  // One customer with a Certa-held sandbox wallet, checked, and one faucet grant.
+  // One customer with a WeaveOS-held sandbox wallet, checked, and one faucet grant.
   const customer = await api.ok<{ id: string }>("POST", "/v1/customers", {
     name: `Hedge demo ${run}`,
     country: "DE",

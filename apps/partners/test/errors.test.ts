@@ -1,4 +1,4 @@
-import { CertaError } from "@certa-fx/sdk";
+import { WeaveOSError } from "@weaveos/sdk";
 import { describe, expect, it } from "vitest";
 import { explainError } from "../lib/errors";
 import { ALL_EVENT_TYPES_LISTED, EVENT_TYPES, isEventType } from "../lib/events";
@@ -7,7 +7,7 @@ import { isAddress, parseCountry, parseOrigin, parseReference, parseTtl } from "
 describe("explainError", () => {
   it("keeps the API's code and message and adds what to do", () => {
     const e = explainError(
-      new CertaError({
+      new WeaveOSError({
         status: 410,
         code: "QUOTE_EXPIRED",
         message: "The quote expired. Get a new quote.",
@@ -26,13 +26,13 @@ describe("explainError", () => {
     expect(e.docsUrl).toMatch(/\/errors#quote_expired$/);
   });
   it("has no docs link for the SDK's own codes", () => {
-    const e = explainError(new CertaError({ status: 0, code: "NETWORK_ERROR", message: "down" }));
+    const e = explainError(new WeaveOSError({ status: 0, code: "NETWORK_ERROR", message: "down" }));
     expect(e.title).toBe("Cannot reach the API");
     expect(e.docsUrl).toBeNull();
   });
   it("explains PRICE_MOVED and the new PARTNER_NOT_ACTIVE", () => {
     const moved = explainError(
-      new CertaError({
+      new WeaveOSError({
         status: 422,
         code: "PRICE_MOVED",
         message: "The early exit now costs more.",
@@ -44,7 +44,7 @@ describe("explainError", () => {
     expect(moved.hint).toMatch(/nothing was signed/);
     expect(moved.docsUrl).toMatch(/\/errors#price_moved$/);
     const partner = explainError(
-      new CertaError({ status: 422, code: "PARTNER_NOT_ACTIVE", message: "Not active." }),
+      new WeaveOSError({ status: 422, code: "PARTNER_NOT_ACTIVE", message: "Not active." }),
     );
     expect(partner.hint).toMatch(/FeeRouter/);
     expect(partner.hint).toMatch(/in any mode/);
@@ -52,7 +52,7 @@ describe("explainError", () => {
   });
   it("handles unknown codes and plain errors", () => {
     expect(
-      explainError(new CertaError({ status: 418, code: "NEW_CODE", message: "m" })).title,
+      explainError(new WeaveOSError({ status: 418, code: "NEW_CODE", message: "m" })).title,
     ).toBe("Request refused");
     expect(explainError(new Error("boom"))).toMatchObject({ code: "UNEXPECTED", message: "boom" });
     expect(explainError("x").code).toBe("UNEXPECTED");

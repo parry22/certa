@@ -7,7 +7,7 @@ their servers) per signed-in session.
   honouring Retry-After.
 - A replayed response that lacks a one-time secret (webhook secret, customer token) is
   raised as SECRET_NOT_REPLAYED rather than returned without it.
-- Errors are raised as CertaError with the API's code, message and request id.
+- Errors are raised as WeaveOSError with the API's code, message and request id.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ if sys.version_info >= (3, 11):
 else:
     from typing_extensions import Self
 
-from .errors import CertaError
+from .errors import WeaveOSError
 from .models import (
     ApiKey,
     ApiKeyWithSecret,
@@ -58,10 +58,10 @@ from .models import (
     WebhookWithSecret,
 )
 from .models import (
-    EventType as CertaEventType,
+    EventType as WeaveOSEventType,
 )
 
-__all__ = ["DEFAULT_BASE_URL", "Certa", "GoogleSignIn"]
+__all__ = ["DEFAULT_BASE_URL", "GoogleSignIn", "WeaveOS"]
 
 DEFAULT_BASE_URL = "https://api.weaveos.xyz"
 T = TypeVar("T")
@@ -71,12 +71,12 @@ Page = dict[str, Any]
 # Retry-After values above this are raised to the caller instead of slept through.
 _MAX_RETRY_AFTER_S = 60
 # The session cookie the API sets on sign-in.
-_SESSION_COOKIE = "certa_session"
+_SESSION_COOKIE = "weaveos_session"
 _SESSION_RE = re.compile(rf"^{_SESSION_COOKIE}=([^;]*)")
 
 
 class GoogleSignIn(TypedDict):
-    """What Certa.sign_in_with_google returns: the user and the session token."""
+    """What WeaveOS.sign_in_with_google returns: the user and the session token."""
 
     me: Me
     session_token: str
@@ -110,11 +110,11 @@ def _require_secret(body: Any, replayed: bool, field: str, what_to_do: str) -> A
         if replayed
         else f"The response has no {field}."
     )
-    raise CertaError(0, "SECRET_NOT_REPLAYED", message)
+    raise WeaveOSError(0, "SECRET_NOT_REPLAYED", message)
 
 
 class _Resource:
-    def __init__(self, client: Certa) -> None:
+    def __init__(self, client: WeaveOS) -> None:
         self._c = client
 
 
@@ -172,7 +172,7 @@ class Locks(_Resource):
         idempotency_key: str | None = None,
     ) -> Cancellation:
         """Price an early exit (preview_only=True), or confirm it. Pass the previewed cost as
-        max_cost to refuse a higher price: CertaError PRICE_MOVED, and nothing changes."""
+        max_cost to refuse a higher price: WeaveOSError PRICE_MOVED, and nothing changes."""
         body = _clean({"execution": execution, "previewOnly": preview_only, "maxCost": max_cost})
         return self._c.request(
             "POST",
@@ -224,7 +224,7 @@ class Locks(_Resource):
             if lock["status"] in statuses:
                 return lock
             if time.monotonic() > end:
-                raise CertaError(0, "TIMEOUT", f"Lock {lock_id} is still {lock['status']}.")
+                raise WeaveOSError(0, "TIMEOUT", f"Lock {lock_id} is still {lock['status']}.")
             time.sleep(interval)
 
 
@@ -255,7 +255,9 @@ class Customers(_Resource):
             if c["kybStatus"] in ("approved", "rejected"):
                 return c
             if time.monotonic() > end:
-                raise CertaError(0, "TIMEOUT", f"Customer {customer_id} is still {c['kybStatus']}.")
+                raise WeaveOSError(
+                    0, "TIMEOUT", f"Customer {customer_id} is still {c['kybStatus']}."
+                )
             time.sleep(interval)
 
 
@@ -358,7 +360,7 @@ class Events(_Resource):
 
     def wait_for(
         self,
-        type: CertaEventType,
+        type: WeaveOSEventType,
         where: Callable[[Event], bool] = lambda e: True,
         *,
         timeout: float = 120.0,
@@ -371,14 +373,14 @@ class Events(_Resource):
                 if where(e):
                     return e
             if time.monotonic() > end:
-                raise CertaError(0, "TIMEOUT", f"No {type} event yet.")
+                raise WeaveOSError(0, "TIMEOUT", f"No {type} event yet.")
             time.sleep(interval)
 
 
 class Sandbox(_Resource):
-    """Testing tools; they work only in the sandbox (Arc testnet).
+    """Testing tools; they work only in the sandbox (sk_test_ keys).
 
-    Anywhere else they raise CertaError with status 422 and code NOT_AVAILABLE_IN_MODE.
+    Anywhere else they raise WeaveOSError with status 422 and code NOT_AVAILABLE_IN_MODE.
     """
 
     def faucet(
@@ -521,7 +523,7 @@ class ApiKeys(_Resource):
         return self._c.request("DELETE", f"/v1/api-keys/{key_id}")
 
 
-class Certa:
+class WeaveOS:
     """One client per API key (or session). Use as a context manager, or call close().
 
     session_token (instead of api_key) is a signed-in session from sign_in_with_google, for
@@ -541,9 +543,9 @@ class Certa:
         http_client: httpx.Client | None = None,
     ) -> None:
         if api_key and session_token:
-            raise ValueError("Certa: pass api_key or session_token, not both.")
+            raise ValueError("WeaveOS: pass api_key or session_token, not both.")
         if not api_key and not session_token:
-            raise ValueError("Certa: pass api_key (sk_test_... from the sandbox).")
+            raise ValueError("WeaveOS: pass api_key (sk_test_... from the sandbox).")
         self.base_url = base_url.rstrip("/")
         self._key = api_key
         self._session = session_token
@@ -585,7 +587,7 @@ class Certa:
         """Send one request; the resource methods are thin wrappers around this.
 
         ``on_behalf_of`` (platform admins only): act for this organisation, sent as the
-        ``Certa-On-Behalf-Of`` header.
+        ``WeaveOS-On-Behalf-Of`` header.
         """
         return self._send(
             method,
@@ -611,13 +613,13 @@ class Certa:
         if self._session:
             headers["cookie"] = f"{_SESSION_COOKIE}={quote(self._session, safe='')}"
             if self._organisation:
-                headers["certa-organisation"] = self._organisation
+                headers["weaveos-organisation"] = self._organisation
         else:
             headers["authorization"] = f"Bearer {self._key}"
         if method == "POST":
             headers["idempotency-key"] = idempotency_key or str(uuid.uuid4())
         if on_behalf_of:
-            headers["certa-on-behalf-of"] = on_behalf_of
+            headers["weaveos-on-behalf-of"] = on_behalf_of
         params = {k: str(v) for k, v in (query or {}).items() if v is not None}
         attempt = 0
         while True:
@@ -634,7 +636,9 @@ class Certa:
                     time.sleep(_backoff(attempt))
                     attempt += 1
                     continue
-                raise CertaError(0, "NETWORK_ERROR", f"Could not reach {self.base_url}: {e}") from e
+                raise WeaveOSError(
+                    0, "NETWORK_ERROR", f"Could not reach {self.base_url}: {e}"
+                ) from e
             if res.is_success:
                 replayed = res.headers.get("idempotent-replayed", "").lower() == "true"
                 return (None if res.status_code == 204 else res.json()), replayed
@@ -649,10 +653,10 @@ class Certa:
                 time.sleep(float(after) if seconds else _backoff(attempt))
                 attempt += 1
                 continue
-            raise CertaError.from_response(res)
+            raise WeaveOSError.from_response(res)
 
     def paginate(self, list_fn: Callable[..., Page], **params: Any) -> Iterator[Any]:
-        """Every item of a list, page after page: paginate(certa.customers.list, limit=50)."""
+        """Every item of a list, page after page: paginate(weaveos.customers.list, limit=50)."""
         while True:
             page = list_fn(**params)
             yield from page["data"]
@@ -669,7 +673,7 @@ class Certa:
         http_client: httpx.Client | None = None,
     ) -> GoogleSignIn:
         """Sign in with the ID token Google returned to your server's OAuth callback (WeaveOS's
-        own apps). Pass session_token to Certa(session_token=...). forwarded_for is the
+        own apps). Pass session_token to WeaveOS(session_token=...). forwarded_for is the
         visitor's IP, for the API's per-address rate limit."""
         http = http_client or httpx.Client(timeout=30.0)
         headers = {"idempotency-key": str(uuid.uuid4()), "accept": "application/json"}
@@ -679,13 +683,13 @@ class Certa:
             f"{base_url.rstrip('/')}/v1/auth/google", headers=headers, json={"idToken": id_token}
         )
         if not res.is_success:
-            raise CertaError.from_response(res)
+            raise WeaveOSError.from_response(res)
         # A replay never carries the cookie (the API does not store it): not signed in.
         for c in res.headers.get_list("set-cookie"):
             m = _SESSION_RE.match(c.strip())
             if m and m.group(1):
                 return {"me": cast(Me, res.json()), "session_token": unquote(m.group(1))}
-        raise CertaError(
+        raise WeaveOSError(
             0,
             "SECRET_NOT_REPLAYED",
             "The sign-in answer has no session cookie. Sign in with Google again.",
@@ -707,5 +711,5 @@ class Certa:
             json=_clean({"email": email, "organisationName": organisation_name}),
         )
         if not res.is_success:
-            raise CertaError.from_response(res)
+            raise WeaveOSError.from_response(res)
         return cast(SandboxAccount, res.json())

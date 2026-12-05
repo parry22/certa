@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { CertaError, type Certa } from "@certa-fx/sdk";
+import { WeaveOSError, type WeaveOS } from "@weaveos/sdk";
 import { productName } from "@certa/config";
 import { parseMoney } from "@certa/money";
 import {
@@ -43,7 +43,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const IDEMPOTENCY_RE = /^[\x21-\x7E]{8,255}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function signedIn(): Promise<Certa> {
+async function signedIn(): Promise<WeaveOS> {
   const certa = await getCerta();
   if (!certa) {
     fail("NOT_SIGNED_IN", "You are signed out", "Sign in again to continue.");
@@ -87,8 +87,8 @@ export async function signInWithKey(_prev: SignInState, form: FormData): Promise
     return {
       error: appError(
         "INVALID_KEY",
-        "That is not a sandbox key",
-        "Runway Lock runs on the sandbox: paste a key that starts with sk_test_.",
+        "That is not a Runway Lock key",
+        "Paste an API key that starts with sk_test_.",
       ),
     };
   }
@@ -196,8 +196,7 @@ export async function requestFaucet(input?: { eurc?: boolean }): Promise<ActionR
   return attempt(async () => {
     const certa = await signedIn();
     const company = await findCompany(certa, { remember: true });
-    if (!company)
-      fail("NO_COMPANY", "Set up your company first", "The faucet sends to its wallet.");
+    if (!company) fail("NO_COMPANY", "Set up your company first", "Funds are sent to its wallet.");
     const g = await certa.sandbox.faucet(faucetBody(company, input));
     return {
       wallet: g.wallet,
@@ -279,7 +278,7 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
     }
     if (company.kybStatus !== "approved") {
       const e = toUserError(
-        new CertaError({
+        new WeaveOSError({
           status: 422,
           code: "KYB_REQUIRED",
           message: `Your company's checks are ${company.kybStatus.replace("_", " ")}.`,
@@ -290,8 +289,8 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
     if (!company.managedWallet) {
       fail(
         "NO_MANAGED_WALLET",
-        "Your company has no sandbox wallet",
-        `Runway Lock signs with the ${productName()}-held sandbox wallet, and this company was created without one.`,
+        "Your company has no managed wallet",
+        `Runway Lock signs with the ${productName()}-held wallet, and this company was created without one.`,
       );
     }
     const q = await certa.quotes.create({
@@ -324,7 +323,7 @@ export async function requestQuote(input: QuoteInput): Promise<ActionResult<Quot
 }
 
 /**
- * Accept a quote with Certa signing for the sandbox wallet. The key makes a retry safe.
+ * Accept a quote with WeaveOS signing for the sandbox wallet. The key makes a retry safe.
  * `reference` is the user's label for the lock: trimmed, checked, and left out when empty.
  */
 export async function lockQuote(input: {
@@ -466,7 +465,7 @@ export async function advanceToMaturity(input: {
 }
 
 /**
- * Use part of a window lock's rate now: Certa sends the drawdown from the sandbox wallet. The
+ * Use part of a window lock's rate now: WeaveOS sends the drawdown from the sandbox wallet. The
  * amount is checked against what is left before anything is sent; the key makes a retry safe.
  */
 export async function drawDown(input: {

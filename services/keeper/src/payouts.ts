@@ -1,11 +1,11 @@
 /**
- * Owed payouts for Certa-held sandbox wallets (testnet success metrics, item 9).
+ * Owed payouts for WeaveOS-held sandbox wallets (testnet success metrics, item 9).
  *
  * When Settlement's float is short at maturity the lock still settles: the customer's delivery
  * is taken and the exact payout is recorded as owed to the receiver (PullPayer: `claimable`,
  * PaymentDeferred). Only the receiver can collect it, with `Settlement.claim(token)`, once the
  * float holds enough. A customer with its own wallet calls claim itself; for a sandbox
- * customer's managed wallet Certa holds the key, so nobody would. This pass claims for them:
+ * customer's managed wallet WeaveOS holds the key, so nobody would. This pass claims for them:
  * for each managed wallet still owed something (from the indexer's Settlement events), it reads
  * what is claimable and what Settlement holds, and claims from the wallet once the float covers
  * it. The money only moves from Settlement to the wallet it is owed to.
@@ -104,7 +104,7 @@ export async function claimOwedPayouts(
   );
   for (const o of owed) {
     const cipher = keyOf.get(o.account);
-    if (!cipher) continue; // Not a Certa-held wallet: its owner claims.
+    if (!cipher) continue; // Not a WeaveOS-held wallet: its owner claims.
     try {
       const amount = await chain.claimable(o.token, o.account);
       if (amount === 0n) continue; // Claimed meanwhile; the indexer has not seen it yet.

@@ -10,8 +10,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@certa-fx/sdk": "workspace:*",
-    "@certa-fx/widget": "workspace:*"
+    "@weaveos/sdk": "workspace:*",
+    "@weaveos/widget": "workspace:*"
   },
   "devDependencies": {
     "@certa/tsconfig": "workspace:*",

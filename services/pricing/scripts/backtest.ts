@@ -161,7 +161,7 @@ const lines = [
   `defaults (SOFR ${m.rateBase}, €STR ${m.rateQuote}, venue fee ${m.venueFeeBps} bps, slippage ${m.slippageAtDepthBps} bps at full depth,`,
   `k ${m.bufferK}, fee ${config.fees.defaultBps} bps) and trailing 30-day realised volatility.`,
   "",
-  "- **Hedged P&L**: fee plus risk buffer, after hedge cost: what Certa keeps when every lock is hedged at the fair forward.",
+  "- **Hedged P&L**: fee plus risk buffer, after hedge cost: what WeaveOS keeps when every lock is hedged at the fair forward.",
   "- **Unhedged P&L**: what the same book would have made or lost with no hedge, settling at the realised fixing.",
   "",
   "| Tenor | Customer | Locks | Fees | Buffer kept | Hedge cost | Hedged P&L | Unhedged P&L | Worst unhedged lock | Unhedged losing locks |",

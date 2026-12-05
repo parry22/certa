@@ -229,11 +229,11 @@ export function LockActions({
       </section>
 
       <section className="fyn-card rounded-card p-6 sm:p-7">
-        <span className="eyebrow">Sandbox tools</span>
+        <span className="eyebrow">Settlement</span>
         <p className="mt-4 text-[14px] text-ink-muted">
           {matured
-            ? `The lock has matured. Settling delivers the ${deliver} from your sandbox wallet, pays out the locked amount and returns the deposit.`
-            : "Skip ahead: move this lock's maturity to now (sandbox contracts only), then settle it."}
+            ? `The lock has matured. Settling delivers the ${deliver} from your managed wallet, pays out the locked amount and returns the deposit.`
+            : "Skip ahead: move this lock's maturity to now, then settle it."}
         </p>
         <div className="mt-5 flex flex-wrap gap-3">
           {matured ? (

@@ -1,6 +1,6 @@
 /** An error from the WeaveOS API, or from reaching it. */
-export class CertaError extends Error {
-  override name = "CertaError";
+export class WeaveOSError extends Error {
+  override name = "WeaveOSError";
   /**
    * HTTP status; 0 when the API was not reached, a wait timed out, or the SDK refused a
    * response (`SECRET_NOT_REPLAYED`).
@@ -36,12 +36,12 @@ export class CertaError extends Error {
     this.detail = e.detail;
   }
 
-  static async from(res: Response): Promise<CertaError> {
+  static async from(res: Response): Promise<WeaveOSError> {
     const text = await res.text();
     try {
       const b = JSON.parse(text) as Record<string, unknown>;
       if (typeof b.code === "string" && typeof b.message === "string") {
-        return new CertaError({
+        return new WeaveOSError({
           status: res.status,
           code: b.code,
           message: b.message,
@@ -54,7 +54,7 @@ export class CertaError extends Error {
     } catch {
       // not JSON: fall through
     }
-    return new CertaError({
+    return new WeaveOSError({
       status: res.status,
       code: res.status >= 500 ? "INTERNAL" : "HTTP_ERROR",
       message: `HTTP ${res.status}: ${text.slice(0, 200)}`,

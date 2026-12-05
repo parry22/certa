@@ -5,13 +5,13 @@ button, and a webhook receiver that marks the invoice paid when the lock settles
 Node's `http` module, no framework. MIT licence.
 
 ```bash
-export CERTA_API_URL=http://localhost:4000      # your sandbox API
-export CERTA_API_KEY=sk_test_…                  # from "Get a sandbox key"
-export CERTA_WEBHOOK_SECRET=…                   # from POST /v1/webhooks (optional locally)
+export WEAVEOS_API_URL=http://localhost:4000      # your sandbox API
+export WEAVEOS_API_KEY=sk_test_…                  # from "Get a sandbox key"
+export WEAVEOS_WEBHOOK_SECRET=…                   # from POST /v1/webhooks (optional locally)
 pnpm --filter @certa/example-invoicing start
 ```
 
 Use a fresh sandbox key: the faucet funds one wallet per organisation a day, and each run
 makes a new test customer. The widget calls the API from the browser with a customer token that works only from this
 page's origin (`APP_ORIGIN`, default `http://localhost:5050`). To receive webhooks
-locally, expose `/webhooks/certa` through a tunnel and register that URL.
+locally, expose `/webhooks/weaveos` through a tunnel and register that URL.

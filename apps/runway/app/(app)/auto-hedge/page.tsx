@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
 import { Badge } from "@certa/ui";
-import type { HedgeRule, HedgeRuleRun } from "@certa-fx/sdk";
+import type { HedgeRule, HedgeRuleRun } from "@weaveos/sdk";
 import { PageHead } from "../../../components/app-shell";
 import { AutoRefresh } from "../../../components/auto-refresh";
 import { ErrorNote } from "../../../components/error-note";
@@ -56,7 +56,7 @@ export default async function AutoHedgePage() {
       <PageHead
         eyebrow="Auto-hedge"
         title="Hedge your payroll every month"
-        lead="Set a rule once: each month, a set share of your euro payroll is locked ahead of payday, from your sandbox wallet, maturing on payday. Every run is listed below with what it locked or why it did not."
+        lead="Set a rule once: each month, a set share of your euro payroll is locked ahead of payday, from your managed wallet, maturing on payday. Every run is listed below with what it locked or why it did not."
       />
       <AutoRefresh seconds={4} active={running} />
       {error ? <ErrorNote className="mt-8" error={error} /> : null}

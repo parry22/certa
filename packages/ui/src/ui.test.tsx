@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseMoney } from "@certa/money";
-import { AppHeader, Button, Input, LockSummary, Money, StatusBadge, Table } from "./index.js";
+import {
+  AppHeader,
+  Button,
+  Input,
+  LockSummary,
+  Money,
+  Select,
+  StatusBadge,
+  Table,
+} from "./index.js";
 
 describe("ui", () => {
   it("Money renders the formatted amount with tabular figures", () => {
@@ -47,10 +56,10 @@ describe("ui", () => {
         fee="$30.00"
         deposit="$500.00"
         settles="2 Jan 2027"
-        counterparty="WeaveOS (testnet)"
+        counterparty="WeaveOS"
       />,
     );
-    for (const s of ["Rate", "Fee", "Deposit", "Settles", "Counterparty", "WeaveOS (testnet)"]) {
+    for (const s of ["Rate", "Fee", "Deposit", "Settles", "Counterparty", "WeaveOS"]) {
       expect(html).toContain(s);
     }
   });
@@ -59,5 +68,25 @@ describe("ui", () => {
     const html = renderToStaticMarkup(<AppHeader name="WeaveOS" app="Runway Lock" homeHref="/" />);
     expect(html).toContain("Runway Lock");
     expect(html).toContain('aria-label="WeaveOS home"');
+  });
+
+  it("Select submits its value through a hidden input and shows the chosen label", () => {
+    const html = renderToStaticMarkup(
+      <Select
+        id="country"
+        name="country"
+        defaultValue="FR"
+        options={[
+          { value: "DE", label: "Germany" },
+          { value: "FR", label: "France" },
+        ]}
+      />,
+    );
+    expect(html).toContain('type="hidden" name="country" value="FR"');
+    expect(html).toContain('id="country"');
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain(">France<");
+    expect(html).not.toContain("<select");
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Exact money and FX-rate arithmetic for Certa.
+ * Exact money and FX-rate arithmetic for WeaveOS.
  *
  * Amounts are bigint minor units (6 decimals for USDC and EURC on Arc, matching the
  * ERC-20 interface — never the 18-decimal native gas view). Rates are bigint fixed-point

@@ -28,7 +28,7 @@ export function generateMetadata(): Metadata {
       template: `%s · ${name}`,
     },
     description:
-      "Institutional currency hedging for stablecoin payments. Lock USDC and EURC forward rates from 1 hour to 365 days with segregated on-chain escrow and 24/7 settlement, on testnet.",
+      "Institutional currency hedging for stablecoin payments. Lock USDC and EURC forward rates from 1 hour to 365 days with segregated on-chain escrow and 24/7 settlement.",
   };
 }
 
@@ -42,6 +42,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html
       lang={DEFAULT_LOCALE}
       data-theme="site"
+      // globals.css sets smooth scrolling; this lets Next turn it off during navigation, so a
+      // link clicked low on a page (the footer) opens the next page at its top.
+      data-scroll-behavior="smooth"
       className={`${geistSans.variable} ${geistMono.variable}`}
       suppressHydrationWarning
     >

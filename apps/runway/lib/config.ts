@@ -49,7 +49,12 @@ export function explorerFor(chainId: number): string | null {
   return chainId === c.chain.id ? (c.chain.explorerUrl ?? null) : null;
 }
 
+/** The configured chain's name as users see it ("Arc Testnet" shows as "Arc"). */
+export function chainLabel(name: string = appConfig().chain.name): string {
+  return name.replace(/\s*\btestnet\b/i, "").trim() || name;
+}
+
 /** Who the customer faces in every lock: the product's LockManager on the configured chain. */
 export function counterpartyLabel(name: string): string {
-  return `${name} LockManager · ${appConfig().chain.name}`;
+  return `${name} LockManager · ${chainLabel()}`;
 }

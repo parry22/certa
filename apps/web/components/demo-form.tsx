@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useRef, useState } from "react";
+import { Select } from "@certa/ui";
 import { requestInterest } from "../app/demo/actions";
 import { messages } from "../lib/i18n";
 import type { InterestState } from "../lib/interest";
@@ -149,17 +150,18 @@ export function DemoForm({ kind = "demo" }: { kind?: InterestKind }) {
           >
             {t.volume}
           </label>
-          <select
+          <Select
             id="d-volume"
             name="volume"
             value={volume}
-            onChange={(e) => setVolume(e.target.value)}
-            className="mt-1.5 h-11 w-full rounded-lg border border-white/[0.12] bg-[#0a0a0a] px-3.5 text-[14px] text-white outline-none focus:border-white/40"
-          >
-            <option value="$100k – $1M / mo">$100k – $1M / month</option>
-            <option value="$1M – $10M / mo">$1M – $10M / month</option>
-            <option value="$10M+ / mo">$10M+ / month</option>
-          </select>
+            onChange={setVolume}
+            containerClassName="mt-1.5"
+            options={[
+              { value: "$100k – $1M / mo", label: "$100k – $1M / month" },
+              { value: "$1M – $10M / mo", label: "$1M – $10M / month" },
+              { value: "$10M+ / mo", label: "$10M+ / month" },
+            ]}
+          />
         </div>
 
         <button type="submit" className="fyn-pill-light h-11 w-full justify-center">

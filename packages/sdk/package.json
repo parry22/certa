@@ -1,5 +1,5 @@
 {
-  "name": "@certa-fx/sdk",
+  "name": "@weaveos/sdk",
   "version": "0.2.0",
   "description": "TypeScript client for the WeaveOS API: guaranteed-rate USDC/EURC locks on Arc.",
   "license": "MIT",

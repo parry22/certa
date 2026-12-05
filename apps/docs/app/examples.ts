@@ -83,7 +83,7 @@ const TERMS = {
 
 const TERMS_LINE =
   "Rate 0.9162 EURC per USDC: 10,000 USDC delivered for 9,162 EURC on 2 Jan 2027, 14:00 UTC. " +
-  "Fee 30 USDC, partner markup 25 USDC, deposit 500 USDC. Counterparty: WeaveOS (testnet).";
+  "Fee 30 USDC, partner markup 25 USDC, deposit 500 USDC. Counterparty: WeaveOS.";
 
 const LOCK_BASE = {
   id: LOCK_ID,
@@ -153,7 +153,7 @@ export const EXAMPLES: Example[] = [
       ],
     },
     terms:
-      "Indicative. Each rate comes with its fee (30 USDC) and deposit (500 USDC); the date is now plus tenorSeconds (1 hour, 30 days). Counterparty: WeaveOS (testnet).",
+      "Indicative. Each rate comes with its fee (30 USDC) and deposit (500 USDC); the date is now plus tenorSeconds (1 hour, 30 days). Counterparty: WeaveOS.",
   },
   {
     method: "POST",

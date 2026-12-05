@@ -120,7 +120,7 @@ describe("apps/docs page text matches the spec", () => {
   });
 
   it("names only real headers", () => {
-    for (const [, h] of text.matchAll(/\b((?:Certa|X)-[A-Z][A-Za-z-]*)/g))
+    for (const [, h] of text.matchAll(/\b((?:WeaveOS|X)-[A-Z][A-Za-z-]*)/g))
       expect(HEADERS).toContain(h);
   });
 
@@ -133,7 +133,7 @@ describe("apps/docs page text matches the spec", () => {
       "maturitySeconds",
       "clientSpreadBps",
       "settlement-preview",
-      "X-Certa-Signature",
+      "X-WeaveOS-Signature",
       "lock.exited",
       "lock.matured",
     ]) {

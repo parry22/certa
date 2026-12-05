@@ -28,7 +28,7 @@
  *   WINDOW_PROOF_RPC_URL         the chain to check against (default CERTA_RPC_URL, else Arc
  *                                testnet's public RPC); read only, unless a wallet key is set
  *   WINDOW_PROOF_WALLET_KEY      optional: a funded wallet that signs its own transactions
- *                                (execution "unsigned"); without it, a Certa-held sandbox wallet
+ *                                (execution "unsigned"); without it, a WeaveOS-held sandbox wallet
  *                                (execution "managed") funded by the faucet
  *   WINDOW_PROOF_SIDE            sell_base (default: deliver USDC, receive EURC) or buy_base
  *   WINDOW_PROOF_NOTIONAL_MINOR  the USDC leg (default 3000000: 3 USDC)

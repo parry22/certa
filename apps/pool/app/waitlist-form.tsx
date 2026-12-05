@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useRef } from "react";
-import { Button, Input } from "@certa/ui";
+import { Button, Input, Select } from "@certa/ui";
 import { SAVED_MESSAGE, type WaitlistState } from "../lib/waitlist";
 import { joinWaitlist } from "./actions";
 
@@ -70,19 +70,15 @@ export function WaitlistForm() {
         <label htmlFor="volume" className="eyebrow">
           Capital you might deposit (optional)
         </label>
-        <select
+        <Select
           id="volume"
           name="volume"
           defaultValue=""
-          className="h-11 rounded-lg border border-white/[0.12] bg-paper px-3 text-[14px] text-ink outline-none focus:border-white/40"
-        >
-          <option value="">Prefer not to say</option>
-          {VOLUMES.map((v) => (
-            <option key={v} value={v}>
-              {v}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "Prefer not to say" },
+            ...VOLUMES.map((v) => ({ value: v, label: v })),
+          ]}
+        />
       </div>
       {/* Bots fill every field; people never see this one. */}
       <div aria-hidden="true" className="hidden">
@@ -96,9 +92,9 @@ export function WaitlistForm() {
       ) : null}
       <div className="flex flex-wrap items-center gap-4">
         <Button type="submit" disabled={pending}>
-          {pending ? "Sending…" : "Join the mainnet waitlist"}
+          {pending ? "Sending…" : "Get pool updates"}
         </Button>
-        <p className="text-[12px] text-ink-dim">We use your email only for the pool waitlist.</p>
+        <p className="text-[12px] text-ink-dim">We use your email only for pool updates.</p>
       </div>
     </form>
   );

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { productName } from "@certa/config";
-import { CertaError, type Lock, type SettlementPreview } from "@certa-fx/sdk";
+import { WeaveOSError, type Lock, type SettlementPreview } from "@weaveos/sdk";
 import { Money } from "@certa/ui";
 import { AutoRefresh } from "../../../../components/auto-refresh";
 import { ErrorNote } from "../../../../components/error-note";
@@ -32,7 +32,7 @@ export default async function LockPage({ params }: { params: Promise<{ id: strin
   try {
     lock = await certa.locks.get(id);
   } catch (e) {
-    if (e instanceof CertaError && e.code === "NOT_FOUND") notFound();
+    if (e instanceof WeaveOSError && e.code === "NOT_FOUND") notFound();
     return <ErrorNote error={toUserError(e)} />;
   }
 

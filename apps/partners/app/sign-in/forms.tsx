@@ -14,14 +14,14 @@ export function KeyForm({ next }: { next: string }) {
     <form action={action} className="flex flex-col gap-4">
       <input type="hidden" name="next" value={next} />
       <Input
-        label="Sandbox API key"
+        label="API key"
         name="apiKey"
         type="password"
         autoComplete="off"
         spellCheck={false}
         placeholder="sk_test_…"
         required
-        hint="Checked against the sandbox API, then kept in an httpOnly cookie on this server for 7 days."
+        hint="Checked against the API, then kept in an httpOnly cookie on this server for 7 days."
         error={state.error?.field === "apiKey" ? state.error.message : undefined}
       />
       {state.error && state.error.field !== "apiKey" ? <ErrorNote error={state.error} /> : null}
@@ -40,10 +40,10 @@ export function SignUpForm() {
     return (
       <div className="flex flex-col gap-4">
         <p className="text-[14px] text-ink-muted">
-          Sandbox organisation <span className="text-ink">{state.organisationName}</span> is ready,
-          and you are signed in with its key.
+          Organisation <span className="text-ink">{state.organisationName}</span> is ready, and you
+          are signed in with its key.
         </p>
-        <SecretOnce label="Your sandbox API key" value={state.secret} />
+        <SecretOnce label="Your API key" value={state.secret} />
         <div>
           <Link href="/overview" className="fyn-pill-light">
             <span>Continue to the dashboard</span>
@@ -77,12 +77,11 @@ export function SignUpForm() {
       {state.error && !state.error.field ? <ErrorNote error={state.error} /> : null}
       <div>
         <SubmitButton variant="secondary" pending="Creating…">
-          Create a sandbox account
+          Create an account
         </SubmitButton>
       </div>
       <p className="text-[12px] leading-relaxed text-ink-dim">
-        Sandbox only: test tokens on Arc testnet, no real money. At most 5 sign-ups an hour from one
-        address.
+        At most 5 sign-ups an hour from one address.
       </p>
     </form>
   );

@@ -4,7 +4,7 @@
  * defaulted from the chain's events (or `expired` if the quote ran out first).
  *
  * Execution: `unsigned` returns the transactions the customer's wallet signs; `managed` signs
- * them with the customer's Certa-held testnet wallet (sandbox only). A second lock from the
+ * them with the customer's WeaveOS-held testnet wallet (sandbox only). A second lock from the
  * same quote is impossible: `api_lock.quote_id` is unique and LockManager refuses a used nonce.
  *
  * Window locks (2026-12-04): a quote with a `windowStart` is created on WindowLockManager, and
@@ -414,7 +414,7 @@ export async function managedKey(
     throw new ApiError(
       422,
       "NOT_AVAILABLE_IN_MODE",
-      "Managed execution is a sandbox feature (testnet only). Use execution: unsigned.",
+      "Managed execution is a sandbox feature (sk_test_ keys only). Use execution: unsigned.",
       "execution",
     );
   }
@@ -484,7 +484,7 @@ export async function acceptQuote(
     },
   });
   if (!q || !q.customerId) throw notFound("quote");
-  // Managed execution sends from Certa's key inside this transaction, so the lock row and
+  // Managed execution sends from WeaveOS's key inside this transaction, so the lock row and
   // its idempotent answer commit together (decision P4: locks run in one transaction with
   // their idempotency record). If the database step fails after the send, both roll back
   // and the router frees the Idempotency-Key. The chain refuses a second lock for the same

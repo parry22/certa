@@ -291,9 +291,6 @@ importers:
 
   apps/partners:
     dependencies:
-      '@certa-fx/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@certa/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -303,6 +300,9 @@ importers:
       '@certa/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@weaveos/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       next:
         specifier: 16.4.6
         version: 16.4.6(@opentelemetry/api@1.10.0)(@playwright/test@1.57.0)(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -383,9 +383,6 @@ importers:
 
   apps/runway:
     dependencies:
-      '@certa-fx/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@certa/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -395,6 +392,9 @@ importers:
       '@certa/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@weaveos/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       next:
         specifier: 16.4.6
         version: 16.4.6(@opentelemetry/api@1.10.0)(@playwright/test@1.57.0)(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -429,9 +429,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@certa-fx/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@certa/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -450,6 +447,9 @@ importers:
       '@next/mdx':
         specifier: 16.4.6
         version: 16.4.6(@mdx-js/loader@3.1.1(supports-color@10.2.2))(@mdx-js/react@3.1.1(@types/react@19.3.3)(react@19.3.1))
+      '@weaveos/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       next:
         specifier: 16.4.6
         version: 16.4.6(@opentelemetry/api@1.10.0)(@playwright/test@1.57.0)(@types/node@22.20.7)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -501,7 +501,7 @@ importers:
 
   docs/samples:
     dependencies:
-      '@certa-fx/sdk':
+      '@weaveos/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
     devDependencies:
@@ -517,10 +517,10 @@ importers:
 
   examples/invoicing:
     dependencies:
-      '@certa-fx/sdk':
+      '@weaveos/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
-      '@certa-fx/widget':
+      '@weaveos/widget':
         specifier: workspace:*
         version: link:../../packages/widget
     devDependencies:
@@ -536,7 +536,7 @@ importers:
 
   examples/payroll-planner:
     dependencies:
-      '@certa-fx/sdk':
+      '@weaveos/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
     devDependencies:
@@ -822,12 +822,12 @@ importers:
 
   scripts/metrics:
     dependencies:
-      '@certa-fx/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@certa/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@weaveos/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       viem:
         specifier: 2.58.8
         version: 2.58.8(typescript@6.0.3)(zod@4.6.7)
@@ -896,12 +896,12 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@certa-fx/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@certa/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig
+      '@weaveos/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10

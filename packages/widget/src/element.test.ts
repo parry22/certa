@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CertaLockButton, defineLockButton, formatMinor, shortRate } from "./element.js";
+import { WeaveOSLockButton, defineLockButton, formatMinor, shortRate } from "./element.js";
 
 const quote = {
   id: "q1",
@@ -38,7 +38,7 @@ async function settle() {
 }
 
 function mount(attrs: Record<string, string> = {}) {
-  const el = document.createElement("certa-lock-button") as CertaLockButton;
+  const el = document.createElement("weaveos-lock-button") as WeaveOSLockButton;
   const all = {
     "api-url": "https://api.test/",
     token: "ct_test_abc",
@@ -51,7 +51,7 @@ function mount(attrs: Record<string, string> = {}) {
   return el;
 }
 
-const text = (el: CertaLockButton) => el.shadowRoot!.textContent!.replace(/\s+/g, " ");
+const text = (el: WeaveOSLockButton) => el.shadowRoot!.textContent!.replace(/\s+/g, " ");
 
 describe("formatMinor", () => {
   it("shows two decimals, rounded down, without floats", () => {
@@ -70,7 +70,7 @@ describe("shortRate", () => {
   });
 });
 
-describe("<certa-lock-button>", () => {
+describe("<weaveos-lock-button>", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     defineLockButton();
@@ -93,7 +93,7 @@ describe("<certa-lock-button>", () => {
     fetchMock.mockResolvedValueOnce(respond(201, quote));
     const el = mount({
       tenor: "3600",
-      counterparty: "WeaveOS (testnet)",
+      counterparty: "WeaveOS",
       "terms-url": "https://t.test",
     });
     await settle();
@@ -112,7 +112,7 @@ describe("<certa-lock-button>", () => {
     expect(t).toContain("9.18 EURC");
     expect(t).toContain("0.9180 EURC per USDC");
     expect(t).toContain("10.00 USDC");
-    expect(t).toContain("Locked with WeaveOS (testnet)");
+    expect(t).toContain("Locked with WeaveOS");
     expect(el.shadowRoot!.querySelector("a")!.getAttribute("href")).toBe("https://t.test");
     expect(el.shadowRoot!.querySelector("button")!.textContent).toBe("Lock rate");
   });
@@ -123,7 +123,7 @@ describe("<certa-lock-button>", () => {
     const onLocked = vi.fn();
     el.onLocked = onLocked;
     const events: CustomEvent[] = [];
-    document.addEventListener("certa-locked", (e) => events.push(e as CustomEvent));
+    document.addEventListener("weaveos-locked", (e) => events.push(e as CustomEvent));
     await settle();
     el.shadowRoot!.querySelector("button")!.click();
     await settle();
@@ -156,7 +156,7 @@ describe("<certa-lock-button>", () => {
     fetchMock.mockResolvedValueOnce(respond(201, quote)).mockResolvedValueOnce(respond(201, lock));
     const el = mount({ execution: "unsigned" });
     const errors: CustomEvent[] = [];
-    el.addEventListener("certa-error", (e) => errors.push(e as CustomEvent));
+    el.addEventListener("weaveos-error", (e) => errors.push(e as CustomEvent));
     await settle();
     el.shadowRoot!.querySelector("button")!.click();
     await settle();
@@ -172,7 +172,7 @@ describe("<certa-lock-button>", () => {
       .mockResolvedValueOnce(respond(201, quote));
     const el = mount();
     const errors: CustomEvent[] = [];
-    el.addEventListener("certa-error", (e) => errors.push(e as CustomEvent));
+    el.addEventListener("weaveos-error", (e) => errors.push(e as CustomEvent));
     await settle();
     expect(errors[0]!.detail).toEqual({ code: "KYB_REQUIRED", message: "Finish KYB first." });
     expect(text(el)).toContain("Finish KYB first.");

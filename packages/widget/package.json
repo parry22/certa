@@ -1,11 +1,11 @@
 {
-  "name": "@certa-fx/widget",
+  "name": "@weaveos/widget",
   "version": "0.2.0",
   "description": "The WeaveOS Lock button: a guaranteed-rate USDC/EURC lock in your checkout or invoice page.",
   "license": "MIT",
   "type": "module",
   "sideEffects": [
-    "./dist/certa-widget.js",
+    "./dist/weaveos-widget.js",
     "./dist/element.js",
     "./dist/index.js"
   ],
@@ -18,7 +18,7 @@
       "types": "./dist/react.d.ts",
       "default": "./dist/react.js"
     },
-    "./script": "./dist/certa-widget.js"
+    "./script": "./dist/weaveos-widget.js"
   },
   "files": [
     "dist",

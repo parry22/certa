@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { Button, Input, Money } from "@certa/ui";
+import { Button, Input, Money, Select } from "@certa/ui";
 import { lockQuote, requestQuote } from "../../actions";
 import { Countdown } from "../../../components/countdown";
 import { ErrorNote } from "../../../components/error-note";
@@ -270,21 +270,15 @@ export function NewLockForm({
                 <label htmlFor="maturity-hour" className="eyebrow">
                   Hour
                 </label>
-                <select
+                <Select
                   id="maturity-hour"
-                  value={hour}
-                  onChange={(e) => {
-                    setHour(Number(e.target.value));
+                  value={String(hour)}
+                  onChange={(v) => {
+                    setHour(Number(v));
                     changed();
                   }}
-                  className={fieldClass}
-                >
-                  {HOURS.map((h) => (
-                    <option key={h} value={h}>
-                      {pad(h)}:00
-                    </option>
-                  ))}
-                </select>
+                  options={HOURS.map((h) => ({ value: String(h), label: `${pad(h)}:00` }))}
+                />
               </div>
               <p className="text-[12px] text-ink-dim sm:col-span-2">
                 In your time zone
@@ -341,7 +335,7 @@ export function NewLockForm({
               t={quote}
               eyebrow={`Firm quote · ${left > 0 ? "valid" : "expired"}`}
               counterparty={quote.counterparty}
-              note="The deposit and fee are paid in USDC from your sandbox wallet when the lock is created. The deposit comes back at settlement."
+              note="The deposit and fee are paid in USDC from your managed wallet when the lock is created. The deposit comes back at settlement."
               extra={
                 quote.windowStart
                   ? [
@@ -373,9 +367,9 @@ export function NewLockForm({
               </dl>
               {short ? (
                 <p className="mt-3 text-[13px] text-caution">
-                  Your wallet holds less test USDC than this lock needs upfront.{" "}
+                  Your wallet holds less USDC than this lock needs upfront.{" "}
                   <Link href="/account" className="underline underline-offset-4">
-                    Use the faucet
+                    Fund your wallet
                   </Link>{" "}
                   or lock a smaller amount.
                 </p>

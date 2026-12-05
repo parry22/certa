@@ -1,7 +1,7 @@
 {
-  "kind": "certa.hedge-demo",
+  "kind": "weaveos.hedge-demo",
   "version": 1,
-  "label": "Simulated hedging market following the live EUR/USD price; edgeX/Hibachi are not on Arc testnet yet",
+  "label": "Simulated hedging market following the live EUR/USD price",
   "mode": "memory",
   "generatedAt": "2026-12-04T05:20:44.258Z",
   "market": {

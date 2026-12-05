@@ -129,7 +129,6 @@ test("calculators show fee, deposit, maturity date and counterparty, labelled wh
     await page.goto(path);
     const body = page.locator("main");
     await expect(body).toContainText("Counterparty");
-    await expect(body).toContainText("(testnet)");
     await expect(body).toContainText("Maturity Date");
     await expect(body).toContainText("indicative, API unavailable, before forward points");
   }
@@ -163,17 +162,14 @@ test("the home calculator takes days ahead from 1 to 365, with 7/30/60 quick pic
   await expect(figure.locator("figcaption")).toContainText("ECB");
 });
 
-test("the hero offers the brief's three paths; Book a demo stays in the header", async ({
-  page,
-}) => {
+test("the hero offers two paths; Book a demo stays in the header", async ({ page }) => {
   await page.goto("/");
   const hero = page.locator("section[aria-labelledby=hero-title]");
   await expect(hero.locator("h1")).toContainText("FX hedging,");
   await expect(hero.locator("h1")).toContainText("settled on-chain");
   const hrefs: Record<string, RegExp> = {
-    "Lock your runway": /\/new$/,
-    "Get a sandbox key": /\/signup$/,
-    "Join the pool waitlist": /\/#waitlist$/,
+    "Lock a rate": /\/new$/,
+    "Get API keys": /\/signup$/,
   };
   for (const [name, href] of Object.entries(hrefs)) {
     await expect(hero.getByRole("link", { name })).toHaveAttribute("href", href);

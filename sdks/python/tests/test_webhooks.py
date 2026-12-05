@@ -3,7 +3,7 @@ import hmac
 
 import pytest
 
-from certa import construct_event, verify_webhook
+from weaveos import construct_event, verify_webhook
 
 BODY = '{"id":"e1","type":"lock.settled","data":{"id":"l1"}}'
 T = 1_796_292_000

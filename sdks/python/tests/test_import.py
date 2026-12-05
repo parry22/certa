@@ -8,7 +8,7 @@ import pytest
 def test_imports_without_typing_extensions(monkeypatch):
     # pyproject installs typing-extensions only on Python < 3.11.
     monkeypatch.setitem(sys.modules, "typing_extensions", None)
-    for name in [m for m in sys.modules if m == "certa" or m.startswith("certa.")]:
+    for name in [m for m in sys.modules if m == "weaveos" or m.startswith("weaveos.")]:
         monkeypatch.delitem(sys.modules, name)
-    certa = importlib.import_module("certa")
-    assert certa.Certa
+    weaveos = importlib.import_module("weaveos")
+    assert weaveos.WeaveOS

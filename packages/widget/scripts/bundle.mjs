@@ -1,11 +1,11 @@
 /* global console, process */
-// The script-tag build: one minified file that defines <certa-lock-button>, and the size budget
+// The script-tag build: one minified file that defines <weaveos-lock-button>, and the size budget
 // (decision X10: under 30 KB, aiming for 15 KB, gzipped).
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 
-const out = "dist/certa-widget.js";
+const out = "dist/weaveos-widget.js";
 await build({
   entryPoints: ["src/index.ts"],
   bundle: true,

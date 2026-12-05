@@ -105,7 +105,7 @@ await guard([lifecycle, confirmation, hooks], async (saved) => {
     );
     throw new Error("wallet underfunded");
   }
-  const customerId = await ensureCustomer(api, wallet.address, "Certa metrics");
+  const customerId = await ensureCustomer(api, wallet.address, "WeaveOS metrics");
   log(`customer ${customerId}, wallet ${wallet.address}`);
 
   // One allowance each for the whole run: LockManager takes deposits and fees, Settlement the

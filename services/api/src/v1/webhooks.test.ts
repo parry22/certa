@@ -168,10 +168,10 @@ describe("webhooks in the spec", () => {
     }
   });
 
-  it("documents the Certa-Signature header the worker sends", () => {
+  it("documents the WeaveOS-Signature header the worker sends", () => {
     const param = (
       spec.components as { parameters: Record<string, { schema: { pattern: string } }> }
-    ).parameters.CertaSignature!;
+    ).parameters.WeaveOSSignature!;
     const header = sign(["whsec_a", "whsec_b"], "{}", T);
     expect(header).toMatch(new RegExp(param.schema.pattern));
     expect(sign(["whsec_a"], "{}", T)).toMatch(new RegExp(param.schema.pattern));
@@ -285,7 +285,7 @@ describe.skipIf(!url)("/v1 webhooks and events", { timeout: 30_000 }, () => {
     const k = await h.post(
       "/v1/api-keys",
       { name: "reader", scopes: ["read"] },
-      { cookie: p.cookie, "certa-organisation": p.orgId },
+      { cookie: p.cookie, "weaveos-organisation": p.orgId },
     );
     const reader = { authorization: `Bearer ${k.json().secret as string}` };
     const res = await h.post("/v1/webhooks", hook(), reader);

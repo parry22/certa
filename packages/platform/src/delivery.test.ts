@@ -51,7 +51,7 @@ describe.skipIf(!url)("webhook delivery worker", { timeout: 30_000 }, () => {
       req.on("end", () => {
         received.push({
           path: req.url ?? "",
-          sig: String(req.headers["certa-signature"]),
+          sig: String(req.headers["weaveos-signature"]),
           body,
           json: JSON.parse(body) as { id: string },
         });

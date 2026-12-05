@@ -101,7 +101,7 @@ await guard([rec], async () => {
   }
 
   // ---- 2. A lock opened before the pause.
-  const customerId = await ensureCustomer(api, wallet.address, "Certa metrics");
+  const customerId = await ensureCustomer(api, wallet.address, "WeaveOS metrics");
   await wallet.ensureAllowance(chain.addr.usdc, chain.addr.lockManager, notional, notional * 100n);
   await wallet.ensureAllowance(chain.addr.usdc, chain.addr.settlement, notional, notional * 100n);
   const q = await quote(api, pacer, { customerId, side: "sell_base", usdcNotional: notional });

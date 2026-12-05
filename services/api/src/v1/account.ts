@@ -1,5 +1,5 @@
 /**
- * Account routes for Certa's own apps (decision P4): Google sign-in (magic links are kept but
+ * Account routes for WeaveOS's own apps (decision P4): Google sign-in (magic links are kept but
  * have no email sender), the session, the signed-in user, organisations and API keys. API keys
  * cannot reach these: a leaked key can never mint another key.
  */

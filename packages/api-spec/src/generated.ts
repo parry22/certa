@@ -56,7 +56,7 @@ export interface paths {
      * Accept a quote and create the lock
      * @description `execution: unsigned` returns the transactions the customer's wallet signs (approve the
      *     deposit and fee, then `createLock`); the lock becomes `active` when the chain confirms it.
-     *     `execution: managed` signs with a WeaveOS-held testnet wallet (sandbox only). Needs the
+     *     `execution: managed` signs with a WeaveOS-held sandbox wallet (sandbox only). Needs the
      *     `lock` scope.
      */
     post: operations["createLock"];
@@ -440,7 +440,7 @@ export interface paths {
      * Email a sign-in link (WeaveOS's own apps)
      * @description Always answers 202, whether or not the address has an account. Google sign-in
      *     (`POST /v1/auth/google`) replaced it: this route and `POST /v1/auth/session` answer
-     *     `503 UNAVAILABLE` unless the API runs with `CERTA_MAGIC_LINK=1`.
+     *     `503 UNAVAILABLE` unless the API runs with `WEAVEOS_MAGIC_LINK=1`.
      */
     post: operations["requestMagicLink"];
     delete?: never;
@@ -460,7 +460,7 @@ export interface paths {
     put?: never;
     /**
      * Exchange a sign-in link token for a session cookie
-     * @description `503 UNAVAILABLE` unless magic-link sign-in is switched on (`CERTA_MAGIC_LINK=1`); use
+     * @description `503 UNAVAILABLE` unless magic-link sign-in is switched on (`WEAVEOS_MAGIC_LINK=1`); use
      *     `POST /v1/auth/google`.
      */
     post: operations["createSession"];
@@ -603,8 +603,8 @@ export interface paths {
     /**
      * Get a sandbox API key, no sign-in
      * @description Sandbox only. Makes an organisation in test mode and an `sk_test_` key with every scope,
-     *     and returns the key once. No business checks: the sandbox runs on Arc testnet with test
-     *     tokens. At most 5 sign-ups an hour from one address.
+     *     and returns the key once. No business checks: sandbox keys never move real money. At
+     *     most 5 sign-ups an hour from one address.
      */
     post: operations["sandboxSignup"];
     delete?: never;
@@ -624,7 +624,7 @@ export interface paths {
     put?: never;
     /**
      * Send test USDC (and EURC if asked) to a wallet
-     * @description Sandbox only. Sends test USDC on Arc testnet to one of your customers' wallets (their
+     * @description Sandbox only. Sends test USDC to one of your customers' wallets (their
      *     WeaveOS-held sandbox wallet by default), and test EURC too when `eurc` is true (only
      *     `buy_base` locks need EURC). The grant depends on the deployment: 5 USDC and 5 EURC in
      *     the hosted sandbox (15 of each by default); the answer says what was sent. Once per
@@ -681,8 +681,8 @@ export interface paths {
      * Time travel a lock to maturity or past its grace
      * @description Sandbox only. Moves the lock's maturity to now (`to: maturity`), so it can be settled
      *     at once, or to before its default grace (`to: grace_end`), so WeaveOS defaults it within
-     *     a minute unless it is settled first. Nobody can move Arc testnet's clock: the sandbox's
-     *     own contracts move the lock's maturity instead.
+     *     a minute unless it is settled first. Nobody can move the chain's clock: the sandbox's own
+     *     contracts move the lock's maturity instead.
      *
      *     A window lock moves its window with its maturity (the window keeps its length), and has
      *     two more targets: `window_start` opens the window now, `mid_window` puts now halfway
@@ -848,9 +848,9 @@ export interface paths {
     };
     /**
      * The simulated hedging market
-     * @description Sandbox only. edgeX and Hibachi are not on Arc testnet yet, so the sandbox hedges at a
-     *     simulated venue whose price follows the live EUR/USD price (Coinbase's spot price, the
-     *     ECB reference rate when Coinbase is down), polled at most once a minute. An operator can
+     * @description Sandbox only. The sandbox hedges at a simulated venue whose price follows the live
+     *     EUR/USD price (Coinbase's spot price, the ECB reference rate when Coinbase is down),
+     *     polled at most once a minute. An operator can
      *     move EUR on top of it, shock it, or freeze it as stale (`POST /v1/sandbox/market`):
      *     quotes, the on-chain stand-in feeds and the hedge fills all follow. Public: no key.
      *     `422 NOT_AVAILABLE_IN_MODE` when the sandbox runs on the scripted mock prices instead.
@@ -964,7 +964,7 @@ export interface webhooks {
     /**
      * A quote expired unused
      * @description An accepted quote (a `pending` lock) ran out before the chain saw the lock; the lock is now `expired`. `data` is the Quote, with status `expired`.
-     *     Delivered to each enabled endpoint subscribed to `quote.expired`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `quote.expired`, signed with `WeaveOS-Signature`.
      */
     post: operations["quoteExpiredWebhook"];
     delete?: never;
@@ -985,7 +985,7 @@ export interface webhooks {
     /**
      * A lock is active on-chain
      * @description The chain confirmed the lock: it is `active`, with its on-chain id and creation transaction in `chain`. `data` is the Lock.
-     *     Delivered to each enabled endpoint subscribed to `lock.created`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `lock.created`, signed with `WeaveOS-Signature`.
      */
     post: operations["lockCreatedWebhook"];
     delete?: never;
@@ -1006,7 +1006,7 @@ export interface webhooks {
     /**
      * A lock matures soon
      * @description Sent 3 days and 1 day before the lock's maturity (once only when a lock starts inside both windows), as a reminder to have the delivery amount ready and approved for Settlement. `data` is the Lock.
-     *     Delivered to each enabled endpoint subscribed to `lock.maturing`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `lock.maturing`, signed with `WeaveOS-Signature`.
      */
     post: operations["lockMaturingWebhook"];
     delete?: never;
@@ -1027,7 +1027,7 @@ export interface webhooks {
     /**
      * A lock settled
      * @description The customer delivered and received the locked amount; the deposit went back. `data` is the Lock, `settled`.
-     *     Delivered to each enabled endpoint subscribed to `lock.settled`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `lock.settled`, signed with `WeaveOS-Signature`.
      */
     post: operations["lockSettledWebhook"];
     delete?: never;
@@ -1048,7 +1048,7 @@ export interface webhooks {
     /**
      * A lock was cancelled early
      * @description The early exit went through on-chain. `data` is the Lock, `cancelled`.
-     *     Delivered to each enabled endpoint subscribed to `lock.cancelled`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `lock.cancelled`, signed with `WeaveOS-Signature`.
      */
     post: operations["lockCancelledWebhook"];
     delete?: never;
@@ -1069,7 +1069,7 @@ export interface webhooks {
     /**
      * A lock defaulted
      * @description The customer did not deliver by the end of the grace period after maturity, so the lock closed against its deposit. `data` is the Lock, `defaulted`.
-     *     Delivered to each enabled endpoint subscribed to `lock.defaulted`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `lock.defaulted`, signed with `WeaveOS-Signature`.
      */
     post: operations["lockDefaultedWebhook"];
     delete?: never;
@@ -1090,7 +1090,7 @@ export interface webhooks {
     /**
      * Part of a window lock settled early
      * @description The chain confirmed a drawdown of a window lock. `data` is the Lock, with `window` holding what is left, and `drawdown` the amounts that moved. Drawing everything that is left is followed by `lock.settled`.
-     *     Delivered to each enabled endpoint subscribed to `lock.drawdown`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `lock.drawdown`, signed with `WeaveOS-Signature`.
      */
     post: operations["lockDrawdownWebhook"];
     delete?: never;
@@ -1111,7 +1111,7 @@ export interface webhooks {
     /**
      * A lock's deposit no longer covers its mark
      * @description The lock's mark-to-market loss against the customer has reached 80% of its deposit. A warning only (deposits are fixed): sent once, and again only after the loss has fallen below 60% and risen back. `data` is the Lock.
-     *     Delivered to each enabled endpoint subscribed to `deposit.low`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `deposit.low`, signed with `WeaveOS-Signature`.
      */
     post: operations["depositLowWebhook"];
     delete?: never;
@@ -1132,7 +1132,7 @@ export interface webhooks {
     /**
      * A customer's business checks were decided
      * @description KYB was approved (and the customer's wallets approved on-chain) or rejected. `data` is the Customer, with the new `kybStatus`.
-     *     Delivered to each enabled endpoint subscribed to `customer.kyb_updated`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `customer.kyb_updated`, signed with `WeaveOS-Signature`.
      */
     post: operations["customerKybUpdatedWebhook"];
     delete?: never;
@@ -1153,7 +1153,7 @@ export interface webhooks {
     /**
      * A hedge rule locked a payment
      * @description A run of a `managed` rule quoted and locked its payment: `outcome` is `ok` and `lockId` is the lock (then `lock.created` follows once the chain confirms it). `data` is the HedgeRuleRun.
-     *     Delivered to each enabled endpoint subscribed to `hedge_rule.fired`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.fired`, signed with `WeaveOS-Signature`.
      */
     post: operations["hedgeRuleFiredWebhook"];
     delete?: never;
@@ -1174,7 +1174,7 @@ export interface webhooks {
     /**
      * A hedge rule's run did not lock
      * @description A run ended without a lock: `outcome` is `refused` (a limit, the pause, a stale price, KYB, a payment missed while the scheduler was down…) or `failed` (the chain refused, or tries ran out), with `errorCode` and `reason`. It is not retried; the rule carries on with the next payment. `data` is the HedgeRuleRun.
-     *     Delivered to each enabled endpoint subscribed to `hedge_rule.failed`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.failed`, signed with `WeaveOS-Signature`.
      */
     post: operations["hedgeRuleFailedWebhook"];
     delete?: never;
@@ -1195,7 +1195,7 @@ export interface webhooks {
     /**
      * A notify rule's payment is due to be hedged
      * @description A run of a `notify` rule: nothing was quoted or locked. `targetAmount` (in `amountCurrency`) is the share to hedge and `paymentAt` the date the lock should mature; quote and lock as usual. `data` is the HedgeRuleRun.
-     *     Delivered to each enabled endpoint subscribed to `hedge_rule.due`, signed with `Certa-Signature`.
+     *     Delivered to each enabled endpoint subscribed to `hedge_rule.due`, signed with `WeaveOS-Signature`.
      */
     post: operations["hedgeRuleDueWebhook"];
     delete?: never;
@@ -1482,7 +1482,7 @@ export interface components {
        */
       wallets: components["schemas"]["Address"][];
       /**
-       * @description Sandbox only. WeaveOS creates a testnet wallet for the customer, for `execution: managed`.
+       * @description Sandbox only. WeaveOS creates a sandbox wallet for the customer, for `execution: managed`.
        * @default false
        */
       managedWallet: boolean;
@@ -2102,7 +2102,7 @@ export interface components {
      *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
      *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
      */
-    CertaSignature: string;
+    WeaveOSSignature: string;
     Limit: number;
     StartingAfter: components["schemas"]["Uuid"];
   };
@@ -2119,7 +2119,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2154,7 +2154,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2193,7 +2193,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2224,7 +2224,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2272,7 +2272,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2305,7 +2305,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2337,7 +2337,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2376,7 +2376,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2416,7 +2416,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2450,7 +2450,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2490,7 +2490,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2521,7 +2521,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2554,7 +2554,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2586,7 +2586,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2628,7 +2628,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2659,7 +2659,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2688,7 +2688,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2719,7 +2719,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2752,7 +2752,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2784,7 +2784,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2820,7 +2820,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2856,7 +2856,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -2885,7 +2885,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2917,7 +2917,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -2952,7 +2952,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3035,7 +3035,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Signed in. The session is in the `certa_session` cookie. */
+      /** @description Signed in. The session is in the `weaveos_session` cookie. */
       201: {
         headers: {
           [name: string]: unknown;
@@ -3098,7 +3098,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Signed in. The session is in the `certa_session` cookie. */
+      /** @description Signed in. The session is in the `weaveos_session` cookie. */
       201: {
         headers: {
           [name: string]: unknown;
@@ -3179,7 +3179,7 @@ export interface operations {
       query?: never;
       header: {
         /** @description Session calls only. Which of the user's organisations to act in. */
-        "Certa-Organisation": components["parameters"]["Organisation"];
+        "WeaveOS-Organisation": components["parameters"]["Organisation"];
       };
       path?: never;
       cookie?: never;
@@ -3210,7 +3210,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Session calls only. Which of the user's organisations to act in. */
-        "Certa-Organisation": components["parameters"]["Organisation"];
+        "WeaveOS-Organisation": components["parameters"]["Organisation"];
       };
       path?: never;
       cookie?: never;
@@ -3246,7 +3246,7 @@ export interface operations {
       query?: never;
       header: {
         /** @description Session calls only. Which of the user's organisations to act in. */
-        "Certa-Organisation": components["parameters"]["Organisation"];
+        "WeaveOS-Organisation": components["parameters"]["Organisation"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3278,7 +3278,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -3350,7 +3350,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -3396,7 +3396,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -3432,7 +3432,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3474,7 +3474,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -3517,7 +3517,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3555,7 +3555,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -3586,7 +3586,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path?: never;
       cookie?: never;
@@ -3620,7 +3620,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3652,7 +3652,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3688,7 +3688,7 @@ export interface operations {
       query?: never;
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3721,7 +3721,7 @@ export interface operations {
       };
       header?: {
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3755,7 +3755,7 @@ export interface operations {
         /** @description A unique value per intended operation (for example a UUID), kept 24 hours. */
         "Idempotency-Key": components["parameters"]["IdempotencyKey"];
         /** @description Platform admins only. The organisation to act for; every such call is audited. */
-        "Certa-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
+        "WeaveOS-On-Behalf-Of"?: components["parameters"]["OnBehalfOf"];
       };
       path: {
         id: components["parameters"]["Id"];
@@ -3947,7 +3947,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -3984,7 +3984,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4021,7 +4021,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4058,7 +4058,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4095,7 +4095,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4132,7 +4132,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4169,7 +4169,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4206,7 +4206,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4243,7 +4243,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4280,7 +4280,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4317,7 +4317,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;
@@ -4354,7 +4354,7 @@ export interface operations {
          *     and check the raw body before parsing it. The SDKs do this: `verifyWebhook` /
          *     `constructEvent` (TypeScript), `verify_webhook` / `construct_event` (Python).
          */
-        "Certa-Signature": components["parameters"]["CertaSignature"];
+        "WeaveOS-Signature": components["parameters"]["WeaveOSSignature"];
       };
       path?: never;
       cookie?: never;

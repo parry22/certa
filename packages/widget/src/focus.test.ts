@@ -2,7 +2,7 @@
 // Keyboard focus and screen-reader announcements across state changes. The widget re-quotes
 // about every 28 seconds; a keyboard user on "Lock rate" (or any other control) must stay there.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type CertaLockButton, defineLockButton } from "./element.js";
+import { type WeaveOSLockButton, defineLockButton } from "./element.js";
 
 const base = {
   rate: "0.918",
@@ -47,7 +47,7 @@ function quotes() {
 }
 
 function mount(attrs: Record<string, string> = {}) {
-  const el = document.createElement("certa-lock-button") as CertaLockButton;
+  const el = document.createElement("weaveos-lock-button") as WeaveOSLockButton;
   const all = {
     "api-url": "https://api.test",
     token: "ct_test_abc",
@@ -61,14 +61,14 @@ function mount(attrs: Record<string, string> = {}) {
   return el;
 }
 
-const root = (el: CertaLockButton) => el.shadowRoot!;
-const button = (el: CertaLockButton) => root(el).querySelector("button")!;
-const liveRegion = (el: CertaLockButton) => root(el).querySelector('[role="status"]')!;
+const root = (el: WeaveOSLockButton) => el.shadowRoot!;
+const button = (el: WeaveOSLockButton) => root(el).querySelector("button")!;
+const liveRegion = (el: WeaveOSLockButton) => root(el).querySelector('[role="status"]')!;
 /** The guaranteed amount on show (the shadow root may keep other views hidden). */
-const amount = (el: CertaLockButton) =>
+const amount = (el: WeaveOSLockButton) =>
   [...root(el).querySelectorAll(".amount")].find((n) => !n.closest("[hidden]"))?.textContent;
 
-describe("<certa-lock-button> focus across updates", () => {
+describe("<weaveos-lock-button> focus across updates", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     defineLockButton();

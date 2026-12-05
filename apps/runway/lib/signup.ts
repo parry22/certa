@@ -1,11 +1,11 @@
 /**
- * POST /v1/sandbox/signup from this app's server. The SDK's `Certa.signup` sends neither the
+ * POST /v1/sandbox/signup from this app's server. The SDK's `WeaveOS.signup` sends neither the
  * visitor's address nor a timeout: hosted, every visitor would then share this server's
  * address and so the API's 5 sign-ups an hour, and a hung API would hang the form. This sends
  * the visitor's IP as X-Forwarded-For (the API believes it only from addresses in its
  * API_TRUST_PROXY), one Idempotency-Key per submission, and gives up after `timeoutMs`.
  */
-import { CertaError, type SandboxAccount } from "@certa-fx/sdk";
+import { WeaveOSError, type SandboxAccount } from "@weaveos/sdk";
 
 export async function sandboxSignup(
   baseUrl: string,
@@ -34,12 +34,12 @@ export async function sandboxSignup(
     });
   } catch (e) {
     const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
-    throw new CertaError({
+    throw new WeaveOSError({
       status: 0,
       code: timedOut ? "TIMEOUT" : "NETWORK_ERROR",
-      message: timedOut ? "The sandbox API did not answer in time." : "Cannot reach the API.",
+      message: timedOut ? "The API did not answer in time." : "Cannot reach the API.",
     });
   }
-  if (!res.ok) throw await CertaError.from(res);
+  if (!res.ok) throw await WeaveOSError.from(res);
   return (await res.json()) as SandboxAccount;
 }

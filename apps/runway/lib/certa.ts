@@ -5,7 +5,7 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { Certa, CertaError, type Me } from "@certa-fx/sdk";
+import { WeaveOS, WeaveOSError, type Me } from "@weaveos/sdk";
 import { configuredUrl } from "./hosting";
 
 export const KEY_COOKIE = "certa_app_key";
@@ -29,13 +29,13 @@ export function appOrigin(): string {
   );
 }
 
-export function clientFor(apiKey: string): Certa {
-  return new Certa({ apiKey, baseUrl: apiUrl() });
+export function clientFor(apiKey: string): WeaveOS {
+  return new WeaveOS({ apiKey, baseUrl: apiUrl() });
 }
 
 /** A client for a Google session, acting in `organisation` (none: account routes only). */
-export function sessionClient(token: string, organisation?: string): Certa {
-  return new Certa({
+export function sessionClient(token: string, organisation?: string): WeaveOS {
+  return new WeaveOS({
     session: { token, ...(organisation ? { organisation } : {}) },
     baseUrl: apiUrl(),
   });
@@ -74,7 +74,7 @@ export const googleSession = cache(
       me = await sessionClient(token).account.me();
     } catch (e) {
       // Expired or revoked: signed out. Anything else is an error worth showing.
-      if (e instanceof CertaError && e.status === 401) return null;
+      if (e instanceof WeaveOSError && e.status === 401) return null;
       throw e;
     }
     const chosen = jar.get(ORG_COOKIE)?.value;
@@ -83,7 +83,7 @@ export const googleSession = cache(
 );
 
 /** The client for this request: a Google session in its organisation, or the key. */
-export async function getCerta(): Promise<Certa | null> {
+export async function getCerta(): Promise<WeaveOS | null> {
   const g = await googleSession();
   if (g?.organisation) return sessionClient(g.token, g.organisation.id);
   const key = await readKey();
@@ -91,7 +91,7 @@ export async function getCerta(): Promise<Certa | null> {
 }
 
 /** The client for this request, or a redirect to sign-in (or to choose an organisation). */
-export async function requireCerta(next = "/locks"): Promise<Certa> {
+export async function requireCerta(next = "/locks"): Promise<WeaveOS> {
   const certa = await getCerta();
   if (certa) return certa;
   const to = encodeURIComponent(next);

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CodeTabs } from "../../components/code-tabs";
 import { quickstartSamples } from "../../lib/content";
-import { SANDBOX_API_URL } from "../../lib/site";
+import { PRODUCT, SANDBOX_API_URL } from "../../lib/site";
 
 export const metadata: Metadata = { title: "Quickstart" };
 export const dynamic = "force-static";
@@ -14,15 +14,15 @@ export default function Quickstart() {
       <h1 className="text-4xl font-normal tracking-[-0.035em]">Quickstart</h1>
       <p>
         In about ten minutes: a customer, test funds, a guaranteed rate for 3 USDC, a lock,
-        settlement, and the <code>lock.settled</code> event. Everything runs in the sandbox on Arc
-        testnet with test tokens.
+        settlement, and the <code>lock.settled</code> event. Everything runs in the sandbox, with
+        test funds.
       </p>
       <h2>1. Get a key</h2>
       <p>
-        <Link href="/signup">Get a sandbox key</Link>, then set two variables:
+        <Link href="/signup">Get an API key</Link>, then set two variables:
       </p>
       <pre className="code">
-        <code>{`export CERTA_API_URL=${SANDBOX_API_URL}\nexport CERTA_API_KEY=sk_test_…`}</code>
+        <code>{`export WEAVEOS_API_URL=${SANDBOX_API_URL}\nexport WEAVEOS_API_KEY=sk_test_…`}</code>
       </pre>
       <h2>2. Run the whole flow</h2>
       <p>
@@ -41,12 +41,12 @@ export default function Quickstart() {
       <h3>Install</h3>
       <ul>
         <li>
-          TypeScript: <code>npm install @certa-fx/sdk</code>, save the sample as{" "}
+          TypeScript: <code>npm install @weaveos/sdk</code>, save the sample as{" "}
           <code>quickstart.mts</code> (the <code>.mts</code> extension runs it as an ES module,
           which top-level <code>await</code> needs), then <code>npx tsx quickstart.mts</code>
         </li>
         <li>
-          Python: <code>pip install certa</code>, then <code>python quickstart.py</code>
+          Python: <code>pip install weaveos</code>, then <code>python quickstart.py</code>
         </li>
         <li>
           curl: needs <code>curl</code> and <code>jq</code>; run <code>sh quickstart.sh</code>
@@ -54,8 +54,8 @@ export default function Quickstart() {
       </ul>
       <p>
         The faucet funds each organisation once per 24 hours. A second run with the same key stops
-        at the faucet with <code>429 RATE_LIMITED</code>: get a new sandbox key, or change the
-        sample to reuse the customer the first run funded.
+        at the faucet with <code>429 RATE_LIMITED</code>: get a new test key, or change the sample
+        to reuse the customer the first run funded.
       </p>
       <h2>What happened</h2>
       <ol>
@@ -76,8 +76,8 @@ export default function Quickstart() {
         <li>
           Settlement took the 3 USDC, paid the EURC, and returned the deposit. If the sandbox&apos;s
           Settlement is ever short of EURC, the lock still settles and the EURC is owed to the
-          wallet: the sandbox claims it for WeaveOS-held wallets within a few minutes, and your own
-          wallet claims it with <code>Settlement.claim(token)</code>.
+          wallet: the sandbox claims it for {PRODUCT}-held wallets within a few minutes, and your
+          own wallet claims it with <code>Settlement.claim(token)</code>.
         </li>
         <li>
           The sample waited for <code>lock.settled</code> by polling <code>GET /v1/events</code>. In

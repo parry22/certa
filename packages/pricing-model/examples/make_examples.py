@@ -1,4 +1,4 @@
-"""Independent reference for the Certa pricing formula: the worked examples.
+"""Independent reference for the WeaveOS pricing formula: the worked examples.
 
 Exact decimal arithmetic (60 significant digits), rounding only where the money is fixed:
 the rate to 18 decimals and amounts to 6-decimal minor units, always against the customer.

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { productName } from "@certa/config";
 import { money } from "@certa/money";
 import { AppFooter, AppHeader, Badge, Money } from "@certa/ui";
-import { addressUrl } from "../lib/network";
+import { addressUrl, chainLabel } from "../lib/network";
 import {
   PRICE_DECIMALS,
   SHARE_DECIMALS,
@@ -45,7 +45,7 @@ export default async function Home() {
         {...(webUrl ? { homeHref: webUrl } : {})}
         actions={
           <a href="#waitlist" className="fyn-pill-light h-9 px-4 text-[13px]">
-            <span>Mainnet waitlist</span>
+            <span>Pool updates</span>
             <span className="fyn-chevron" aria-hidden="true">
               ›
             </span>
@@ -56,7 +56,7 @@ export default async function Home() {
         <section className="fyn-enter-1 max-w-2xl">
           <div className="flex flex-wrap items-center gap-3">
             <span className="eyebrow">Liquidity pool</span>
-            <Badge tone="accent">{network?.chainName ?? "Arc Testnet"}</Badge>
+            <Badge tone="accent">{chainLabel(network?.chainName ?? "Arc")}</Badge>
           </div>
           <h1 className="fyn-h1 mt-5 text-ink">
             Returns from FX locks,
@@ -69,7 +69,7 @@ export default async function Home() {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <a href="#wallet" className="fyn-pill-light">
-              <span>Deposit on testnet</span>
+              <span>Deposit USDC</span>
               <span className="fyn-chevron" aria-hidden="true">
                 ›
               </span>
@@ -111,7 +111,7 @@ export default async function Home() {
               </p>
               <p className="mt-2 text-[14px] text-ink-muted">
                 {read.status === "not-deployed"
-                  ? "No CertaPool address is configured for it."
+                  ? "No pool contract is configured for it."
                   : "We could not read the pool from the chain just now. Figures will reappear when the RPC answers; this page retries every 30 seconds."}
               </p>
             </div>
@@ -123,16 +123,17 @@ export default async function Home() {
             Deposit and withdraw
           </h2>
           <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-ink-muted">
-            CertaPool has no depositor allowlist: any wallet can deposit testnet USDC. Get some from{" "}
+            The pool has no depositor allowlist: any wallet can deposit USDC. Need USDC on this
+            network?{" "}
             <a
               href="https://faucet.circle.com"
               target="_blank"
               rel="noreferrer"
               className="fyn-link-underline"
             >
-              Circle&apos;s faucet
+              Get some from Circle
             </a>
-            . Testnet USDC has no value.
+            .
           </p>
           <div className="mt-6">
             {network?.pool ? (
@@ -175,10 +176,9 @@ export default async function Home() {
           className="mt-14 grid scroll-mt-24 gap-8 border-t border-line pt-12 sm:mt-20 lg:grid-cols-12"
         >
           <div className="lg:col-span-5">
-            <h2 className="fyn-h2 text-ink">Mainnet waitlist</h2>
+            <h2 className="fyn-h2 text-ink">Pool updates</h2>
             <p className="mt-3 text-[14px] leading-relaxed text-ink-muted">
-              The pool runs on Arc testnet only. Leave your email to hear when it opens on mainnet.
-              Joining the waitlist commits you to nothing.
+              Leave your email to hear from us about the pool. Signing up commits you to nothing.
             </p>
           </div>
           <div className="lg:col-span-7">
@@ -188,7 +188,7 @@ export default async function Home() {
       </main>
       <AppFooter
         name={name}
-        note="Arc testnet only. Not an offer to invest."
+        note="Not an offer to invest."
         links={
           webUrl
             ? [

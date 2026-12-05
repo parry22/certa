@@ -9,9 +9,9 @@
  *   honouring Retry-After.
  * - A replayed response that lacks a one-time secret (webhook secret, customer token) is
  *   thrown as SECRET_NOT_REPLAYED rather than returned without it.
- * - Errors are thrown as CertaError with the API's code, message and request id.
+ * - Errors are thrown as WeaveOSError with the API's code, message and request id.
  */
-import { CertaError } from "./errors.js";
+import { WeaveOSError } from "./errors.js";
 import type { components } from "./generated.js";
 
 type S = components["schemas"];
@@ -40,7 +40,7 @@ export type WebhookRequest = S["WebhookRequest"];
 export type WebhookDelivery = S["WebhookDelivery"];
 export type DeliveryAttempt = S["DeliveryAttempt"];
 export type DeliveryStatus = S["DeliveryStatus"];
-export type CertaEvent = S["Event"];
+export type WeaveOSEvent = S["Event"];
 export type EventType = S["EventType"];
 export type CustomerToken = S["CustomerToken"];
 export type CustomerTokenRequest = S["CustomerTokenRequest"];
@@ -84,18 +84,18 @@ const MAX_RETRY_AFTER_S = 60;
 
 /**
  * A signed-in user's session, for WeaveOS's own apps calling from their server: sent as the
- * `certa_session` cookie, which a browser never lets a page set. API keys cannot reach the
+ * `weaveos_session` cookie, which a browser never lets a page set. API keys cannot reach the
  * account routes (`account`, `apiKeys`); a session can reach those and everything else.
  */
 export interface SessionAuth {
-  /** The session token from `Certa.signInWithGoogle`. */
+  /** The session token from `WeaveOS.signInWithGoogle`. */
   token: string;
-  /** Which of the user's organisations to act in (`Certa-Organisation`); account routes need none. */
+  /** Which of the user's organisations to act in (`WeaveOS-Organisation`); account routes need none. */
   organisation?: string;
 }
 
 /** The session cookie the API sets on sign-in. */
-const SESSION_COOKIE = "certa_session";
+const SESSION_COOKIE = "weaveos_session";
 
 /** The session token in a sign-in response's Set-Cookie, or null (none, or cleared). */
 function sessionFromHeaders(h: Headers): string | null {
@@ -108,12 +108,15 @@ function sessionFromHeaders(h: Headers): string | null {
   return null;
 }
 
-export interface CertaOptions {
+export interface WeaveOSOptions {
   /** An `sk_test_…` or `sk_live_…` key, or a customer token (`ct_…`) in a browser. */
   apiKey?: string;
   /** Instead of `apiKey`: a signed-in session (server only). */
   session?: SessionAuth;
-  /** Default `https://api.weaveos.xyz` is not live yet; set your sandbox URL. */
+  /**
+   * Default `https://api.weaveos.xyz`. With an `sk_test_…` key, set the sandbox API URL,
+   * `https://sandbox-api.weaveos.xyz`.
+   */
   baseUrl?: string;
   /**
    * Retries after the first attempt, for 429, 5xx, 409 IDEMPOTENCY_KEY_IN_USE and network
@@ -156,7 +159,7 @@ function requireSecret<T, K extends string>(
 ): T & { [P in K]: string } {
   const value = (r.body as Record<string, unknown> | null)?.[field];
   if (typeof value !== "string") {
-    throw new CertaError({
+    throw new WeaveOSError({
       status: 0,
       code: "SECRET_NOT_REPLAYED",
       message: r.replayed
@@ -167,7 +170,7 @@ function requireSecret<T, K extends string>(
   return r.body as T & { [P in K]: string };
 }
 
-export class Certa {
+export class WeaveOS {
   readonly baseUrl: string;
   readonly #key: string | null;
   readonly #session: SessionAuth | null;
@@ -175,10 +178,10 @@ export class Certa {
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
 
-  constructor(opts: CertaOptions) {
-    if (opts.apiKey && opts.session) throw new Error("Certa: pass apiKey or session, not both.");
+  constructor(opts: WeaveOSOptions) {
+    if (opts.apiKey && opts.session) throw new Error("WeaveOS: pass apiKey or session, not both.");
     if (!opts.apiKey && !opts.session?.token) {
-      throw new Error("Certa: pass apiKey (sk_test_… from the sandbox).");
+      throw new Error("WeaveOS: pass apiKey (sk_test_… from the sandbox).");
     }
     this.#key = opts.apiKey ?? null;
     this.#session = opts.session ?? null;
@@ -213,7 +216,7 @@ export class Certa {
     const headers: Record<string, string> = { accept: "application/json" };
     if (this.#session) {
       headers.cookie = `${SESSION_COOKIE}=${encodeURIComponent(this.#session.token)}`;
-      if (this.#session.organisation) headers["certa-organisation"] = this.#session.organisation;
+      if (this.#session.organisation) headers["weaveos-organisation"] = this.#session.organisation;
     } else {
       headers.authorization = `Bearer ${this.#key!}`;
     }
@@ -221,7 +224,7 @@ export class Certa {
       headers["content-type"] = "application/json";
       headers["idempotency-key"] = o.idempotencyKey ?? uuid();
     }
-    if (o.onBehalfOf) headers["certa-on-behalf-of"] = o.onBehalfOf;
+    if (o.onBehalfOf) headers["weaveos-on-behalf-of"] = o.onBehalfOf;
     const body = method === "POST" ? JSON.stringify(o.body ?? {}) : undefined;
 
     for (let attempt = 0; ; attempt++) {
@@ -238,7 +241,7 @@ export class Certa {
           await sleep(backoff(attempt));
           continue;
         }
-        throw new CertaError({
+        throw new WeaveOSError({
           status: 0,
           code: "NETWORK_ERROR",
           message: `Could not reach ${this.baseUrl}: ${e instanceof Error ? e.message : String(e)}`,
@@ -260,7 +263,7 @@ export class Certa {
         await sleep(Number.isFinite(after) && after > 0 ? after * 1000 : backoff(attempt));
         continue;
       }
-      throw await CertaError.from(res);
+      throw await WeaveOSError.from(res);
     }
   }
 
@@ -334,7 +337,7 @@ export class Certa {
         const lock = await this.locks.get(id);
         if (statuses.includes(lock.status)) return lock;
         if (Date.now() > end) {
-          throw new CertaError({
+          throw new WeaveOSError({
             status: 0,
             code: "TIMEOUT",
             message: `Lock ${id} is still ${lock.status}.`,
@@ -360,7 +363,7 @@ export class Certa {
         const c = await this.customers.get(id);
         if (c.kybStatus === "approved" || c.kybStatus === "rejected") return c;
         if (Date.now() > end) {
-          throw new CertaError({
+          throw new WeaveOSError({
             status: 0,
             code: "TIMEOUT",
             message: `Customer ${id} checks are still ${c.kybStatus}.`,
@@ -425,8 +428,8 @@ export class Certa {
 
   readonly events = {
     list: (q: PageParams & { type?: EventType } = {}) =>
-      this.request<Page<CertaEvent>>("GET", "/v1/events", { query: q }),
-    get: (id: string) => this.request<CertaEvent>("GET", `/v1/events/${id}`),
+      this.request<Page<WeaveOSEvent>>("GET", "/v1/events", { query: q }),
+    get: (id: string) => this.request<WeaveOSEvent>("GET", `/v1/events/${id}`),
     /** Every delivery of the event to your endpoints, with each HTTP attempt. */
     deliveries: (id: string) =>
       this.request<{ data: WebhookDelivery[] }>("GET", `/v1/events/${id}/deliveries`),
@@ -438,16 +441,16 @@ export class Certa {
      */
     waitFor: async (
       type: EventType,
-      where: (e: CertaEvent) => boolean = () => true,
+      where: (e: WeaveOSEvent) => boolean = () => true,
       opts: { timeoutMs?: number; intervalMs?: number } = {},
-    ): Promise<CertaEvent> => {
+    ): Promise<WeaveOSEvent> => {
       const end = Date.now() + (opts.timeoutMs ?? 120_000);
       for (;;) {
         for await (const e of this.paginate((p) => this.events.list({ ...p, type, limit: 100 }))) {
           if (where(e)) return e;
         }
         if (Date.now() > end) {
-          throw new CertaError({ status: 0, code: "TIMEOUT", message: `No ${type} event yet.` });
+          throw new WeaveOSError({ status: 0, code: "TIMEOUT", message: `No ${type} event yet.` });
         }
         await sleep(opts.intervalMs ?? 2_000);
       }
@@ -485,8 +488,8 @@ export class Certa {
   };
 
   /**
-   * Testing tools; they work only in the sandbox (Arc testnet). Anywhere else they throw a
-   * CertaError with status 422 and code NOT_AVAILABLE_IN_MODE.
+   * Testing tools; they work only in the sandbox (`sk_test_` keys). Anywhere else they throw a
+   * WeaveOSError with status 422 and code NOT_AVAILABLE_IN_MODE.
    */
   readonly sandbox = {
     /** Run a hedge rule's next payment now instead of waiting for its schedule. */
@@ -567,11 +570,11 @@ export class Certa {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
     });
-    if (!res.ok) throw await CertaError.from(res);
+    if (!res.ok) throw await WeaveOSError.from(res);
     const me = (await res.json()) as Me;
     const sessionToken = sessionFromHeaders(res.headers);
     if (!sessionToken) {
-      throw new CertaError({
+      throw new WeaveOSError({
         status: 0,
         code: "SECRET_NOT_REPLAYED",
         message: "The sign-in answer has no session cookie. Sign in with Google again.",
@@ -592,7 +595,7 @@ export class Certa {
       headers: { "content-type": "application/json", "idempotency-key": uuid() },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw await CertaError.from(res);
+    if (!res.ok) throw await WeaveOSError.from(res);
     return (await res.json()) as SandboxAccount;
   }
 }

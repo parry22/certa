@@ -29,7 +29,7 @@ export async function signInWithKey(_prev: SignInState, form: FormData): Promise
   if (info.mode !== "test") {
     return {
       error: formError(
-        "This dashboard runs on the sandbox. Paste an sk_test_ key; live keys are not accepted here.",
+        "Live keys are not accepted in this dashboard. Paste an sk_test_ key.",
         "apiKey",
       ),
     };
@@ -43,7 +43,7 @@ export async function signInWithKey(_prev: SignInState, form: FormData): Promise
         error: {
           ...err,
           title: "Key not recognised",
-          hint: "The sandbox API does not know this key: it may be revoked, mistyped or from another sandbox.",
+          hint: "The API does not know this key: it may be revoked, mistyped or from another environment.",
         },
       };
     }
@@ -83,7 +83,7 @@ export async function signUp(_prev: SignUpState, form: FormData): Promise<SignUp
     );
     const secret = account.apiKey.secret;
     if (!secret) {
-      return fail(formError("The sandbox did not return a key. Create the sandbox account again."));
+      return fail(formError("The API did not return a key. Create the account again."));
     }
     await storeKey(secret);
     return { error: null, secret, organisationName: company };

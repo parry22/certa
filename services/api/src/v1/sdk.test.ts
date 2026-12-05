@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { config as dotenv } from "dotenv";
-import { Certa, CertaError } from "@certa-fx/sdk";
+import { WeaveOS, WeaveOSError } from "@weaveos/sdk";
 import { linkLockChange } from "@certa/platform";
 import { activateLock, harness, type Harness } from "./testing.js";
 
@@ -28,7 +28,7 @@ function injectFetch(h: Harness): typeof fetch {
   }) as unknown as typeof fetch;
 }
 
-describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
+describe.skipIf(!url)("@weaveos/sdk against /v1", { timeout: 60_000 }, () => {
   let h: Harness;
   beforeAll(() => {
     h = harness();
@@ -37,8 +37,16 @@ describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
 
   it("goes from a sandbox key to a settled lock", async () => {
     const fetch = injectFetch(h);
-    const account = await Certa.signup("http://api.test", { email: "sdk@example.com" }, { fetch });
-    const certa = new Certa({ apiKey: account.apiKey.secret!, baseUrl: "http://api.test", fetch });
+    const account = await WeaveOS.signup(
+      "http://api.test",
+      { email: "sdk@example.com" },
+      { fetch },
+    );
+    const certa = new WeaveOS({
+      apiKey: account.apiKey.secret!,
+      baseUrl: "http://api.test",
+      fetch,
+    });
 
     const customer = await certa.customers.create({
       name: "Acme GmbH",
@@ -94,18 +102,22 @@ describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
     expect(settled.data).toMatchObject({ id: lock.id, status: "settled" });
 
     const err = await certa.quotes.get("00000000-0000-4000-8000-000000000000").catch((e) => e);
-    expect(err).toBeInstanceOf(CertaError);
+    expect(err).toBeInstanceOf(WeaveOSError);
     expect(err).toMatchObject({ status: 404, code: "NOT_FOUND" });
   });
 
   it("window locks: quote with a window, travel to it, draw down, list the drawdowns", async () => {
     const fetch = injectFetch(h);
-    const account = await Certa.signup(
+    const account = await WeaveOS.signup(
       "http://api.test",
       { email: "sdk-window@example.com" },
       { fetch },
     );
-    const certa = new Certa({ apiKey: account.apiKey.secret!, baseUrl: "http://api.test", fetch });
+    const certa = new WeaveOS({
+      apiKey: account.apiKey.secret!,
+      baseUrl: "http://api.test",
+      fetch,
+    });
     const customer = await certa.customers.create({
       name: "Acme GmbH",
       country: "DE",
@@ -134,12 +146,16 @@ describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
 
   it("runs a hedge rule: create, run-next, read the runs, pause and archive", async () => {
     const fetch = injectFetch(h);
-    const account = await Certa.signup(
+    const account = await WeaveOS.signup(
       "http://api.test",
       { email: "rules@example.com" },
       { fetch },
     );
-    const certa = new Certa({ apiKey: account.apiKey.secret!, baseUrl: "http://api.test", fetch });
+    const certa = new WeaveOS({
+      apiKey: account.apiKey.secret!,
+      baseUrl: "http://api.test",
+      fetch,
+    });
     const customer = await certa.customers.create({
       name: "Acme GmbH",
       country: "DE",
@@ -173,17 +189,21 @@ describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
   it("signs in with Google, makes an organisation and manages its keys with the session", async () => {
     const fetch = injectFetch(h);
     const idToken = await h.googleIdToken();
-    const { me, sessionToken } = await Certa.signInWithGoogle(
+    const { me, sessionToken } = await WeaveOS.signInWithGoogle(
       "http://api.test",
       { idToken },
       { fetch },
     );
     expect(me.organisations).toEqual([]);
-    const user = new Certa({ session: { token: sessionToken }, baseUrl: "http://api.test", fetch });
+    const user = new WeaveOS({
+      session: { token: sessionToken },
+      baseUrl: "http://api.test",
+      fetch,
+    });
     const org = await user.account.createOrganisation({ name: "Google partner" });
     expect((await user.account.me()).organisations.map((o) => o.id)).toEqual([org.id]);
 
-    const inOrg = new Certa({
+    const inOrg = new WeaveOS({
       session: { token: sessionToken, organisation: org.id },
       baseUrl: "http://api.test",
       fetch,
@@ -191,7 +211,7 @@ describe.skipIf(!url)("@certa-fx/sdk against /v1", { timeout: 60_000 }, () => {
     const key = await inOrg.apiKeys.create({ name: "server", scopes: ["read", "quote"] });
     expect(key.secret).toMatch(/^sk_test_/);
     // The new key works (and, being a key, could never reach apiKeys: account.test.ts).
-    const byKey = new Certa({ apiKey: key.secret, baseUrl: "http://api.test", fetch });
+    const byKey = new WeaveOS({ apiKey: key.secret, baseUrl: "http://api.test", fetch });
     await byKey.limits.get();
     expect((await inOrg.apiKeys.list()).data.map((k) => k.id)).toEqual([key.id]);
     expect((await inOrg.apiKeys.revoke(key.id)).revokedAt).not.toBeNull();

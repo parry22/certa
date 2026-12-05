@@ -23,8 +23,7 @@ import type { Scenario } from "./scenario.js";
 export const SIM = Symbol.for("certa.adapter.sim");
 
 /** Said wherever the simulated market's results are shown. */
-export const SIM_MARKET_LABEL =
-  "Simulated hedging market following the live EUR/USD price; edgeX/Hibachi are not on Arc testnet yet";
+export const SIM_MARKET_LABEL = "Simulated hedging market following the live EUR/USD price";
 
 const WAD = 10n ** 18n;
 const BPS = 10_000n;

@@ -83,7 +83,7 @@ export default async function CustomerPage({
             ],
             ["Your reference", c.externalId ?? "—"],
             ["Country", c.country],
-            ["Mode", c.mode === "test" ? "Sandbox" : "Live"],
+            ["Mode", c.mode === "test" ? "Test" : "Live"],
             ["Added", formatUtc(c.createdAt)],
           ].map(([label, value]) => (
             <div
@@ -101,7 +101,7 @@ export default async function CustomerPage({
         <ul className="flex flex-col gap-3 text-[14px]">
           {c.managedWallet ? (
             <li className="flex flex-col gap-1">
-              <span className="eyebrow">Sandbox wallet (managed)</span>
+              <span className="eyebrow">Managed wallet</span>
               <Address address={c.managedWallet} />
             </li>
           ) : null}
@@ -115,8 +115,8 @@ export default async function CustomerPage({
         {c.managedWallet ? (
           <div className="mt-5 border-t border-line pt-5">
             <p className="mb-3 text-[14px] text-ink-muted">
-              Managed locks pay the deposit, fee and markup from this wallet. The sandbox faucet
-              sends test USDC (and test EURC if you ask) once a day per organisation.
+              Managed locks pay the deposit, fee and markup from this wallet. You can fund it with
+              USDC (and EURC if you ask) once a day per organisation.
             </p>
             <FundForm customerId={c.id} />
           </div>
@@ -128,8 +128,7 @@ export default async function CustomerPage({
           <p className="text-[14px] text-ink-muted">Approved: this customer can lock.</p>
         ) : c.kybStatus === "pending" ? (
           <p className="text-[14px] text-ink-muted">
-            In review. The mock checks decide a few seconds after they start on the hosted sandbox,
-            and up to 5 minutes on a local API (a company name containing REJECT is rejected);{" "}
+            In review. Checks usually finish within a few seconds, and can take up to 5 minutes;{" "}
             <Link href={`/customers/${c.id}`} className="text-ink underline underline-offset-2">
               refresh
             </Link>{" "}

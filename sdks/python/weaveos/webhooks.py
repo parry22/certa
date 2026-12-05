@@ -2,7 +2,7 @@
 
 WeaveOS signs each delivery:
 
-    Certa-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">
+    WeaveOS-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">
 
 with one v1 per active secret (two for 24 hours after a rotation). Check the raw body as
 received, before any JSON parsing, and refuse anything older than 5 minutes.
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 
 from .models import Event
 
-SIGNATURE_HEADER = "Certa-Signature"
+SIGNATURE_HEADER = "WeaveOS-Signature"
 SIGNATURE_TOLERANCE_SECONDS = 300
 
 

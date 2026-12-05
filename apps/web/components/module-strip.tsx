@@ -4,7 +4,7 @@ import { LINKS } from "../lib/links";
 const MODULES = [
   {
     title: "Forward Locks",
-    desc: "Fix USDC to EURC payouts on any exact maturity from 7 to 365 days.",
+    desc: "Fix a payout on any future date.",
     href: "/crypto-companies",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
@@ -29,7 +29,7 @@ const MODULES = [
   },
   {
     title: "Weekend Bridge",
-    desc: "Hold quotes from Friday close through Monday open across bank holidays.",
+    desc: "Hold a rate from Friday to Monday.",
     href: "/crypto-companies#weekend",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
@@ -58,7 +58,7 @@ const MODULES = [
   },
   {
     title: "Runway Schedules",
-    desc: "Lock an entire quarterly payroll or vendor calendar in one workflow.",
+    desc: "Lock a whole payroll in one go.",
     href: "/agencies",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
@@ -86,7 +86,7 @@ const MODULES = [
   },
   {
     title: "Indicative Pricer",
-    desc: "Preview guaranteed EURC payouts, escrow deposits, and upfront fees.",
+    desc: "See your payout before you lock.",
     href: "/pricing",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
@@ -131,7 +131,7 @@ const MODULES = [
   },
   {
     title: "Segregated Escrow",
-    desc: "Customer deposits isolated per lock on-chain, never on a balance sheet.",
+    desc: "Each lock has its own escrow.",
     href: "/legal#counterparty",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
@@ -153,7 +153,7 @@ const MODULES = [
   },
   {
     title: "Liquidity Pool",
-    desc: "Reserve capital backing active rate locks and earning protocol fees.",
+    desc: "Capital that backs every lock.",
     href: "/pool",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
@@ -172,7 +172,7 @@ const MODULES = [
   },
   {
     title: "Partner API",
-    desc: "Three REST calls, signed webhooks, and configurable 0–5% platform markup.",
+    desc: "Quote, lock and settle in three calls.",
     href: LINKS.docs,
     external: true,
     motif: (
@@ -203,7 +203,7 @@ const MODULES = [
   },
   {
     title: "Early Exit",
-    desc: "Unwind open locks ahead of maturity at a signed mark-to-market price.",
+    desc: "Exit early at a fair price.",
     href: "/crypto-companies#early-exit",
     motif: (
       <svg viewBox="0 0 120 80" fill="none" className="h-20 w-28 text-white/75" aria-hidden="true">
@@ -230,10 +230,6 @@ export function ModuleStrip() {
             Everything you need to hedge FX
             <span className="block text-[#8c8c8c]">One protocol, from quote to settlement</span>
           </h2>
-          <p className="mt-4 text-[15px] leading-relaxed text-[#8c8c8c]">
-            Start with weekend rate locks or corporate runway schedules, and expand into embedded
-            API payouts as your volume grows.
-          </p>
           <div className="mt-6">
             <Link href="/crypto-companies" className="fyn-link-underline">
               <span>Explore all features</span>
@@ -294,8 +290,8 @@ export function ModuleStrip() {
         </div>
 
         <div className="font-mono-ui mt-6 flex items-center justify-between text-[11px] tracking-[0.14em] text-[#808080] uppercase">
-          <span>• Scroll horizontally to explore</span>
-          <span>08 Modules</span>
+          <span>Scroll to explore</span>
+          <span>{MODULES.length} modules</span>
         </div>
       </div>
     </section>

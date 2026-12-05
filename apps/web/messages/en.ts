@@ -23,23 +23,21 @@ export const en = {
     contact: "Contact",
   },
   cta: {
-    lockRunway: "Lock your runway",
+    lockRunway: "Lock a rate",
     bookDemo: "Book a demo",
-    sandboxKey: "Get a sandbox key",
-    poolWaitlist: "Join the pool waitlist",
+    sandboxKey: "Get API keys",
   },
   hero: {
     title: "FX hedging,",
     titleLine2: "settled on-chain",
     subline:
-      "Lock a USDC to EURC rate for an hour, a weekend or a year. Settled on Arc, 24/7 on testnet.",
+      "Lock a USDC to EURC rate for an hour, a weekend or a year. You get exactly what you locked, settled 24/7.",
   },
   footer: {
     tagline:
-      "The forward FX layer for stablecoin payments. Rate locks, segregated escrow, and 24/7 settlement on testnet in one deterministic protocol.",
+      "The forward FX layer for stablecoin payments. Rate locks, segregated escrow, and 24/7 settlement.",
     notice:
       "Available to onboarded commercial entities subject to KYB verification. Indicative reference rates reflect live market pricing prior to execution.",
-    testnet: "Running on Arc testnet (chain 5042002): test tokens only",
     solutions: "Solutions",
     product: "Product",
     platform: "Platform",
@@ -52,17 +50,11 @@ export const en = {
     blog: "Blog",
     apiDocs: "API Docs",
     partnerPortal: "Partner Portal",
-    contracts: "Contracts on Arc",
     complianceOverview: "Compliance Overview",
     security: "Security",
     terms: "Terms of Service",
     risk: "Risk Disclosure",
-    licence: "Licence: to be confirmed",
     contact: "Contact",
-  },
-  legal: {
-    licenceTitle: "Licence",
-    licenceBody: "Licence: to be confirmed.",
   },
   form: {
     title: "Request institutional onboarding",
@@ -76,7 +68,6 @@ export const en = {
     sending: "Sending…",
     pickTime: "Pick a time",
   },
-  draft: "Draft — for counsel to complete",
   locale: {
     label: "Language",
   },

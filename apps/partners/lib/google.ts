@@ -2,7 +2,7 @@
  * "Continue with Google": the OAuth authorization-code flow with PKCE, run on this app's
  * server (decision "Google sign-in", docs/decisions.md). The browser only carries Google's
  * one-time code; the client secret, the PKCE verifier and the ID token stay on this server,
- * and the ID token goes straight to the Certa API, which checks Google's signature itself and
+ * and the ID token goes straight to the WeaveOS API, which checks Google's signature itself and
  * answers with a session. Pure helpers, so they can be tested without Next.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -154,7 +154,7 @@ export function visitorIp(headers: { get(name: string): string | null }): string
 /** Why sign-in ended back on the sign-in page, in words (the `reason` query parameter). */
 export const SIGN_IN_REASONS: Record<string, string> = {
   expired: "Your session or key is no longer accepted. Sign in again.",
-  google_off: "Google sign-in is not set up on this server. Use a sandbox key instead.",
+  google_off: "Google sign-in is not set up on this server. Use an API key instead.",
   google_cancelled: "Google sign-in was cancelled. Nothing changed.",
   google_failed: "Google sign-in did not complete. Try again from this page.",
   google_refused:

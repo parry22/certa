@@ -9,7 +9,7 @@ import { KybBadge } from "../../../components/status";
 import { walletBalances } from "../../../lib/chain";
 import { requireCerta, signedInAs } from "../../../lib/certa";
 import { COUNTRIES, findCompany } from "../../../lib/company";
-import { appConfig } from "../../../lib/config";
+import { appConfig, chainLabel } from "../../../lib/config";
 import { toUserError } from "../../../lib/errors";
 import { eurc, usdc } from "../../../lib/format";
 import { CompanySetup, FaucetButton, StartChecks } from "./account-forms";
@@ -35,7 +35,7 @@ export default async function AccountPage() {
       <PageHead
         eyebrow="Account"
         title="Your company and wallet"
-        lead="Quotes and locks are made for your company. Its business checks must pass first; in the sandbox they pass on their own within a minute, then its wallet is approved on-chain."
+        lead="Quotes and locks are made for your company. Its business checks must pass first; they usually finish within a minute, then its wallet is approved on-chain."
       />
       {error ? <ErrorNote className="mt-8" error={error} /> : null}
 
@@ -43,7 +43,7 @@ export default async function AccountPage() {
         <section className="fyn-card mt-10 max-w-2xl rounded-card p-6 sm:p-8">
           <span className="eyebrow">Set up your company</span>
           <p className="mt-3 text-[14px] text-ink-muted">
-            We create your company as a customer in your organisation, with a sandbox wallet that
+            We create your company as a customer in your organisation, with a managed wallet that
             the app signs with, and start its business checks.
           </p>
           <CompanySetup countries={COUNTRIES} />
@@ -68,15 +68,14 @@ export default async function AccountPage() {
             </dl>
             {company.kybStatus === "pending" ? (
               <p className="mt-4 text-[13px] text-ink-muted">
-                Checking… this page refreshes on its own. The sandbox approves in seconds, then the
+                Checking… this page refreshes on its own. Checks usually finish in seconds, then the
                 wallet is approved on-chain by the keeper.
               </p>
             ) : null}
             {company.kybStatus === "not_started" ? <StartChecks /> : null}
             {company.kybStatus === "rejected" ? (
               <p className="mt-4 text-[13px] text-negative">
-                The checks were rejected. In the sandbox this happens when the company name contains
-                REJECT. Create a new sandbox account to start again.
+                The checks were rejected. Create a new account to start again.
               </p>
             ) : null}
             <AutoRefresh active={company.kybStatus === "pending"} />
@@ -87,9 +86,8 @@ export default async function AccountPage() {
             {company.managedWallet ? (
               <>
                 <p className="mt-4 text-[14px] text-ink-muted">
-                  Locks deliver from and pay out to this {productName()}-held sandbox wallet. It
-                  pays the deposit and fee in USDC when a lock is created, and the delivery at
-                  settlement.
+                  Locks deliver from and pay out to this {productName()}-held wallet. It pays the
+                  deposit and fee in USDC when a lock is created, and the delivery at settlement.
                 </p>
                 <p className="font-mono-ui mt-4 text-[13px] break-all text-ink">
                   {explorer ? (
@@ -107,7 +105,7 @@ export default async function AccountPage() {
                 </p>
                 <dl className="mt-5 border-t border-line text-[14px]">
                   <Row
-                    label="Test USDC"
+                    label="USDC"
                     value={
                       balances ? (
                         <Money value={usdc(balances.usdc)} display="code" />
@@ -117,7 +115,7 @@ export default async function AccountPage() {
                     }
                   />
                   <Row
-                    label="Test EURC"
+                    label="EURC"
                     value={
                       balances ? (
                         <Money value={eurc(balances.eurc)} display="code" />
@@ -126,14 +124,13 @@ export default async function AccountPage() {
                       )
                     }
                   />
-                  <Row label="Chain" value={config.chain.name} />
+                  <Row label="Chain" value={chainLabel(config.chain.name)} />
                 </dl>
                 <FaucetButton />
               </>
             ) : (
               <p className="mt-4 text-[14px] text-ink-muted">
-                This company has no {productName()}-held sandbox wallet, so the app cannot sign for
-                it.
+                This company has no {productName()}-held wallet, so the app cannot sign for it.
               </p>
             )}
           </section>
@@ -147,7 +144,7 @@ export default async function AccountPage() {
           </>
         ) : (
           <>
-            Signed in with a sandbox key ending in{" "}
+            Signed in with an API key ending in{" "}
             <span className="font-mono-ui">…{who?.kind === "key" ? who.hint : ""}</span>.
           </>
         )}

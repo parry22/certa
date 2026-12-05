@@ -9,7 +9,7 @@ export interface WaitlistState {
   field?: "email" | "company" | "volume";
 }
 
-export const SAVED_MESSAGE = "Your request is saved for when the pool opens on mainnet.";
+export const SAVED_MESSAGE = "We will email you with pool updates.";
 
 /** The API's error body (packages/api-spec/openapi.yaml, Error), read defensively. */
 interface ErrorBody {

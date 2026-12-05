@@ -435,7 +435,7 @@ export function PoolWallet({ network, pool }: { network: PoolNetwork; pool: Addr
       <Panel title="Your position">
         <p>
           No browser wallet found. Install one that supports custom networks (for example MetaMask
-          or Rabby), then reload this page to deposit testnet USDC.
+          or Rabby), then reload this page to deposit USDC.
         </p>
       </Panel>
     );

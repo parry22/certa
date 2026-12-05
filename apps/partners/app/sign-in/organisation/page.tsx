@@ -35,7 +35,7 @@ export default async function ChooseOrganisation({
         </h1>
         <p className="mt-3 max-w-2xl text-[15px] leading-relaxed text-ink-muted">
           {orgs.length === 0
-            ? "Your organisation holds your customers, locks, webhooks and API keys. It runs on the sandbox: Arc testnet and test tokens only."
+            ? "Your organisation holds your customers, locks, webhooks and API keys."
             : "The dashboard works in one organisation at a time. Sign out to switch."}
         </p>
         <div className="mt-10 grid gap-6 lg:grid-cols-2">
@@ -76,10 +76,10 @@ export default async function ChooseOrganisation({
       </main>
       <AppFooter
         name={name}
-        note="Sandbox: Arc testnet, test tokens only."
+        note="FX locks in USDC and EURC, settled on Arc."
         links={[
           { label: "Docs", href: docs() },
-          { label: "Sandbox terms", href: docs("/sandbox-terms") },
+          { label: "Terms", href: docs("/sandbox-terms") },
         ]}
       />
     </>

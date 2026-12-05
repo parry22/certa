@@ -60,7 +60,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               ))}
             </nav>
             <Link href="/signup" className="fyn-pill-light ml-auto h-9 px-4 text-[13px]">
-              Get a sandbox key
+              Get an API key
             </Link>
           </div>
         </header>
@@ -72,7 +72,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <Link href="/changelog">Changelog</Link>
             <Link href="/errors">Errors</Link>
             <Link href="/sandbox-terms">Sandbox terms</Link>
-            <span>Sandbox runs on Arc testnet with test tokens only.</span>
           </div>
         </footer>
         <Umami />

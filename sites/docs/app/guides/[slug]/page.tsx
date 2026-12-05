@@ -6,6 +6,7 @@ import { Code } from "../../../components/code";
 import { guideSample } from "../../../lib/content";
 import { FACTS as F } from "../../../lib/facts";
 import { GUIDES, type GuideSlug } from "../../../lib/guides";
+import { PRODUCT } from "../../../lib/site";
 
 export const dynamicParams = false;
 export const generateStaticParams = () => GUIDES.map((g) => ({ slug: g.slug }));
@@ -57,7 +58,7 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
   webhooks: () => (
     <>
       <p>
-        {`WeaveOS POSTs each event to your endpoint and signs it. Check the signature on the raw body, answer 2xx quickly, and handle each event id once.`}
+        {`${PRODUCT} POSTs each event to your endpoint and signs it. Check the signature on the raw body, answer 2xx quickly, and handle each event id once.`}
       </p>
       <h2>1. Register an endpoint</h2>
       <Code>{guideSample("webhooks.ts", "register")}</Code>
@@ -72,8 +73,8 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       <h2>3. Rules that keep you safe</h2>
       <ul>
         <li>
-          The header is <code>Certa-Signature: t=…,v1=…</code>. Signatures older than 5 minutes are
-          refused, which stops replays of captured requests.
+          The header is <code>WeaveOS-Signature: t=…,v1=…</code>. Signatures older than 5 minutes
+          are refused, which stops replays of captured requests.
         </li>
         <li>
           A non-2xx answer is retried after 1, 5 and 30 minutes, then 2, 6 and 12 hours, for up to
@@ -117,8 +118,8 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       <h2>Theming</h2>
       <p>
         Set <code>theme</code> to <code>light</code>, <code>dark</code> or <code>auto</code>, and
-        override CSS variables such as <code>--certa-accent</code> and <code>--certa-radius</code>{" "}
-        on the element. Keep text contrast at 4.5:1 or more.
+        override CSS variables such as <code>--weaveos-accent</code> and{" "}
+        <code>--weaveos-radius</code> on the element. Keep text contrast at 4.5:1 or more.
       </p>
     </>
   ),
@@ -204,8 +205,9 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
         Friday&apos;s close and Monday&apos;s open, or a few hours of one trading day.
       </p>
       <p>
-        <strong>Mainnet:</strong> weekend locks need a 24/7 hedge venue on Arc before mainnet
-        (decision of 2026-12-02). In the sandbox they work today, on Arc testnet.
+        <strong>Availability:</strong> weekend locks rely on a hedge venue that trades 24/7. They
+        work with <code>sk_test_</code> keys; on <code>sk_live_</code> keys they depend on that
+        venue.
       </p>
       <h2>1. Show the terms, not just the rate</h2>
       <p>
@@ -376,8 +378,8 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       <Code>{guideSample("window-locks.ts", "quote")}</Code>
       <ul>
         <li>
-          <strong>The rate is priced at the worse end of the window for the customer</strong>:
-          WeaveOS takes the forward to the window&apos;s start and to maturity and quotes the less
+          <strong>The rate is priced at the worse end of the window for the customer</strong>:{" "}
+          {PRODUCT} takes the forward to the window&apos;s start and to maturity and quotes the less
           favourable one, so it holds whenever the customer draws. It can differ slightly from a
           lock that settles at maturity only.
         </li>
@@ -459,9 +461,9 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
   "exit-early": () => (
     <>
       <p>
-        An active lock can be cancelled at any time before maturity, at a price WeaveOS signs. From
-        maturity it can only settle. First see where the lock stands against the market, then get
-        the price, then cancel.
+        An active lock can be cancelled at any time before maturity, at a price {PRODUCT} signs.
+        From maturity it can only settle. First see where the lock stands against the market, then
+        get the price, then cancel.
       </p>
       <h2>1. Compare the lock with the market</h2>
       <Code>{guideSample("exit-early.ts", "preview")}</Code>
@@ -535,8 +537,8 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
       <p>
         A customer pays the same euro bill every month, such as a payroll. Instead of locking each
         one by hand, create a hedge rule: &quot;hedge 70% of the monthly euro payroll, locked 30
-        days before payday&quot;. WeaveOS then quotes and locks each payday on schedule, through the
-        same checks as a lock you make yourself, and records every run.
+        days before payday&quot;. {PRODUCT} then quotes and locks each payday on schedule, through
+        the same checks as a lock you make yourself, and records every run.
       </p>
       <h2>1. Create the rule</h2>
       <Code>{guideSample("hedge-rules.ts", "create")}</Code>
@@ -560,7 +562,7 @@ const BODY: Record<GuideSlug, () => ReactNode> = {
         <li>
           <code>execution: &quot;managed&quot;</code> locks from the customer&apos;s sandbox wallet,
           which needs the deposit ({F.deposit}) and fee ({F.fee}) each time. With{" "}
-          <code>notify</code>, WeaveOS sends a <code>hedge_rule.due</code> event at each run
+          <code>notify</code>, {PRODUCT} sends a <code>hedge_rule.due</code> event at each run
           instead, and you quote and lock with the customer&apos;s own wallet.
         </li>
       </ul>

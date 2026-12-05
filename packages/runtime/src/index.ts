@@ -1,5 +1,5 @@
 /**
- * Shared process plumbing for Certa services and workers: config, logging, Redis,
+ * Shared process plumbing for WeaveOS services and workers: config, logging, Redis,
  * health checks and graceful shutdown. Business logic never lives here.
  */
 import { createServer, type Server } from "node:http";

@@ -6,7 +6,6 @@ import Link from "next/link";
 import { applyBps, formatMoney, formatRate, fromMinorString, type Rate } from "@certa/money";
 import { Money } from "@certa/ui";
 import { track } from "../lib/analytics";
-import { CONTRACTS, LOCK_ONE as L, short, txUrl, utc } from "../lib/contracts";
 import {
   bpsPercent,
   indicativeMoney,
@@ -26,6 +25,35 @@ import ribbedOne from "../public/images/hero-ribbed-metal.jpg";
 import monolithImg from "../public/images/monolith-dark.jpg";
 import { AmbientVideo } from "./ambient-video";
 import { SwingChartFigure } from "./swing-chart";
+
+/** Escrow and settlement in three steps, icons over words. */
+const SETTLE_STEPS = [
+  {
+    title: "Deposit locked",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" aria-hidden="true">
+        <rect x="5" y="11" width="14" height="9" rx="2" stroke="currentColor" />
+        <path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" />
+      </svg>
+    ),
+  },
+  {
+    title: "Held in escrow",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" aria-hidden="true">
+        <path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" stroke="currentColor" />
+      </svg>
+    ),
+  },
+  {
+    title: "Paid out exactly",
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" aria-hidden="true">
+        <path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth="1.5" />
+      </svg>
+    ),
+  },
+];
 
 /** Days ahead shown before the visitor changes anything (one of the quick picks). */
 const DEFAULT_DAYS = 30;
@@ -124,8 +152,7 @@ export function ProductSections({
                 <span className="block text-[#8c8c8c]">the moment USDC lands</span>
               </h2>
               <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[#8c8c8c]">
-                For liquidity providers, OTC desks, and payment ramps that settle local or euro
-                payouts on Friday night and cannot rebalance until FX markets reopen Monday.
+                For OTC desks, ramps and liquidity providers paying out when FX markets are closed.
               </p>
             </div>
           </div>
@@ -141,61 +168,45 @@ export function ProductSections({
               className="object-cover opacity-45"
               sizes="(max-width: 1240px) 100vw, 1240px"
             />
-            <div className="relative z-10 mx-auto max-w-2xl rounded-xl border border-white/[0.1] bg-[#131313]/95 p-6 transition-colors duration-200 hover:border-white/[0.18] sm:p-8">
-              <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
-                <span className="text-sm font-medium text-white">Weekend Corridor</span>
-                <span className="font-mono-ui inline-flex items-center gap-2 text-[11px] tracking-[0.12em] text-[#8c8c8c] uppercase">
-                  <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
-                    <span className="fyn-live-pulse absolute inline-flex h-full w-full rounded-full bg-white" />
-                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white/80" />
-                  </span>
-                  1 – 72 HOURS · ACTIVE
+            <div className="relative z-10 mx-auto max-w-2xl rounded-xl border border-white/[0.1] bg-[#131313]/95 p-6 sm:p-8">
+              {/* Markets close Friday, reopen Monday: the lock bridges the gap. */}
+              <div className="flex items-end justify-between text-[13px] text-[#8c8c8c]">
+                <span>
+                  Markets close
+                  <span className="mt-1 block text-lg font-medium text-white">Fri 17:00</span>
+                </span>
+                <span className="text-right">
+                  Markets reopen
+                  <span className="mt-1 block text-lg font-medium text-white">Mon 08:00</span>
                 </span>
               </div>
-
-              <div className="mt-6 grid gap-4 sm:grid-cols-3">
-                <div className="rounded-lg bg-[#0d0d0d] p-4 transition-colors duration-150 hover:bg-[#161616]">
-                  <p className="font-mono-ui text-[10px] tracking-[0.12em] text-[#808080] uppercase">
-                    Market Close
-                  </p>
-                  <p className="mt-1.5 text-base font-medium text-white">Fri 17:00 EST</p>
+              <div className="relative mt-5 h-10" aria-hidden="true">
+                <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-white/15" />
+                <div className="absolute inset-x-0 top-1/2 flex -translate-y-1/2 items-center justify-center">
+                  <span className="h-1.5 w-full rounded-full bg-gradient-to-r from-white/30 via-white to-white/30" />
                 </div>
-                <div className="rounded-lg bg-[#1b1b1b] p-4 transition-colors duration-150 hover:bg-[#222222]">
-                  <p className="font-mono-ui text-[10px] tracking-[0.12em] text-[#8c8c8c] uppercase">
-                    Gap Covered
-                  </p>
-                  <p className="mt-1.5 text-base font-medium text-white">63h Rate Held</p>
-                </div>
-                <div className="rounded-lg bg-[#0d0d0d] p-4 transition-colors duration-150 hover:bg-[#161616]">
-                  <p className="font-mono-ui text-[10px] tracking-[0.12em] text-[#808080] uppercase">
-                    Rebalance
-                  </p>
-                  <p className="mt-1.5 text-base font-medium text-white">Mon 08:00 CET</p>
-                </div>
+                <span className="absolute top-1/2 left-0 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-[#131313]" />
+                <span className="absolute top-1/2 right-0 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-[#131313]" />
               </div>
+              <p className="mt-4 text-center text-2xl font-normal tracking-tight text-white sm:text-3xl">
+                63 hours, one rate
+              </p>
             </div>
           </div>
 
-          <div className="fyn-reveal mt-10 grid gap-8 sm:grid-cols-3">
-            <div>
-              <h3 className="text-[15px] font-medium text-white">Friday-to-Monday locks</h3>
-              <p className="mt-1.5 text-[14px] text-[#8c8c8c]">
-                Keep quoting tight spreads while traditional banking corridors are offline.
-              </p>
-            </div>
-            <div>
-              <h3 className="text-[15px] font-medium text-white">Public holidays covered</h3>
-              <p className="mt-1.5 text-[14px] text-[#8c8c8c]">
-                On-chain execution and settlement run continuously every day of the year.
-              </p>
-            </div>
-            <div>
-              <h3 className="text-[15px] font-medium text-white">Priced before commit</h3>
-              <p className="mt-1.5 text-[14px] text-[#8c8c8c]">
-                Inspect exact payout, collateral, and fee inside the signed quote first.
-              </p>
-            </div>
-          </div>
+          <ul className="fyn-reveal mt-10 flex flex-wrap gap-3 text-[14px] text-white/85">
+            {["Weekends", "Public holidays", "Priced before you commit"].map((item) => (
+              <li
+                key={item}
+                className="inline-flex items-center gap-2 rounded-full border border-white/[0.12] px-4 py-2"
+              >
+                <span className="text-[#8c8c8c]" aria-hidden="true">
+                  ✓
+                </span>
+                {item}
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
 
@@ -214,9 +225,7 @@ export function ProductSections({
                 <span className="block text-[#8c8c8c]">on exact maturity dates</span>
               </h2>
               <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[#8c8c8c]">
-                Over the past year, a single $100,000 payment swung by {annualSwing} on spot
-                markets. Price an indicative forward lock below for payroll, supplier bills, or
-                receivables.
+                Over the past year, a $100,000 payment swung by {annualSwing}. Try a lock below.
               </p>
             </div>
           </div>
@@ -473,9 +482,7 @@ export function ProductSections({
                 <span className="block text-[#8c8c8c]">never on a balance sheet</span>
               </h2>
               <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-[#8c8c8c]">
-                Customer deposits and matching liquidity reserves are locked per position inside
-                smart contracts on Arc. Every quote, creation, and settlement carries a verifiable
-                on-chain receipt.
+                Every lock has its own escrow. Every step leaves an on-chain receipt.
               </p>
             </div>
           </div>
@@ -490,43 +497,22 @@ export function ProductSections({
               className="absolute inset-0 h-full w-full object-cover opacity-35"
             />
 
-            <div className="relative z-10 mx-auto max-w-2xl rounded-xl border border-white/[0.1] bg-[#131313]/95 p-6 transition-colors duration-200 hover:border-white/[0.18] sm:p-8">
-              <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
-                <span className="text-sm font-medium text-white">Settlement · Lock #{L.id}</span>
-                <span className="font-mono-ui text-[11px] tracking-[0.12em] text-white uppercase">
-                  SETTLED · 0.00 VARIANCE
-                </span>
-              </div>
-
-              <dl className="mt-4 divide-y divide-white/[0.06] text-[14px]">
-                <div className="flex justify-between py-3">
-                  <dt className="text-[#8c8c8c]">LockManager Contract</dt>
-                  <dd className="font-mono-ui text-white">{short(CONTRACTS.LockManager)}</dd>
-                </div>
-                <div className="flex justify-between py-3">
-                  <dt className="text-[#8c8c8c]">Locked / Paid Amount</dt>
-                  <dd className="font-mono-ui text-white">4.59 EURC / 4.59 EURC</dd>
-                </div>
-                <div className="flex justify-between py-3">
-                  <dt className="text-[#8c8c8c]">Maturity Timestamp</dt>
-                  <dd className="font-mono-ui text-white">{utc(L.maturity)}</dd>
-                </div>
-                <div className="flex justify-between py-3">
-                  <dt className="text-[#8c8c8c]">Settlement Transaction</dt>
-                  <dd>
-                    <a
-                      href={txUrl(L.settled.tx)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-mono-ui inline-flex items-center gap-1 text-white underline decoration-white/30 underline-offset-4 transition-colors duration-150 hover:decoration-white"
-                    >
-                      <span>{short(L.settled.tx, 10, 6)}</span>
-                      <span aria-hidden="true">↗</span>
-                    </a>
-                  </dd>
-                </div>
-              </dl>
-            </div>
+            <ol className="relative z-10 mx-auto grid max-w-3xl gap-3 sm:grid-cols-3">
+              {SETTLE_STEPS.map((step, i) => (
+                <li
+                  key={step.title}
+                  className="flex flex-col items-center rounded-xl border border-white/[0.1] bg-[#131313]/95 px-5 py-7 text-center"
+                >
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/[0.16] text-white">
+                    {step.icon}
+                  </span>
+                  <span className="font-mono-ui mt-4 text-[11px] tracking-[0.14em] text-[#808080]">
+                    0{i + 1}
+                  </span>
+                  <span className="mt-1 text-[16px] font-medium text-white">{step.title}</span>
+                </li>
+              ))}
+            </ol>
           </div>
         </div>
       </section>
